@@ -96,6 +96,9 @@ export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
         </h2>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+        <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary">
+          Modo design · sem banco
+        </span>
         <span
           className="hidden max-w-[11rem] truncate text-[11px] text-muted-foreground sm:inline lg:max-w-none"
           title={textoVersaoSistema()}
