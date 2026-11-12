@@ -1,9 +1,8 @@
 /**
  * Cliente HTTP — envia token JWT e empresa ativa em cada requisição.
- * Interceptor de resposta redireciona ao login em caso de token expirado.
+ * No ambiente de design, erros da API permanecem na tela para permitir a edição sem backend.
  */
 import axios from 'axios'
-import { limparSessaoLocal } from '@/lib/sessao-local'
 import { obterTokenReauth, limparTokenReauth } from '@/lib/reauth-assinatura'
 
 const URL_DA_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3333/api'
@@ -60,68 +59,12 @@ async function normalizarCorpoErroBinario(erro: {
   }
 }
 
-function extrairMensagemErroResposta(data: unknown): string {
-  if (data == null) return ''
-  if (typeof data === 'object' && data !== null && 'mensagem' in data) {
-    return String((data as { mensagem?: string }).mensagem ?? '')
-  }
-  if (typeof data === 'string') {
-    const t = data.trim()
-    if (t.startsWith('{')) {
-      try {
-        return String((JSON.parse(t) as { mensagem?: string }).mensagem ?? '')
-      } catch {
-        return t
-      }
-    }
-    return t
-  }
-  return ''
-}
-
-/** 401 da Focus (token/ambiente) não deve deslogar o usuário do ERP. */
-function erro401IndicaSessaoExpirada(erro: { response?: { data?: unknown } }): boolean {
-  const mensagem = extrairMensagemErroResposta(erro.response?.data).toLowerCase()
-  if (!mensagem) return true
-  if (
-    mensagem.includes('focus') ||
-    mensagem.includes('nfe recebidas') ||
-    mensagem.includes('ambiente homolog') ||
-    mensagem.includes('ambiente produc') ||
-    mensagem.includes('baixar o pdf na focus') ||
-    mensagem.includes('obter o xml')
-  ) {
-    return false
-  }
-  return (
-    mensagem.includes('sessão') ||
-    mensagem.includes('sessao') ||
-    mensagem.includes('token inválido ou expirado') ||
-    mensagem.includes('token invalido ou expirado') ||
-    mensagem.includes('usuário inativo') ||
-    mensagem.includes('usuario inativo') ||
-    mensagem.includes('não autenticado') ||
-    mensagem.includes('nao autenticado')
-  )
-}
-
 clienteHttp.interceptors.response.use(
   (resposta) => resposta,
   async (erro) => {
     await normalizarCorpoErroBinario(erro)
 
     if (typeof window !== 'undefined') {
-      if (
-        erro.response?.status === 401 &&
-        erro401IndicaSessaoExpirada(erro) &&
-        !window.location.pathname.includes('/login') &&
-        !window.location.pathname.startsWith('/assinatura') &&
-        !window.location.pathname.startsWith('/portal-fornecedor')
-      ) {
-        limparSessaoLocal()
-        window.location.href = '/login'
-      }
-
       // Token de reauth expirado ou inválido — força novo desbloqueio na UI
       if (
         erro.response?.status === 403 &&
