@@ -1,8 +1,16 @@
 'use client'
 
-import { createContext, useCallback, useContext, useMemo } from 'react'
-import { useRouter } from 'next/navigation'
-import { PERFIL_DESIGN_CLIENTE } from '@/lib/perfil-design-cliente'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { buscarPerfilDoUsuario } from '@/services/autenticacao'
+import { limparSessaoLocal } from '@/lib/sessao-local'
 import type { PerfilDoUsuario } from '@/types/sessao'
 
 type ContextoDaSessao = {
@@ -21,24 +29,68 @@ export function ProvedorSessaoDoUsuario({
   children: React.ReactNode
 }) {
   const roteador = useRouter()
+  const caminho = usePathname()
+  const [perfil, setPerfil] = useState<PerfilDoUsuario | null>(null)
+  const [carregando, setCarregando] = useState(true)
 
   const recarregarPerfil = useCallback(async (): Promise<PerfilDoUsuario | null> => {
-    return PERFIL_DESIGN_CLIENTE
+    const tokenNoInicio = localStorage.getItem('token')
+
+    if (!tokenNoInicio) {
+      setPerfil(null)
+      setCarregando(false)
+      return null
+    }
+
+    setCarregando(true)
+
+    try {
+      const perfilAtualizado = await buscarPerfilDoUsuario()
+      setPerfil(perfilAtualizado)
+
+      const empresaAtivaIdSalva = localStorage.getItem('empresaAtivaId')
+      const empresas = perfilAtualizado.empresas ?? []
+      const empresaValida = empresas.find((e) => e.company.id === empresaAtivaIdSalva)
+
+      if (!empresaValida && empresas.length > 0) {
+        localStorage.setItem('empresaAtivaId', empresas[0].company.id)
+      }
+
+      return perfilAtualizado
+    } catch {
+      if (localStorage.getItem('token') === tokenNoInicio) {
+        limparSessaoLocal()
+      }
+      setPerfil(null)
+      return null
+    } finally {
+      setCarregando(false)
+    }
   }, [])
 
+  useEffect(() => {
+    if (caminho === '/login') {
+      setCarregando(false)
+      return
+    }
+    recarregarPerfil()
+  }, [recarregarPerfil, caminho])
+
   const encerrarSessao = useCallback(() => {
-    roteador.push('/inicio')
+    limparSessaoLocal()
+    setPerfil(null)
+    roteador.push('/login')
   }, [roteador])
 
   const valor = useMemo(
     () => ({
-      perfil: PERFIL_DESIGN_CLIENTE,
-      carregando: false,
-      estaAutenticado: true,
+      perfil,
+      carregando,
+      estaAutenticado: !!perfil,
       recarregarPerfil,
       encerrarSessao,
     }),
-    [recarregarPerfil, encerrarSessao]
+    [perfil, carregando, recarregarPerfil, encerrarSessao]
   )
 
   return (

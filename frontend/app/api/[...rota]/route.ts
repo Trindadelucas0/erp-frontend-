@@ -1,0 +1,645 @@
+/**
+ * API local do ERP — substitui o backend externo.
+ * Todas as chamadas de `clienteHttp` (services/api.ts) chegam aqui e são
+ * respondidas a partir de frontend/dados/db.json (ver lib/servidor/banco-json.ts).
+ *
+ * - Recursos conhecidos (RECURSOS) têm CRUD genérico:
+ *     GET /x        → { [plural]: lista, total }
+ *     GET /x/:id    → { [singular]: item }
+ *     POST /x       → cria e devolve { [singular]: item, ...item }
+ *     PUT|PATCH /x/:id[/acao] → mescla o corpo no registro
+ *     DELETE /x/:id → remove
+ * - Rotas especiais: autenticação, pendências, próximos números etc.
+ * - Rotas não implementadas respondem vazio (200), para as telas abrirem sem erro.
+ */
+import { NextRequest, NextResponse } from 'next/server'
+import {
+  alterarBanco,
+  colecao,
+  hashSenha,
+  lerBanco,
+  novoId,
+  type Banco,
+  type Registro,
+} from '@/lib/servidor/banco-json'
+import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
+
+type Recurso = { colecao: string; plural: string; singular: string }
+
+/** Caminho da API → coleção no db.json e chaves usadas nas respostas. */
+const RECURSOS: Record<string, Recurso> = {
+  clientes: { colecao: 'clientes', plural: 'clientes', singular: 'cliente' },
+  fornecedores: { colecao: 'fornecedores', plural: 'fornecedores', singular: 'fornecedor' },
+  transportadoras: { colecao: 'transportadoras', plural: 'transportadoras', singular: 'transportadora' },
+  'tipos-veiculo': { colecao: 'tiposVeiculo', plural: 'tiposVeiculo', singular: 'tipoVeiculo' },
+  produtos: { colecao: 'produtos', plural: 'produtos', singular: 'produto' },
+  'produtos/marcas': { colecao: 'marcas', plural: 'marcas', singular: 'marca' },
+  'produtos/unidades-medida': { colecao: 'unidadesMedida', plural: 'unidades', singular: 'unidade' },
+  orcamentos: { colecao: 'orcamentos', plural: 'orcamentos', singular: 'orcamento' },
+  'pedidos-venda': { colecao: 'pedidosVenda', plural: 'pedidos', singular: 'pedido' },
+  'pedidos-compra': { colecao: 'pedidosCompra', plural: 'pedidos', singular: 'pedido' },
+  'contas-a-pagar': { colecao: 'contasAPagar', plural: 'contas', singular: 'conta' },
+  'contas-a-receber': { colecao: 'contasAReceber', plural: 'contas', singular: 'conta' },
+  contas: { colecao: 'contas', plural: 'contas', singular: 'conta' },
+  'planos-financeiros': { colecao: 'planosFinanceiros', plural: 'planos', singular: 'plano' },
+  cfops: { colecao: 'cfops', plural: 'cfops', singular: 'cfop' },
+  companies: { colecao: 'empresas', plural: 'empresas', singular: 'empresa' },
+  users: { colecao: 'usuarios', plural: 'usuarios', singular: 'usuario' },
+  roles: { colecao: 'papeis', plural: 'papeis', singular: 'papel' },
+  permissions: { colecao: 'permissoes', plural: 'permissoes', singular: 'permissao' },
+  requisicoes: { colecao: 'requisicoes', plural: 'requisicoes', singular: 'requisicao' },
+}
+
+/** Coleções que recebem número sequencial ao criar. */
+const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
+
+/** Campos que nunca saem da API. */
+const CAMPOS_PRIVADOS = new Set(['senhaHash', 'login'])
+
+// ─── Utilitários ─────────────────────────────────────────────────────────────
+
+function json(corpo: unknown, status = 200) {
+  return NextResponse.json(corpo, { status })
+}
+
+function erro(mensagem: string, status: number) {
+  return json({ mensagem }, status)
+}
+
+function limpar<T>(valor: T): T {
+  if (Array.isArray(valor)) return valor.map(limpar) as T
+  if (valor && typeof valor === 'object') {
+    return Object.fromEntries(
+      Object.entries(valor as Record<string, unknown>)
+        .filter(([chave]) => !CAMPOS_PRIVADOS.has(chave))
+        .map(([chave, v]) => [chave, limpar(v)])
+    ) as T
+  }
+  return valor
+}
+
+function normalizar(texto: string): string {
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+function camelCase(texto: string): string {
+  return texto.replace(/[-_.](\w)/g, (_, letra: string) => letra.toUpperCase())
+}
+
+function hojeIso(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+async function lerCorpo(req: NextRequest): Promise<Record<string, unknown>> {
+  if (req.method === 'GET' || req.method === 'DELETE') return {}
+  const tipo = req.headers.get('content-type') ?? ''
+  try {
+    if (tipo.includes('application/json')) return (await req.json()) as Record<string, unknown>
+    if (tipo.includes('multipart/form-data') || tipo.includes('urlencoded')) {
+      const form = await req.formData()
+      const corpo: Record<string, unknown> = {}
+      form.forEach((valor, chave) => {
+        if (typeof valor === 'string') corpo[chave] = valor
+      })
+      return corpo
+    }
+  } catch {
+    /* corpo vazio ou inválido */
+  }
+  return {}
+}
+
+/** Resposta vazia genérica para rotas sem implementação. */
+function vazio(segmentos: string[]) {
+  const ultimo = segmentos.filter((s) => !/^[0-9a-f-]{8,}$/i.test(s)).pop() ?? 'itens'
+  return {
+    [camelCase(ultimo)]: [],
+    itens: [],
+    dados: [],
+    lista: [],
+    total: 0,
+    pagina: 1,
+    limite: 50,
+  }
+}
+
+function listar(itens: Registro[], params: URLSearchParams) {
+  let lista = [...itens]
+  const termo = (params.get('q') ?? params.get('busca') ?? params.get('termo') ?? '').trim()
+  if (termo) {
+    const partes = normalizar(termo).split(/\s+/)
+    lista = lista.filter((item) => {
+      const texto = normalizar(JSON.stringify(item))
+      return partes.every((parte) => texto.includes(parte))
+    })
+  }
+  // Filtro por igualdade para parâmetros que existem como campo (status, tipo...).
+  params.forEach((valor, chave) => {
+    if (!valor || ['q', 'busca', 'termo', 'pagina', 'limite'].includes(chave)) return
+    if (!lista.some((item) => chave in item)) return
+    lista = lista.filter((item) => String(item[chave]) === valor)
+  })
+  const total = lista.length
+  const pagina = Number(params.get('pagina') ?? 0)
+  const limite = Number(params.get('limite') ?? 0)
+  if (pagina > 0 && limite > 0) lista = lista.slice((pagina - 1) * limite, pagina * limite)
+  return { lista, total }
+}
+
+function proximoNumero(itens: Registro[]): number {
+  return itens.reduce((max, item) => Math.max(max, Number(item.numero) || 0), 0) + 1
+}
+
+function totalOrcamento(corpo: Record<string, unknown>): number {
+  const itens = Array.isArray(corpo.itens) ? (corpo.itens as Record<string, unknown>[]) : []
+  const bruto = itens.reduce((soma, item) => {
+    const qtd = Number(item.quantidade) || 0
+    const preco = Number(item.precoUnitario) || 0
+    const desconto = Number(item.percentualDesconto) || 0
+    return soma + qtd * preco * (1 - desconto / 100) + (Number(item.valorSt) || 0)
+  }, 0)
+  return (
+    Math.round(
+      (bruto -
+        (Number(corpo.descontoTotal) || 0) +
+        (Number(corpo.valorFrete) || 0) +
+        (Number(corpo.outrasDespesas) || 0)) *
+        100
+    ) / 100
+  )
+}
+
+/** Cria o pedido de venda a partir de um orçamento finalizado. */
+function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
+  const pedidos = colecao(banco, 'pedidosVenda')
+  const itens = (Array.isArray(orcamento.itens) ? (orcamento.itens as Record<string, unknown>[]) : []).map(
+    (item) => {
+      const qtd = Number(item.quantidade) || 0
+      const preco = Number(item.precoUnitario) || 0
+      const desconto = Number(item.percentualDesconto) || 0
+      return {
+        id: String(item.id ?? novoId()),
+        codigo: item.codigo,
+        descricao: item.descricao,
+        marca: item.marca,
+        quantidade: qtd,
+        unidade: item.unidade,
+        precoUnitario: preco,
+        percentualDesconto: desconto,
+        valorSt: Number(item.valorSt) || 0,
+        total: Math.round(qtd * preco * (1 - desconto / 100) * 100) / 100,
+      }
+    }
+  )
+  const pedido: Registro = {
+    id: novoId(),
+    numero: String(proximoNumero(pedidos)),
+    data: hojeIso(),
+    clienteId: orcamento.clienteId ?? null,
+    clienteNome: orcamento.clienteNome,
+    orcamentoId: orcamento.id,
+    orcamentoNumero: orcamento.numero,
+    orcamento: { numero: orcamento.numero },
+    condicaoPagamento: orcamento.condicaoPagamento,
+    prazosBoleto: orcamento.prazosBoleto ?? [],
+    parcelasCredito: orcamento.parcelasCredito ?? null,
+    parcelasPagamento: null,
+    total: Number(orcamento.total) || 0,
+    totalSt: itens.reduce((soma, item) => soma + item.valorSt, 0),
+    quantidadeItens: itens.length,
+    itens,
+    createdAt: new Date().toISOString(),
+  }
+  pedidos.push(pedido)
+  return { id: pedido.id, numero: pedido.numero }
+}
+
+// ─── Autenticação ────────────────────────────────────────────────────────────
+
+function tokenDaRequisicao(req: NextRequest): string | null {
+  const cabecalho = req.headers.get('authorization') ?? ''
+  return cabecalho.startsWith('Bearer ') ? cabecalho.slice(7).trim() : null
+}
+
+function usuarioDaSessao(banco: Banco, req: NextRequest): Registro | null {
+  const token = tokenDaRequisicao(req)
+  if (!token) return null
+  const usuarioId = banco.sessoes?.[token]
+  if (!usuarioId) return null
+  const usuario = colecao(banco, 'usuarios').find((u) => u.id === usuarioId)
+  return usuario && usuario.active !== false ? usuario : null
+}
+
+function montarPerfil(banco: Banco, usuario: Registro) {
+  const roles = (usuario.roles as { role: { name: string } }[] | undefined) ?? []
+  const ehAdmin = roles.some((r) => r.role?.name === 'admin')
+  const chaves = ((usuario.paginasPermitidas as { pageKey: string }[] | undefined) ?? []).map(
+    (p) => p.pageKey
+  )
+  return {
+    usuario: {
+      id: usuario.id,
+      name: usuario.name,
+      email: usuario.email,
+      active: usuario.active !== false,
+      cargo: usuario.cargo ?? undefined,
+      tema: usuario.tema ?? 'escuro',
+      roles: roles.map((r) => ({ role: { name: r.role.name } })),
+    },
+    ehAdmin,
+    paginasPermitidas: ehAdmin
+      ? paginasPermitidas
+      : paginasPermitidas.filter((p) => chaves.includes(p.chave)),
+    permissoesEfetivas: [],
+    empresas: colecao(banco, 'empresas')
+      .filter((e) => e.active !== false)
+      .map((e) => ({
+        company: { id: e.id, name: e.name, cnpj: e.cnpj, active: e.active !== false },
+      })),
+  }
+}
+
+async function login(corpo: Record<string, unknown>) {
+  const identificador = String(corpo.email ?? corpo.login ?? corpo.usuario ?? '')
+    .trim()
+    .toLowerCase()
+  const senha = String(corpo.senha ?? corpo.password ?? '')
+  return alterarBanco((banco) => {
+    const usuario = colecao(banco, 'usuarios').find(
+      (u) =>
+        String(u.login ?? '').toLowerCase() === identificador ||
+        String(u.email ?? '').toLowerCase() === identificador
+    )
+    if (!usuario || usuario.senhaHash !== hashSenha(senha)) {
+      return erro('Usuário ou senha incorretos', 401)
+    }
+    if (usuario.active === false) return erro('Usuário inativo', 401)
+    const token = novoId()
+    banco.sessoes = { ...(banco.sessoes ?? {}), [token]: usuario.id }
+    return json({ token })
+  })
+}
+
+// ─── Usuários (corpo do formulário ≠ formato da lista) ───────────────────────
+
+function aplicarFormularioUsuario(banco: Banco, usuario: Registro, corpo: Record<string, unknown>) {
+  const papeis = colecao(banco, 'papeis')
+  const empresas = colecao(banco, 'empresas')
+  const permissoes = colecao(banco, 'permissoes')
+  if (corpo.nome !== undefined) usuario.name = corpo.nome
+  if (corpo.email !== undefined) usuario.email = corpo.email
+  if (corpo.cargo !== undefined) usuario.cargo = corpo.cargo || null
+  if (Array.isArray(corpo.idsDosPapeis)) {
+    usuario.roles = papeis
+      .filter((p) => (corpo.idsDosPapeis as string[]).includes(p.id))
+      .map((role) => ({ role }))
+  }
+  if (Array.isArray(corpo.idsDasEmpresas)) {
+    usuario.companies = empresas
+      .filter((e) => (corpo.idsDasEmpresas as string[]).includes(e.id))
+      .map((e) => ({ company: { id: e.id, name: e.name } }))
+  }
+  if (Array.isArray(corpo.idsDasPermissoesExtras)) {
+    usuario.permissoesExtras = permissoes
+      .filter((p) => (corpo.idsDasPermissoesExtras as string[]).includes(p.id))
+      .map((permission) => ({ permission }))
+  }
+  if (Array.isArray(corpo.chavesDasPaginas)) {
+    usuario.paginasPermitidas = (corpo.chavesDasPaginas as string[]).map((pageKey) => ({ pageKey }))
+  }
+  if (typeof corpo.senha === 'string' && corpo.senha) usuario.senhaHash = hashSenha(corpo.senha)
+  if (typeof corpo.novaSenha === 'string' && corpo.novaSenha) {
+    usuario.senhaHash = hashSenha(corpo.novaSenha)
+  }
+  if (!usuario.login && typeof usuario.email === 'string') usuario.login = usuario.email
+}
+
+// ─── Pendências (calculadas a partir das contas) ─────────────────────────────
+
+function calcularPendencias(banco: Banco) {
+  const hoje = hojeIso()
+  const itens: Array<{
+    id: string
+    tipo: string
+    urgencia: 'vencido' | 'hoje' | 'semana' | 'fila'
+    titulo: string
+    descricao: string
+    href: string
+  }> = []
+  const em7Dias = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  const blocos: Array<[string, string, string]> = [
+    ['contasAPagar', 'conta_pagar', '/contas-a-pagar'],
+    ['contasAReceber', 'conta_receber', '/contas-a-receber'],
+  ]
+  for (const [nome, prefixo, href] of blocos) {
+    for (const conta of colecao(banco, nome)) {
+      if (conta.status !== 'aberto' || typeof conta.vencimento !== 'string') continue
+      const venc = conta.vencimento.slice(0, 10)
+      if (venc > em7Dias) continue
+      const pessoa = (conta.pessoa as { nome?: string } | null)?.nome ?? ''
+      const valor = Number(conta.valorLiquido ?? conta.valorTotal ?? 0).toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })
+      itens.push({
+        id: `${prefixo}-${conta.id}`,
+        tipo: venc < hoje ? `${prefixo}_vencida` : `${prefixo}_a_vencer`,
+        urgencia: venc < hoje ? 'vencido' : venc === hoje ? 'hoje' : 'semana',
+        titulo: `${conta.codigo ?? ''} · ${pessoa}`.trim(),
+        descricao: `${valor} — vencimento ${venc.split('-').reverse().join('/')}`,
+        href,
+      })
+    }
+  }
+  for (const cliente of colecao(banco, 'clientes')) {
+    if (cliente.statusAprovacao !== 'pendente_aprovacao') continue
+    itens.push({
+      id: `cliente-${cliente.id}`,
+      tipo: 'cliente_aprovacao',
+      urgencia: 'fila',
+      titulo: String(cliente.nome),
+      descricao: 'Cliente aguardando aprovação',
+      href: '/clientes/aprovacao',
+    })
+  }
+  const ordem = { vencido: 0, hoje: 1, semana: 2, fila: 3 }
+  return itens.sort((a, b) => ordem[a.urgencia] - ordem[b.urgencia])
+}
+
+// ─── Rotas especiais ─────────────────────────────────────────────────────────
+
+async function rotaEspecial(
+  req: NextRequest,
+  caminho: string,
+  segmentos: string[],
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Promise<NextResponse | null> {
+  const metodo = req.method
+  const params = req.nextUrl.searchParams
+
+  if (caminho === 'auth/me' && metodo === 'GET') {
+    const banco = await lerBanco()
+    return json(montarPerfil(banco, usuario))
+  }
+  if (caminho === 'auth/me/tema') {
+    await alterarBanco((banco) => {
+      const u = colecao(banco, 'usuarios').find((x) => x.id === usuario.id)
+      if (u) u.tema = corpo.tema
+    })
+    return json({ ok: true, tema: corpo.tema })
+  }
+  if (caminho === 'auth/verificar-senha') {
+    if (usuario.senhaHash !== hashSenha(String(corpo.senha ?? ''))) {
+      return erro('Senha incorreta', 401)
+    }
+    return json({ ok: true, token: novoId(), tokenReauth: novoId() })
+  }
+  if (caminho === 'auth/logout') {
+    const token = tokenDaRequisicao(req)
+    await alterarBanco((banco) => {
+      if (token && banco.sessoes) delete banco.sessoes[token]
+    })
+    return json({ ok: true })
+  }
+
+  if (caminho === 'pendencias' || caminho === 'pendencias/resumo') {
+    const banco = await lerBanco()
+    const todas = calcularPendencias(banco)
+    if (caminho === 'pendencias/resumo') {
+      const porTipo: Record<string, number> = {}
+      for (const p of todas) porTipo[p.tipo] = (porTipo[p.tipo] ?? 0) + 1
+      return json({ total: todas.length, porTipo })
+    }
+    const pagina = Math.max(1, Number(params.get('pagina') ?? 1))
+    const limite = Math.max(1, Number(params.get('limite') ?? 50))
+    return json({
+      itens: todas.slice((pagina - 1) * limite, pagina * limite),
+      total: todas.length,
+      pagina,
+      limite,
+    })
+  }
+
+  if (caminho === 'paginas/vinculaveis') {
+    return json({ paginas: paginasPermitidas.map((p) => ({ ...p, pageKey: p.chave })) })
+  }
+  if (caminho === 'roles/catalogo-telas') {
+    return json({ telas: paginasPermitidas, paginas: paginasPermitidas })
+  }
+
+  if (caminho === 'clientes/pendentes' || caminho === 'clientes/aguardando-assinatura') {
+    const banco = await lerBanco()
+    const status = caminho === 'clientes/pendentes' ? 'pendente_aprovacao' : 'aguardando_assinatura'
+    return json({
+      clientes: limpar(colecao(banco, 'clientes').filter((c) => c.statusAprovacao === status)),
+    })
+  }
+
+  if (caminho === 'produtos/proximo-sku') {
+    const banco = await lerBanco()
+    const maior = colecao(banco, 'produtos').reduce(
+      (max, p) => Math.max(max, Number(String(p.sku ?? '').replace(/\D/g, '')) || 0),
+      0
+    )
+    return json({ sku: String(maior + 1).padStart(6, '0') })
+  }
+
+  if (caminho === 'orcamentos/proximo-numero') {
+    const banco = await lerBanco()
+    return json({ numero: String(proximoNumero(colecao(banco, 'orcamentos'))) })
+  }
+  if (caminho === 'orcamentos/opcoes-pagamento') {
+    return json({
+      boletos: [{ id: 'boleto-padrao', nome: 'Boleto bancário (teste)' }],
+      parcelasCredito: [1, 2, 3, 4, 5, 6, 10, 12],
+    })
+  }
+
+  if (segmentos[0] === 'estoque' && segmentos[2] === 'saldos') {
+    const banco = await lerBanco()
+    const produto = colecao(banco, 'produtos').find((p) => p.id === segmentos[1])
+    const qtd = Number(produto?.estoque ?? 0)
+    return json({ qtdDisponivel: qtd, qtdFisica: qtd, qtdReservada: 0, saldos: [] })
+  }
+
+  // Ações de orçamento
+  if (segmentos[0] === 'orcamentos' && segmentos.length === 3 && metodo === 'POST') {
+    const [, id, acao] = segmentos
+    const resultado = await alterarBanco((banco) => {
+      const orcamento = colecao(banco, 'orcamentos').find((o) => o.id === id)
+      if (!orcamento) return null
+      if (acao === 'finalizar' && !orcamento.pedidoVenda) {
+        orcamento.status = 'convertido'
+        orcamento.pedidoVenda = gerarPedidoVenda(banco, orcamento)
+      }
+      if (acao === 'desconto') {
+        Object.assign(orcamento, corpo)
+        orcamento.total = totalOrcamento(orcamento)
+      }
+      return orcamento
+    })
+    if (!resultado) return erro('Orçamento não encontrado', 404)
+    return json({ orcamento: limpar(resultado), ok: true })
+  }
+
+  return null
+}
+
+// ─── CRUD genérico ───────────────────────────────────────────────────────────
+
+function encontrarRecurso(segmentos: string[]): { recurso: Recurso; resto: string[] } | null {
+  for (let tamanho = Math.min(2, segmentos.length); tamanho >= 1; tamanho--) {
+    const chave = segmentos.slice(0, tamanho).join('/')
+    if (RECURSOS[chave]) return { recurso: RECURSOS[chave], resto: segmentos.slice(tamanho) }
+  }
+  return null
+}
+
+async function crud(
+  req: NextRequest,
+  recurso: Recurso,
+  resto: string[],
+  corpo: Record<string, unknown>
+): Promise<NextResponse> {
+  const metodo = req.method
+  const [id, acao] = resto
+
+  if (metodo === 'GET') {
+    const banco = await lerBanco()
+    const itens = colecao(banco, recurso.colecao)
+    if (!id) {
+      const { lista, total } = listar(itens, req.nextUrl.searchParams)
+      return json({ [recurso.plural]: limpar(lista), total })
+    }
+    const item = itens.find((i) => i.id === id)
+    if (!item) return erro('Registro não encontrado', 404)
+    if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(item) })
+    return json({ [recurso.singular]: limpar(item) })
+  }
+
+  if (metodo === 'POST' && !id) {
+    const item = await alterarBanco((banco) => {
+      const itens = colecao(banco, recurso.colecao)
+      const agora = new Date().toISOString()
+      const novo: Registro = { ...corpo, id: novoId(), createdAt: agora, updatedAt: agora }
+      if (recurso.colecao === 'usuarios') {
+        Object.assign(novo, {
+          active: true,
+          roles: [],
+          companies: [],
+          permissoesExtras: [],
+          paginasPermitidas: [],
+        })
+        aplicarFormularioUsuario(banco, novo, corpo)
+        for (const campo of ['nome', 'senha', 'idsDosPapeis', 'idsDasEmpresas', 'idsDasPermissoesExtras', 'chavesDasPaginas']) {
+          delete novo[campo]
+        }
+      } else {
+        if (!('ativo' in novo) && !('active' in novo)) {
+          if (itens.some((i) => 'active' in i)) novo.active = true
+          else novo.ativo = true
+        }
+        if (COM_NUMERO.has(recurso.colecao) && !novo.numero) {
+          const numero = proximoNumero(itens)
+          novo.numero = recurso.colecao === 'pedidosCompra' ? numero : String(numero)
+        }
+        if (recurso.colecao === 'orcamentos') {
+          novo.status = novo.status || 'em_aberto'
+          novo.data = novo.data ?? hojeIso()
+          novo.total = totalOrcamento(novo)
+        }
+        if (recurso.colecao === 'clientes' && !novo.statusAprovacao) novo.statusAprovacao = 'ativo'
+        if (recurso.colecao === 'pedidosCompra') novo.status = novo.status ?? 'rascunho'
+      }
+      itens.push(novo)
+      return novo
+    })
+    const limpo = limpar(item)
+    return json({ ...limpo, [recurso.singular]: limpo }, 201)
+  }
+
+  if (!id) return erro('Informe o identificador do registro', 400)
+
+  if (metodo === 'DELETE') {
+    const removido = await alterarBanco((banco) => {
+      const itens = colecao(banco, recurso.colecao)
+      const indice = itens.findIndex((i) => i.id === id)
+      if (indice < 0) return false
+      itens.splice(indice, 1)
+      return true
+    })
+    return removido ? json({ ok: true }) : erro('Registro não encontrado', 404)
+  }
+
+  // PUT / PATCH / POST com ação (ex.: /clientes/:id/ativo, /pedidos-compra/:id/aprovar)
+  const atualizado = await alterarBanco((banco) => {
+    const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
+    if (!item) return null
+    if (recurso.colecao === 'usuarios') {
+      aplicarFormularioUsuario(banco, item, corpo)
+      if (acao === 'ativo') item.active = corpo.ativo ?? corpo.active ?? !item.active
+    } else if (acao === 'ativo') {
+      const valor = corpo.ativo ?? corpo.active
+      if ('active' in item) item.active = valor ?? !item.active
+      else item.ativo = valor ?? !item.ativo
+    } else if (acao === 'aprovacao') {
+      const reprovar =
+        corpo.aprovado === false ||
+        corpo.status === 'reprovado' ||
+        corpo.acao === 'reprovar' ||
+        corpo.decisao === 'reprovar'
+      if (!reprovar) {
+        const { acao: _acao, decisao: _decisao, ...dados } = corpo
+        Object.assign(item, dados)
+      }
+      item.statusAprovacao = reprovar ? 'reprovado' : 'ativo'
+      const motivo = corpo.motivo ?? corpo.motivoReprovacao
+      item.motivoReprovacao = reprovar && motivo ? motivo : null
+    } else if (acao === 'cancelar') {
+      item.status = 'cancelado'
+      if (corpo.motivo) item.motivoCancelamento = corpo.motivo
+    } else if (acao === 'aprovar') {
+      item.status = 'aprovado'
+    } else {
+      Object.assign(item, corpo, { id: item.id })
+    }
+    if (recurso.colecao === 'orcamentos' && !acao) item.total = totalOrcamento(item)
+    item.updatedAt = new Date().toISOString()
+    return item
+  })
+  if (!atualizado) return erro('Registro não encontrado', 404)
+  const limpo = limpar(atualizado)
+  return json({ ...limpo, [recurso.singular]: limpo, ok: true })
+}
+
+// ─── Entrada ─────────────────────────────────────────────────────────────────
+
+async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) {
+  const { rota } = await contexto.params
+  const segmentos = rota.map(decodeURIComponent).filter(Boolean)
+  const caminho = segmentos.join('/')
+  const corpo = await lerCorpo(req)
+
+  if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
+
+  const banco = await lerBanco()
+  const usuario = usuarioDaSessao(banco, req)
+  if (!usuario) return erro('Sessão expirada. Faça login novamente.', 401)
+
+  const especial = await rotaEspecial(req, caminho, segmentos, corpo, usuario)
+  if (especial) return especial
+
+  const encontrado = encontrarRecurso(segmentos)
+  if (encontrado) return crud(req, encontrado.recurso, encontrado.resto, corpo)
+
+  // Rota sem implementação: responde vazio para a tela abrir sem erro.
+  if (req.method === 'GET') return json(vazio(segmentos))
+  if (req.method === 'DELETE') return json({ ok: true })
+  return json({ ok: true, id: novoId(), ...corpo })
+}
+
+export { tratar as GET, tratar as POST, tratar as PUT, tratar as PATCH, tratar as DELETE }

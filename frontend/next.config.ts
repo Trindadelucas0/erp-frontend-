@@ -16,24 +16,8 @@ const urlPublicaDaApi =
   process.env.NEXT_PUBLIC_API_URL?.trim() ||
   ''
 
-const destinoApiInterno =
-  combinedEnv.API_PROXY_DESTINO?.trim() ||
-  process.env.API_PROXY_DESTINO?.trim() ||
-  'http://127.0.0.1:8885'
-
-const buildDeProducao = process.env.NODE_ENV === 'production'
-
-if (
-  buildDeProducao &&
-  (!urlPublicaDaApi ||
-    urlPublicaDaApi.includes('localhost') ||
-    urlPublicaDaApi.includes('127.0.0.1'))
-) {
-  throw new Error(
-    `Build de produção bloqueado: NEXT_PUBLIC_API_URL="${urlPublicaDaApi || '(vazia)'}" em ${caminhoEnv}. ` +
-      'Use a URL pública com /api (ex.: https://erp.avadesk.com.br/api).'
-  )
-}
+// A API agora é servida pelo próprio Next (app/api/[...rota]) a partir de
+// frontend/dados/db.json — não há mais backend externo nem proxy para /api.
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: diretorioFrontend,
@@ -58,18 +42,6 @@ const nextConfig: NextConfig = {
       '@versao-sistema': path.join(diretorioRaiz, 'versao-sistema.json'),
     }
     return config
-  },
-  async rewrites() {
-    return [
-      {
-        source: '/api/:path*',
-        destination: `${destinoApiInterno}/:path*`,
-      },
-      {
-        source: '/uploads/:path*',
-        destination: `${destinoApiInterno}/uploads/:path*`,
-      },
-    ]
   },
 }
 

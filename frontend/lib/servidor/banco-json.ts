@@ -1,0 +1,114 @@
+/**
+ * "Banco de dados" do sistema: um arquivo JSON em frontend/dados/db.json.
+ * Se o arquivo não existir, é criado a partir de frontend/dados/seed.json
+ * (dados de teste) ou, sem seed, com apenas o usuário admin / admin123.
+ * Para voltar aos dados iniciais, basta apagar o db.json.
+ * A pasta dados/ está no .gitignore: os dados ficam só nesta máquina.
+ * Uso exclusivo no servidor (rotas em app/api).
+ */
+import { promises as fs } from 'fs'
+import path from 'path'
+import { createHash, randomUUID } from 'crypto'
+
+export type Registro = Record<string, unknown> & { id: string }
+export type Banco = Record<string, unknown> & {
+  sessoes?: Record<string, string>
+}
+
+const DIRETORIO_DADOS = path.join(process.cwd(), 'dados')
+const CAMINHO_BANCO = path.join(DIRETORIO_DADOS, 'db.json')
+const CAMINHO_SEED = path.join(DIRETORIO_DADOS, 'seed.json')
+
+/** Fila simples para que gravações simultâneas não se sobrescrevam. */
+let fila: Promise<unknown> = Promise.resolve()
+
+function ehArquivoInexistente(erro: unknown): boolean {
+  return (erro as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+/** Banco vazio com apenas o usuário admin (admin / admin123). */
+function bancoMinimo(): Banco {
+  const papelAdmin = { id: 'papel-admin', name: 'admin', permissions: [] }
+  const empresa = { id: 'emp-1', name: 'Empresa local', cnpj: '00.000.000/0000-00', active: true }
+  return {
+    empresas: [empresa],
+    papeis: [papelAdmin],
+    permissoes: [],
+    usuarios: [
+      {
+        id: 'usr-admin',
+        login: 'admin',
+        senhaHash: hashSenha('admin123'),
+        name: 'Administrador',
+        email: 'admin@local',
+        cargo: 'Administrador',
+        active: true,
+        roles: [{ role: papelAdmin }],
+        companies: [{ company: { id: empresa.id, name: empresa.name } }],
+        permissoesExtras: [],
+        paginasPermitidas: [],
+      },
+    ],
+    sessoes: {},
+  }
+}
+
+/** Conteúdo inicial: dados/seed.json se existir; senão, banco mínimo. */
+async function conteudoInicial(): Promise<string> {
+  try {
+    return await fs.readFile(CAMINHO_SEED, 'utf8')
+  } catch (erro) {
+    if (!ehArquivoInexistente(erro)) throw erro
+    return JSON.stringify(bancoMinimo(), null, 2)
+  }
+}
+
+async function lerArquivo(): Promise<Banco> {
+  try {
+    return JSON.parse(await fs.readFile(CAMINHO_BANCO, 'utf8')) as Banco
+  } catch (erro) {
+    if (!ehArquivoInexistente(erro)) throw erro
+    const inicial = await conteudoInicial()
+    await fs.mkdir(DIRETORIO_DADOS, { recursive: true })
+    await fs.writeFile(CAMINHO_BANCO, inicial, 'utf8')
+    return JSON.parse(inicial) as Banco
+  }
+}
+
+async function gravarArquivo(banco: Banco) {
+  const temporario = `${CAMINHO_BANCO}.tmp`
+  await fs.writeFile(temporario, JSON.stringify(banco, null, 2), 'utf8')
+  await fs.rename(temporario, CAMINHO_BANCO)
+}
+
+/** Lê o banco (somente leitura). */
+export function lerBanco(): Promise<Banco> {
+  const tarefa = fila.then(lerArquivo)
+  fila = tarefa.catch(() => undefined)
+  return tarefa
+}
+
+/** Lê, deixa a função alterar o banco e grava o resultado. */
+export function alterarBanco<T>(alterar: (banco: Banco) => T | Promise<T>): Promise<T> {
+  const tarefa = fila.then(async () => {
+    const banco = await lerArquivo()
+    const resultado = await alterar(banco)
+    await gravarArquivo(banco)
+    return resultado
+  })
+  fila = tarefa.catch(() => undefined)
+  return tarefa
+}
+
+export function colecao(banco: Banco, nome: string): Registro[] {
+  if (!Array.isArray(banco[nome])) banco[nome] = []
+  return banco[nome] as Registro[]
+}
+
+export function novoId(): string {
+  return randomUUID()
+}
+
+export function hashSenha(senha: string): string {
+  return createHash('sha256').update(senha).digest('hex')
+}

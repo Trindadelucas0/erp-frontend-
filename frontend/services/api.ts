@@ -6,7 +6,8 @@ import axios from 'axios'
 import { limparSessaoLocal } from '@/lib/sessao-local'
 import { obterTokenReauth, limparTokenReauth } from '@/lib/reauth-assinatura'
 
-const URL_DA_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3333/api'
+/** Por padrão usa a API JSON local do próprio Next (app/api/[...rota]). */
+const URL_DA_API = process.env.NEXT_PUBLIC_API_URL || '/api'
 
 export { URL_DA_API }
 

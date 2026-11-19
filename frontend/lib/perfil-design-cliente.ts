@@ -1,6 +1,6 @@
 import type { PerfilDoUsuario } from '@/types/sessao'
 
-const paginasPermitidas = [
+export const paginasPermitidas = [
   { chave: 'cadastros', caminho: '/cadastros', rotulo: 'Empresas' },
   { chave: 'clientes', caminho: '/clientes', rotulo: 'Clientes' },
   { chave: 'clientes-aprovacao', caminho: '/clientes/aprovacao', rotulo: 'Aprovação de clientes' },
