@@ -48,7 +48,6 @@ function LinhasDetalheEndereco({ dados, className }: { dados: DadosDetalheEndere
   return (
     <div className={className}>
       {detalhe.caminho ? <p>{detalhe.caminho}</p> : null}
-      {detalhe.tipo ? <p>{detalhe.tipo}</p> : null}
     </div>
   )
 }

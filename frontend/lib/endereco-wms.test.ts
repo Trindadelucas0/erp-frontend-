@@ -90,10 +90,11 @@ describe('código completo', () => {
 })
 
 describe('montarDetalheEnderecoWms', () => {
-  it('expande 14-7-41-0-203 com tipo', () => {
-    const d = montarDetalheEnderecoWms({ codigoCompleto: '14-7-41-0-203', tipoEndereco: 'CX' })
-    expect(d?.codigo).toBe('14-7-41-0-203')
-    expect(d?.caminho).toBe('Departamento 14 · Rua 7 · Prédio 41 · Nível 0 · Apartamento 203')
-    expect(d?.tipo).toBe('CX — Caixa')
+  it('expande 14-7-41-0-203 em departamento, rua, prédio, nível e apartamento', () => {
+    const d = montarDetalheEnderecoWms({ codigoCompleto: '14-7-41-0-203' })
+    expect(d).toEqual({
+      codigo: '14-7-41-0-203',
+      caminho: 'Departamento 14 · Rua 7 · Prédio 41 · Nível 0 · Apartamento 203',
+    })
   })
 })

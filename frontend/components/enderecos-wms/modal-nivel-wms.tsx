@@ -13,7 +13,6 @@ import {
   rotuloNivelEstruturaWms,
   type NivelEstruturaWms,
 } from '@/lib/estrutura-wms'
-import { TIPOS_ENDERECO_WMS } from '@/lib/endereco-wms'
 
 const STATUS_OPCOES = [
   { value: 'ativo', label: 'Ativo' },
@@ -29,13 +28,11 @@ type Props = {
   codigo: string
   nome: string
   status: string
-  tipoEndereco?: string
   salvando: boolean
   erro: string
   aoMudarCodigo: (v: string) => void
   aoMudarNome: (v: string) => void
   aoMudarStatus: (v: string) => void
-  aoMudarTipo?: (v: string) => void
   aoFechar: () => void
   aoSalvar: (e: FormEvent) => void
 }
@@ -48,13 +45,11 @@ export function ModalNivelWms({
   codigo,
   nome,
   status,
-  tipoEndereco,
   salvando,
   erro,
   aoMudarCodigo,
   aoMudarNome,
   aoMudarStatus,
-  aoMudarTipo,
   aoFechar,
   aoSalvar,
 }: Props) {
@@ -101,16 +96,6 @@ export function ModalNivelWms({
             rotulo="Nome"
             value={nome}
             onChange={(e) => aoMudarNome(e.target.value)}
-            disabled={salvando}
-          />
-        )}
-        {ehAp && (
-          <SelectPadrao
-            rotulo="Tipo de endereço"
-            valor={tipoEndereco ?? ''}
-            aoMudar={(v) => aoMudarTipo?.(v)}
-            opcoes={TIPOS_ENDERECO_WMS}
-            obrigatorio
             disabled={salvando}
           />
         )}

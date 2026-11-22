@@ -149,7 +149,6 @@ type Combinacao = [departamento: string, rua: string, predio: string, nivel: str
 type PlanoGeracao = {
   combinacoes: Combinacao[]
   nomeDepartamento?: string
-  tipo: string
 }
 
 function listaObrigatoria(parte: ParteEnderecoWms, texto: unknown): string[] {
@@ -159,8 +158,6 @@ function listaObrigatoria(parte: ParteEnderecoWms, texto: unknown): string[] {
 }
 
 function planejar(banco: Banco, corpo: Record<string, unknown>): PlanoGeracao {
-  const tipo = String(corpo.tipoPadrao || 'CH')
-
   if (typeof corpo.codigos === 'string') {
     const { codigos, erros } = interpretarCodigosWms(corpo.codigos)
     if (erros.length) throw new ErroWms(`Linha ${erros[0].linha}: ${erros[0].erro}`)
@@ -168,7 +165,7 @@ function planejar(banco: Banco, corpo: Record<string, unknown>): PlanoGeracao {
     if (codigos.length > LIMITE_GERACAO) {
       throw new ErroWms(`São ${codigos.length} códigos. O limite por vez é ${LIMITE_GERACAO}.`)
     }
-    return { combinacoes: codigos.map((c) => c.split('-') as Combinacao), tipo }
+    return { combinacoes: codigos.map((c) => c.split('-') as Combinacao) }
   }
 
   let departamento: string
@@ -194,7 +191,7 @@ function planejar(banco: Banco, corpo: Record<string, unknown>): PlanoGeracao {
     for (const predio of predios)
       for (const nivel of niveis)
         for (const ap of apartamentos) combinacoes.push([departamento, rua, predio, nivel, ap])
-  return { combinacoes, nomeDepartamento, tipo }
+  return { combinacoes, nomeDepartamento }
 }
 
 /** Acha um nó pelo caminho de códigos, sem criar. */
@@ -247,7 +244,6 @@ function gerar(banco: Banco, plano: PlanoGeracao) {
       id: novoId(),
       nivelId: noNivel.id,
       codigo,
-      tipoEndereco: plano.tipo,
       status: 'ativo',
       ativo: true,
       sequencia: proximaSequencia(irmaos),
@@ -413,7 +409,6 @@ export async function tratarWms(
           id: novoId(),
           nivelId: nivel.id,
           codigo,
-          tipoEndereco: String(corpo.tipoEndereco || 'CH'),
           status: statusValido(corpo.status),
           sequencia: proximaSequencia(irmaos),
         }
@@ -447,7 +442,6 @@ export async function tratarWms(
           throw new ErroWms(`O apartamento ${codigo} já existe neste nível.`, 409)
         }
         ap.codigo = codigo
-        if (corpo.tipoEndereco) ap.tipoEndereco = String(corpo.tipoEndereco)
         if (corpo.status !== undefined) {
           ap.status = statusValido(corpo.status)
           ap.ativo = ap.status !== 'inativo'

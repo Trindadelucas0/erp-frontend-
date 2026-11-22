@@ -103,7 +103,6 @@ function ConteudoEnderecosWms() {
   const [codigo, setCodigo] = useState('')
   const [nome, setNome] = useState('')
   const [status, setStatus] = useState('ativo')
-  const [tipoEndereco, setTipoEndereco] = useState('CH')
   const [hierarquia, setHierarquia] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [erroModal, setErroModal] = useState('')
@@ -197,7 +196,6 @@ function ConteudoEnderecosWms() {
     setCodigo('')
     setNome('')
     setStatus('ativo')
-    setTipoEndereco('CH')
     setHierarquia(breadcrumb(arvore, no.id))
     setErroModal('')
     setModalNivel(true)
@@ -224,7 +222,6 @@ function ConteudoEnderecosWms() {
     setCodigo(ap.codigo)
     setNome('')
     setStatus(ap.status)
-    setTipoEndereco(ap.tipoEndereco)
     setHierarquia(ap.codigoCompleto)
     setErroModal('')
     setModalNivel(true)
@@ -244,14 +241,12 @@ function ConteudoEnderecosWms() {
         if (editando) {
           await clienteHttp.put(`/enderecos-wms/${idEdicao}`, {
             codigo: codigoOk,
-            tipoEndereco,
             status,
           })
         } else {
           await clienteHttp.post('/enderecos-wms', {
             nivelId: parentId,
             codigo: codigoOk,
-            tipoEndereco,
             status,
           })
         }
@@ -299,7 +294,6 @@ function ConteudoEnderecosWms() {
     try {
       await clienteHttp.put(`/enderecos-wms/${ap.id}`, {
         codigo: ap.codigo,
-        tipoEndereco: ap.tipoEndereco,
         status: novo,
       })
       await carregarAps(ap.nivelId)
@@ -466,7 +460,7 @@ function ConteudoEnderecosWms() {
         Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
         <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>) — departamento com 2 dígitos, rua e
         prédio com até 2, nível com 1 e apartamento com 3. Use <strong>Cadastrar endereços</strong>{' '}
-        (vários de uma vez, por faixa ou colando códigos) ou <strong>Cadastrar vários aqui</strong> no menu da linha. O tipo (PP/CX/CH/BC) fica no apartamento. Excluir
+        (vários de uma vez, por faixa ou colando códigos) ou <strong>Cadastrar vários aqui</strong> no menu da linha. Excluir
         pede realocação se houver produto no endereço.
       </p>
       {mensagem && (
@@ -560,13 +554,11 @@ function ConteudoEnderecosWms() {
         codigo={codigo}
         nome={nome}
         status={status}
-        tipoEndereco={tipoEndereco}
         salvando={salvando}
         erro={erroModal}
         aoMudarCodigo={setCodigo}
         aoMudarNome={setNome}
         aoMudarStatus={setStatus}
-        aoMudarTipo={setTipoEndereco}
         aoFechar={() => setModalNivel(false)}
         aoSalvar={aoSalvarNivel}
       />

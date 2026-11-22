@@ -32,7 +32,6 @@ export type ApartamentoWms = {
   nivelId: string
   codigo: string
   codigoCompleto: string
-  tipoEndereco: string
   status: string
   ativo: boolean
 }
@@ -152,7 +151,6 @@ function LinhaNo({
       <td className="px-2 py-2 text-muted-foreground">
         {rotuloNivelEstruturaWms(no.nivel)}
       </td>
-      <td className="px-2 py-2 text-muted-foreground">—</td>
       <td className="px-2 py-2">
         <BadgeStatus variante={varianteStatus(status, no.ativo)}>{rotuloStatus(status, no.ativo)}</BadgeStatus>
       </td>
@@ -246,7 +244,6 @@ function LinhaAp({
         </div>
       </td>
       <td className="px-2 py-2 text-muted-foreground">Apartamento</td>
-      <td className="px-2 py-2 font-mono text-xs">{ap.tipoEndereco}</td>
       <td className="px-2 py-2">
         <BadgeStatus variante={varianteStatus(ap.status, ap.ativo)}>
           {rotuloStatus(ap.status, ap.ativo)}
@@ -304,7 +301,7 @@ export function ArvoreEnderecosWms(props: Props) {
           const okSt = props.filtroStatus === 'todos' || props.filtroStatus === st
           const okQ =
             !props.busca.trim() ||
-            textosContemTodosTermos([ap.codigo, ap.codigoCompleto, ap.tipoEndereco], props.busca)
+            textosContemTodosTermos([ap.codigo, ap.codigoCompleto], props.busca)
           if (okSt && okQ) {
             saida.push({ tipo: 'ap', ap, profundidade: no.profundidade + 1 })
           }
@@ -369,7 +366,6 @@ export function ArvoreEnderecosWms(props: Props) {
                 onOrdenar={alternarOrdenacao}
               />
               <th className="px-2 py-2 font-medium">Nível</th>
-              <th className="px-2 py-2 font-medium">Tipo</th>
               <CabecalhoColunaOrdenavel
                 coluna="situacao"
                 rotulo="Situação"
@@ -382,7 +378,7 @@ export function ArvoreEnderecosWms(props: Props) {
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
                   Nenhum endereço. Use Cadastrar endereços (departamento até o apartamento) ou Novo departamento.
                 </td>
               </tr>

@@ -171,28 +171,13 @@ export function segmentosCodigoEnderecoWms(codigo: string): ComponentesEnderecoW
   return { departamento, rua, predio, nivel, apartamento }
 }
 
-export const TIPOS_ENDERECO_WMS = [
-  { value: 'PP', label: 'PP — Porta-Pallet' },
-  { value: 'CX', label: 'CX — Caixa' },
-  { value: 'CH', label: 'CH — Chão' },
-  { value: 'BC', label: 'BC — Bancada' },
-]
-
-export function rotuloTipoEnderecoWms(tipo?: string) {
-  const t = String(tipo ?? '').trim().toUpperCase()
-  if (!t) return ''
-  return TIPOS_ENDERECO_WMS.find((o) => o.value === t)?.label ?? t
-}
-
 export type DadosDetalheEnderecoWms = Partial<ComponentesEnderecoWms> & {
   codigoCompleto?: string
-  tipoEndereco?: string
 }
 
 export type DetalheEnderecoWms = {
   codigo: string
   caminho: string
-  tipo: string
 }
 
 export function montarDetalheEnderecoWms(dados: DadosDetalheEnderecoWms): DetalheEnderecoWms | null {
@@ -209,6 +194,5 @@ export function montarDetalheEnderecoWms(dados: DadosDetalheEnderecoWms): Detalh
     caminho: PARTES_ENDERECO_WMS.filter((p) => partes[p])
       .map((p) => `${REGRAS_ENDERECO_WMS[p].rotulo} ${partes[p]}`)
       .join(' · '),
-    tipo: rotuloTipoEnderecoWms(dados.tipoEndereco),
   }
 }

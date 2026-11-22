@@ -55,7 +55,7 @@ export function ListaEnderecosEstoque({
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Só o apartamento (código completo). A lista e o campo mostram departamento, rua, prédio, nível, apartamento e tipo.
+        Só o apartamento (código completo). A lista e o campo mostram departamento, rua, prédio, nível e apartamento.
       </p>
 
       {itens.length === 0 && (

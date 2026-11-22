@@ -50,7 +50,6 @@ describe('corpoGerarEstruturaWms', () => {
   it('na aba colar envia só os códigos', () => {
     expect(corpoGerarEstruturaWms({ ...FORM_OK, aba: 'colar', codigos: '14-7-41-0-203' })).toEqual({
       codigos: '14-7-41-0-203',
-      tipoPadrao: 'CH',
     })
   })
 })

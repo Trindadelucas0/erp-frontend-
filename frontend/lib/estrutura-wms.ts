@@ -71,7 +71,6 @@ export type FormGerarWms = {
   niveis: string
   apartamentos: string
   codigos: string
-  tipoPadrao: string
 }
 
 export const FORM_GERAR_WMS_VAZIO: FormGerarWms = {
@@ -85,7 +84,6 @@ export const FORM_GERAR_WMS_VAZIO: FormGerarWms = {
   niveis: '0',
   apartamentos: '',
   codigos: '',
-  tipoPadrao: 'CH',
 }
 
 export type ResumoCadastroWms = {
@@ -131,7 +129,7 @@ export function resumirCadastroWms(form: FormGerarWms): ResumoCadastroWms {
 
 export function corpoGerarEstruturaWms(form: FormGerarWms) {
   if (form.aba === 'colar') {
-    return { codigos: form.codigos, tipoPadrao: form.tipoPadrao }
+    return { codigos: form.codigos }
   }
   return {
     departamentoId: form.novoDepartamento ? undefined : form.departamentoId || undefined,
@@ -141,7 +139,6 @@ export function corpoGerarEstruturaWms(form: FormGerarWms) {
     predios: form.predios,
     niveis: form.niveis,
     apartamentos: form.apartamentos,
-    tipoPadrao: form.tipoPadrao,
   }
 }
 
