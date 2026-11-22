@@ -23,6 +23,7 @@ import {
   type Registro,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -629,6 +630,17 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   const banco = await lerBanco()
   const usuario = usuarioDaSessao(banco, req)
   if (!usuario) return erro('Sessão expirada. Faça login novamente.', 401)
+
+  if (segmentos[0] === 'estrutura-wms' || segmentos[0] === 'enderecos-wms') {
+    try {
+      const resposta = await tratarWms(req.method, segmentos, req.nextUrl.searchParams, corpo)
+      if (resposta) return json(resposta.corpo, resposta.status)
+      return erro('Rota WMS não encontrada.', 404)
+    } catch (falha) {
+      if (falha instanceof ErroWms) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
 
   const especial = await rotaEspecial(req, caminho, segmentos, corpo, usuario)
   if (especial) return especial

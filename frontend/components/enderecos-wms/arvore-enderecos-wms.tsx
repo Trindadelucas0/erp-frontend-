@@ -29,7 +29,7 @@ import {
 
 export type ApartamentoWms = {
   id: string
-  andarId: string
+  nivelId: string
   codigo: string
   codigoCompleto: string
   tipoEndereco: string
@@ -45,7 +45,7 @@ type Linha =
 
 type Props = {
   arvore: ItemEstruturaWms[]
-  apartamentosPorAndar: Record<string, ApartamentoWms[]>
+  apartamentosPorNivel: Record<string, ApartamentoWms[]>
   busca: string
   filtroStatus: 'todos' | 'ativo' | 'bloqueado' | 'inativo'
   podeEditar: boolean
@@ -297,8 +297,8 @@ export function ArvoreEnderecosWms(props: Props) {
       if (matchStatus && matchBusca) {
         saida.push({ tipo: 'no', no, profundidade: no.profundidade, temFilhos: no.temFilhos })
       }
-      if (no.nivel === 'andar' && props.expandidos.has(no.id)) {
-        const aps = props.apartamentosPorAndar[no.id] ?? []
+      if (no.nivel === 'nivel' && props.expandidos.has(no.id)) {
+        const aps = props.apartamentosPorNivel[no.id] ?? []
         for (const ap of aps) {
           const st = ap.status ?? (ap.ativo ? 'ativo' : 'inativo')
           const okSt = props.filtroStatus === 'todos' || props.filtroStatus === st
@@ -320,7 +320,7 @@ export function ArvoreEnderecosWms(props: Props) {
       })
     }
     return saida
-  }, [props.arvore, props.expandidos, props.apartamentosPorAndar, props.busca, props.filtroStatus, ordenacao])
+  }, [props.arvore, props.expandidos, props.apartamentosPorNivel, props.busca, props.filtroStatus, ordenacao])
 
   const arrastar = Boolean(props.podeEditar && (props.aoMoverNo || props.aoMoverAp) && !props.busca.trim())
 
@@ -383,7 +383,7 @@ export function ArvoreEnderecosWms(props: Props) {
             {linhas.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
-                  Nenhum endereço. Use Cadastrar endereços (local até o apartamento) ou Novo local.
+                  Nenhum endereço. Use Cadastrar endereços (departamento até o apartamento) ou Novo departamento.
                 </td>
               </tr>
             ) : (

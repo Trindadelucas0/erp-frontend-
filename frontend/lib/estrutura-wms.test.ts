@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   FORM_GERAR_WMS_VAZIO,
   cadastroWmsProntoParaPreview,
+  completarCodigoNivelWms,
   corpoGerarEstruturaWms,
   formGerarAPartirDoNo,
 } from './estrutura-wms'
@@ -11,77 +12,58 @@ describe('corpoGerarEstruturaWms', () => {
     const corpo = corpoGerarEstruturaWms({
       ...FORM_GERAR_WMS_VAZIO,
       modo: 'um',
-      novoLocal: true,
-      novaArea: true,
-      localCodigo: 'A',
-      areaCodigo: 'RC',
-      ruaInicio: '20',
-      ruaFim: '99',
-      blocoInicio: '01',
-      blocoFim: '08',
-      andarInicio: '2',
-      andarFim: '9',
-      apartamentoInicio: '05',
-      apartamentoFim: '12',
+      novoDepartamento: true,
+      departamentoCodigo: '14',
+      ruaInicio: '7',
+      ruaFim: '9',
+      predioInicio: '41',
+      predioFim: '50',
+      nivelInicio: '0',
+      nivelFim: '3',
+      apartamentoInicio: '203',
+      apartamentoFim: '205',
     })
-    expect(corpo.localCodigo).toBe('A')
-    expect(corpo.localId).toBeUndefined()
-    expect(corpo.ruaInicio).toBe('20')
-    expect(corpo.ruaFim).toBe('20')
-    expect(corpo.apartamentoFim).toBe('05')
+    expect(corpo.departamentoCodigo).toBe('14')
+    expect(corpo.departamentoId).toBeUndefined()
+    expect(corpo.ruaInicio).toBe('7')
+    expect(corpo.ruaFim).toBe('7')
+    expect(corpo.predioFim).toBe('41')
+    expect(corpo.apartamentoFim).toBe('203')
   })
 })
 
 describe('cadastroWmsProntoParaPreview', () => {
-  it('exige local e área', () => {
+  it('exige departamento', () => {
     expect(cadastroWmsProntoParaPreview(FORM_GERAR_WMS_VAZIO)).toBe(false)
-    expect(
-      cadastroWmsProntoParaPreview({
-        ...FORM_GERAR_WMS_VAZIO,
-        localId: 'l1',
-        areaId: 'a1',
-      })
-    ).toBe(true)
+    expect(cadastroWmsProntoParaPreview({ ...FORM_GERAR_WMS_VAZIO, departamentoId: 'd1' })).toBe(true)
+  })
+})
+
+describe('completarCodigoNivelWms', () => {
+  it('aplica o padrão de cada nível', () => {
+    expect(completarCodigoNivelWms('departamento', '3')).toBe('03')
+    expect(completarCodigoNivelWms('rua', '07')).toBe('7')
+    expect(completarCodigoNivelWms('apartamento', '12')).toBe('012')
   })
 })
 
 describe('formGerarAPartirDoNo', () => {
-  it('trava ancestrais da rua e deixa faixa de bloco em diante', () => {
+  it('trava ancestrais da rua e deixa faixa de prédio em diante', () => {
     const arvore = [
       {
-        id: 'local-A',
-        nivel: 'local',
-        codigo: 'A',
-        nome: 'A',
+        id: 'dep-14',
+        nivel: 'departamento',
+        codigo: '14',
+        nome: 'Hidráulica',
         ativo: true,
         filhos: [
-          {
-            id: 'area-RC',
-            nivel: 'area',
-            codigo: 'RC',
-            nome: 'RC',
-            ativo: true,
-            parentId: 'local-A',
-            filhos: [
-              {
-                id: 'rua-20',
-                nivel: 'rua',
-                codigo: '20',
-                nome: '20',
-                ativo: true,
-                parentId: 'area-RC',
-                filhos: [],
-              },
-            ],
-          },
+          { id: 'rua-7', nivel: 'rua', codigo: '7', nome: '7', ativo: true, parentId: 'dep-14', filhos: [] },
         ],
       },
     ]
-    const form = formGerarAPartirDoNo(arvore, arvore[0]!.filhos![0]!.filhos![0]!)
-    expect(form.localId).toBe('local-A')
-    expect(form.areaId).toBe('area-RC')
-    expect(form.ruaId).toBe('rua-20')
-    expect(form.novoLocal).toBe(false)
-    expect(form.novaArea).toBe(false)
+    const form = formGerarAPartirDoNo(arvore, arvore[0]!.filhos![0]!)
+    expect(form.departamentoId).toBe('dep-14')
+    expect(form.ruaId).toBe('rua-7')
+    expect(form.novoDepartamento).toBe(false)
   })
 })

@@ -7,7 +7,7 @@ export function ConteudoDaPaginaEstruturaWms() {
   return (
     <CardPadrao titulo="Estrutura WMS">
       <p className="text-sm text-muted-foreground">
-        O cadastro do depósito (Local, Área, Rua, Bloco, Andar e Apartamento) fica em{' '}
+        O cadastro do depósito (Departamento, Rua, Prédio, Nível e Apartamento) fica em{' '}
         <Link href="/enderecos-wms" className="underline underline-offset-2">
           Endereços WMS
         </Link>

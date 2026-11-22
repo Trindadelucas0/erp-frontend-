@@ -7,8 +7,15 @@ import { SelectPadrao } from '@/components/ui/select-padrao'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { TIPOS_ENDERECO_WMS } from '@/lib/endereco-wms'
 import {
+  EXEMPLO_ENDERECO_WMS,
+  FORMATO_ENDERECO_WMS,
+  REGRAS_ENDERECO_WMS,
+  TIPOS_ENDERECO_WMS,
+  type ParteEnderecoWms,
+} from '@/lib/endereco-wms'
+import {
+  completarCodigoNivelWms,
   mascaraCodigoNivelWms,
   rotuloNivelEstruturaWms,
   type FormGerarWms,
@@ -17,7 +24,7 @@ import {
 } from '@/lib/estrutura-wms'
 import { cn } from '@/lib/utils'
 
-const ORDEM_NIVEL = ['local', 'area', 'rua', 'bloco', 'andar'] as const
+const ORDEM_NIVEL = ['departamento', 'rua', 'predio', 'nivel'] as const
 
 function nivelTravado(origem: NivelEstruturaWms | null | undefined, campo: (typeof ORDEM_NIVEL)[number]) {
   if (!origem) return false
@@ -27,8 +34,7 @@ function nivelTravado(origem: NivelEstruturaWms | null | undefined, campo: (type
 type Props = {
   aberto: boolean
   form: FormGerarWms
-  locais: ItemEstruturaWms[]
-  areas: ItemEstruturaWms[]
+  departamentos: ItemEstruturaWms[]
   ruas: ItemEstruturaWms[]
   total?: number
   exemplos?: string[]
@@ -46,11 +52,12 @@ function rotuloOpcao(item: ItemEstruturaWms) {
   return item.nome && item.nome !== item.codigo ? `${item.codigo} — ${item.nome}` : item.codigo
 }
 
+type CampoFaixa = 'rua' | 'predio' | 'nivel' | 'apartamento'
+
 export function ModalGerarEstruturaWms({
   aberto,
   form,
-  locais,
-  areas,
+  departamentos,
   ruas,
   total,
   exemplos,
@@ -64,20 +71,46 @@ export function ModalGerarEstruturaWms({
   aoConfirmar,
 }: Props) {
   const um = form.modo === 'um'
-  const travaLocal = nivelTravado(origemNivel, 'local')
-  const travaArea = nivelTravado(origemNivel, 'area')
+  const travaDepartamento = nivelTravado(origemNivel, 'departamento')
   const travaRua = nivelTravado(origemNivel, 'rua')
-  const travaBloco = nivelTravado(origemNivel, 'bloco')
-  const travaAndar = nivelTravado(origemNivel, 'andar')
-  const opcoesLocal = locais.map((l) => ({ value: l.id, label: rotuloOpcao(l) }))
-  const opcoesArea = areas.map((l) => ({ value: l.id, label: rotuloOpcao(l) }))
+  const travaPredio = nivelTravado(origemNivel, 'predio')
+  const travaNivel = nivelTravado(origemNivel, 'nivel')
+  const opcoesDepartamento = departamentos.map((d) => ({ value: d.id, label: rotuloOpcao(d) }))
   const opcoesRua = [
-    { value: '', label: um ? 'Informar código da rua' : 'Gerar ruas da faixa' },
-    ...ruas.map((l) => ({ value: l.id, label: l.codigo })),
+    { value: '', label: um ? 'Informar número da rua' : 'Gerar ruas da faixa' },
+    ...ruas.map((r) => ({ value: r.id, label: `Rua ${r.codigo}` })),
   ]
 
-  function soDigitos(nivel: string, valor: string) {
-    return mascaraCodigoNivelWms(nivel, valor)
+  /** Campos de faixa: um campo no modo "um", inicial + final no modo "vários". */
+  function camposFaixa(campo: CampoFaixa, travado: boolean) {
+    const regra = REGRAS_ENDERECO_WMS[campo as ParteEnderecoWms]
+    const chaveInicio = `${campo}Inicio` as const
+    const chaveFim = `${campo}Fim` as const
+    const plural: Record<CampoFaixa, string> = {
+      rua: 'Ruas',
+      predio: 'Prédios',
+      nivel: 'Níveis',
+      apartamento: 'Apartamentos',
+    }
+    const campoInput = (chave: typeof chaveInicio | typeof chaveFim, rotulo: string) => (
+      <InputPadrao
+        key={chave}
+        rotulo={rotulo}
+        inputMode="numeric"
+        value={form[chave]}
+        onChange={(e) => aoMudar({ ...form, [chave]: mascaraCodigoNivelWms(campo, e.target.value) })}
+        onBlur={() => aoMudar({ ...form, [chave]: completarCodigoNivelWms(campo, form[chave]) })}
+        disabled={salvando || travado}
+        className="font-mono"
+        placeholder={regra.dica}
+      />
+    )
+    return (
+      <div className={cn('grid gap-3', um ? 'grid-cols-1' : 'grid-cols-2')}>
+        {campoInput(chaveInicio, um ? regra.rotulo : `${plural[campo]} — inicial`)}
+        {!um && campoInput(chaveFim, `${plural[campo]} — final`)}
+      </div>
+    )
   }
 
   return (
@@ -92,7 +125,7 @@ export function ModalGerarEstruturaWms({
       descricao={
         origemNivel && caminho
           ? `Caminho: ${caminho}. Só a faixa abaixo deste item. O tipo fica no apartamento.`
-          : 'O código nasce sozinho: LOCAL-ÁREA-RUA-BLOCO-ANDAR-AP (ex.: A-RC-20-01-2-05). O tipo fica só no apartamento.'
+          : `O código nasce sozinho: ${FORMATO_ENDERECO_WMS} (ex.: ${EXEMPLO_ENDERECO_WMS}). O tipo fica só no apartamento.`
       }
       largura="xl"
       rodape={
@@ -139,193 +172,87 @@ export function ModalGerarEstruturaWms({
           </Button>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            {!travaLocal && (
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={form.novoLocal}
-                  disabled={salvando}
-                  onCheckedChange={(v) =>
-                    aoMudar({
-                      ...form,
-                      novoLocal: v === true,
-                      localId: v === true ? '' : form.localId,
-                      novaArea: v === true ? true : form.novaArea,
-                      areaId: v === true ? '' : form.areaId,
-                      ruaId: '',
-                    })
-                  }
-                />
-                Novo local
-              </label>
-            )}
-            {form.novoLocal && !travaLocal ? (
-              <div className="grid gap-2">
-                <InputPadrao
-                  rotulo="Código do local"
-                  obrigatorio
-                  value={form.localCodigo}
-                  onChange={(e) =>
-                    aoMudar({ ...form, localCodigo: soDigitos('local', e.target.value) })
-                  }
-                  disabled={salvando}
-                  className="font-mono"
-                />
-                <InputPadrao
-                  rotulo="Nome do local"
-                  value={form.localNome}
-                  onChange={(e) => aoMudar({ ...form, localNome: e.target.value })}
-                  disabled={salvando}
-                />
-              </div>
-            ) : (
-              <SelectPadrao
-                rotulo="Local"
-                valor={form.localId}
-                aoMudar={(v) => aoMudar({ ...form, localId: v, areaId: '', ruaId: '' })}
-                opcoes={opcoesLocal}
-                obrigatorio
-                disabled={salvando || travaLocal}
-                placeholder={opcoesLocal.length ? 'Selecione' : 'Nenhum local — marque Novo local'}
+        <div className="space-y-2">
+          {!travaDepartamento && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={form.novoDepartamento}
+                disabled={salvando}
+                onCheckedChange={(v) =>
+                  aoMudar({
+                    ...form,
+                    novoDepartamento: v === true,
+                    departamentoId: v === true ? '' : form.departamentoId,
+                    ruaId: '',
+                  })
+                }
               />
-            )}
-          </div>
-          <div className="space-y-2">
-            {!travaArea && (
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={form.novaArea}
-                  disabled={salvando || form.novoLocal}
-                  onCheckedChange={(v) =>
-                    aoMudar({
-                      ...form,
-                      novaArea: v === true,
-                      areaId: v === true ? '' : form.areaId,
-                      ruaId: '',
-                    })
-                  }
-                />
-                Nova área
-              </label>
-            )}
-            {form.novaArea && !travaArea ? (
-              <div className="grid gap-2">
-                <InputPadrao
-                  rotulo="Código da área"
-                  obrigatorio
-                  value={form.areaCodigo}
-                  onChange={(e) =>
-                    aoMudar({ ...form, areaCodigo: soDigitos('area', e.target.value) })
-                  }
-                  disabled={salvando}
-                  className="font-mono"
-                />
-                <InputPadrao
-                  rotulo="Nome da área"
-                  value={form.areaNome}
-                  onChange={(e) => aoMudar({ ...form, areaNome: e.target.value })}
-                  disabled={salvando}
-                />
-              </div>
-            ) : (
-              <SelectPadrao
-                rotulo="Área"
-                valor={form.areaId}
-                aoMudar={(v) => aoMudar({ ...form, areaId: v, ruaId: '' })}
-                opcoes={opcoesArea}
+              Novo departamento
+            </label>
+          )}
+          {form.novoDepartamento && !travaDepartamento ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <InputPadrao
+                rotulo="Departamento"
                 obrigatorio
-                disabled={salvando || travaArea || (!form.localId && !form.novoLocal)}
-                placeholder={form.localId || form.novoLocal ? 'Selecione' : 'Selecione o local'}
+                inputMode="numeric"
+                value={form.departamentoCodigo}
+                onChange={(e) =>
+                  aoMudar({
+                    ...form,
+                    departamentoCodigo: mascaraCodigoNivelWms('departamento', e.target.value),
+                  })
+                }
+                onBlur={() =>
+                  aoMudar({
+                    ...form,
+                    departamentoCodigo: completarCodigoNivelWms('departamento', form.departamentoCodigo),
+                  })
+                }
+                disabled={salvando}
+                className="font-mono"
+                placeholder={REGRAS_ENDERECO_WMS.departamento.dica}
               />
-            )}
-          </div>
+              <InputPadrao
+                rotulo="Nome do departamento"
+                value={form.departamentoNome}
+                onChange={(e) => aoMudar({ ...form, departamentoNome: e.target.value })}
+                disabled={salvando}
+                placeholder="Ex.: Hidráulica"
+              />
+            </div>
+          ) : (
+            <SelectPadrao
+              rotulo="Departamento"
+              valor={form.departamentoId}
+              aoMudar={(v) => aoMudar({ ...form, departamentoId: v, ruaId: '' })}
+              opcoes={opcoesDepartamento}
+              obrigatorio
+              disabled={salvando || travaDepartamento}
+              placeholder={
+                opcoesDepartamento.length ? 'Selecione' : 'Nenhum departamento — marque Novo departamento'
+              }
+            />
+          )}
         </div>
 
         {!travaRua && (
-        <SelectPadrao
-          rotulo="Rua cadastrada"
-          valor={form.ruaId}
-          aoMudar={(v) => aoMudar({ ...form, ruaId: v })}
-          opcoes={opcoesRua}
-          disabled={salvando || form.novaArea || (!form.areaId && !form.novaArea)}
-        />
-        )}
-        {!form.ruaId && !travaRua && (
-          <div className={cn('grid gap-3', um ? 'sm:grid-cols-1' : 'sm:grid-cols-2')}>
-            <InputPadrao
-              rotulo={um ? 'Rua' : 'Ruas — inicial'}
-              value={form.ruaInicio}
-              onChange={(e) => aoMudar({ ...form, ruaInicio: soDigitos('rua', e.target.value) })}
-              disabled={salvando}
-              className="font-mono"
-            />
-            {!um && (
-              <InputPadrao
-                rotulo="Ruas — final"
-                value={form.ruaFim}
-                onChange={(e) => aoMudar({ ...form, ruaFim: soDigitos('rua', e.target.value) })}
-                disabled={salvando}
-                className="font-mono"
-              />
-            )}
-          </div>
+          <SelectPadrao
+            rotulo="Rua cadastrada"
+            valor={form.ruaId}
+            aoMudar={(v) => aoMudar({ ...form, ruaId: v })}
+            opcoes={opcoesRua}
+            disabled={salvando || form.novoDepartamento || !form.departamentoId}
+          />
         )}
 
-        <div className={cn('grid gap-3', um ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-          <InputPadrao
-            rotulo={um ? 'Bloco' : 'Blocos — inicial'}
-            value={form.blocoInicio}
-            onChange={(e) => aoMudar({ ...form, blocoInicio: soDigitos('bloco', e.target.value) })}
-            disabled={salvando || travaBloco}
-            className="font-mono"
-          />
-          {!um && (
-            <InputPadrao
-              rotulo="Blocos — final"
-              value={form.blocoFim}
-              onChange={(e) => aoMudar({ ...form, blocoFim: soDigitos('bloco', e.target.value) })}
-              disabled={salvando || travaBloco}
-              className="font-mono"
-            />
-          )}
-          <InputPadrao
-            rotulo={um ? 'Andar' : 'Andares — inicial'}
-            value={form.andarInicio}
-            onChange={(e) => aoMudar({ ...form, andarInicio: soDigitos('andar', e.target.value) })}
-            disabled={salvando || travaAndar}
-            className="font-mono"
-          />
-          {!um && (
-            <InputPadrao
-              rotulo="Andares — final"
-              value={form.andarFim}
-              onChange={(e) => aoMudar({ ...form, andarFim: soDigitos('andar', e.target.value) })}
-              disabled={salvando || travaAndar}
-              className="font-mono"
-            />
-          )}
-          <InputPadrao
-            rotulo={um ? 'Apartamento' : 'Apartamentos — inicial'}
-            value={form.apartamentoInicio}
-            onChange={(e) =>
-              aoMudar({ ...form, apartamentoInicio: soDigitos('apartamento', e.target.value) })
-            }
-            disabled={salvando}
-            className="font-mono"
-          />
-          {!um && (
-            <InputPadrao
-              rotulo="Apartamentos — final"
-              value={form.apartamentoFim}
-              onChange={(e) =>
-                aoMudar({ ...form, apartamentoFim: soDigitos('apartamento', e.target.value) })
-              }
-              disabled={salvando}
-              className="font-mono"
-            />
-          )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {!form.ruaId && !travaRua && camposFaixa('rua', false)}
+          {camposFaixa('predio', travaPredio)}
+          {camposFaixa('nivel', travaNivel)}
+          {camposFaixa('apartamento', false)}
         </div>
+
         <SelectPadrao
           rotulo="Tipo padrão"
           valor={form.tipoPadrao}

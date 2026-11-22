@@ -30,6 +30,7 @@ import {
   type ItemEstruturaWms,
   type NivelEstruturaWms,
 } from '@/lib/estrutura-wms'
+import { EXEMPLO_ENDERECO_WMS, FORMATO_ENDERECO_WMS } from '@/lib/endereco-wms'
 import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
 import { ModalNivelWms } from '@/components/enderecos-wms/modal-nivel-wms'
 import { ModalGerarEstruturaWms } from '@/components/enderecos-wms/modal-gerar-estrutura-wms'
@@ -93,7 +94,7 @@ function ConteudoEnderecosWms() {
 
   const [modalNivel, setModalNivel] = useState(false)
   const [editando, setEditando] = useState(false)
-  const [nivelForm, setNivelForm] = useState<NivelEstruturaWms | 'apartamento'>('local')
+  const [nivelForm, setNivelForm] = useState<NivelEstruturaWms | 'apartamento'>('departamento')
   const [parentId, setParentId] = useState<string | null>(null)
   const [idEdicao, setIdEdicao] = useState('')
   const [codigo, setCodigo] = useState('')
@@ -114,7 +115,7 @@ function ConteudoEnderecosWms() {
     id: string
     titulo: string
     mensagem: string
-    andarId?: string
+    nivelId?: string
   } | null>(null)
   const [excluindo, setExcluindo] = useState(false)
 
@@ -145,14 +146,14 @@ function ConteudoEnderecosWms() {
     })
   }, [busca, arvore])
 
-  async function carregarAps(andarId: string) {
+  async function carregarAps(nivelId: string) {
     try {
       const { data } = await clienteHttp.get(
-        `/enderecos-wms?andarId=${encodeURIComponent(andarId)}&incluirInativos=true`
+        `/enderecos-wms?nivelId=${encodeURIComponent(nivelId)}&incluirInativos=true`
       )
-      setAps((prev) => ({ ...prev, [andarId]: data.enderecos ?? [] }))
+      setAps((prev) => ({ ...prev, [nivelId]: data.enderecos ?? [] }))
     } catch {
-      setAps((prev) => ({ ...prev, [andarId]: [] }))
+      setAps((prev) => ({ ...prev, [nivelId]: [] }))
     }
   }
 
@@ -163,15 +164,15 @@ function ConteudoEnderecosWms() {
       else {
         prox.add(id)
         const no = acharNo(arvore, id)
-        if (no?.nivel === 'andar') void carregarAps(id)
+        if (no?.nivel === 'nivel') void carregarAps(id)
       }
       return prox
     })
   }
 
-  function abrirNovoLocal() {
+  function abrirNovoDepartamento() {
     setEditando(false)
-    setNivelForm('local')
+    setNivelForm('departamento')
     setParentId(null)
     setIdEdicao('')
     setCodigo('')
@@ -214,7 +215,7 @@ function ConteudoEnderecosWms() {
   function aoEditarAp(ap: ApartamentoWms) {
     setEditando(true)
     setNivelForm('apartamento')
-    setParentId(ap.andarId)
+    setParentId(ap.nivelId)
     setIdEdicao(ap.id)
     setCodigo(ap.codigo)
     setNome('')
@@ -244,7 +245,7 @@ function ConteudoEnderecosWms() {
           })
         } else {
           await clienteHttp.post('/enderecos-wms', {
-            andarId: parentId,
+            nivelId: parentId,
             codigo: codigoOk,
             tipoEndereco,
             status,
@@ -261,7 +262,7 @@ function ConteudoEnderecosWms() {
       } else {
         await clienteHttp.post('/estrutura-wms', {
           parentId: parentId || undefined,
-          nivel: parentId ? undefined : 'local',
+          nivel: parentId ? undefined : 'departamento',
           codigo: codigoOk,
           nome: nome.trim() || codigoOk,
           status,
@@ -297,7 +298,7 @@ function ConteudoEnderecosWms() {
         tipoEndereco: ap.tipoEndereco,
         status: novo,
       })
-      await carregarAps(ap.andarId)
+      await carregarAps(ap.nivelId)
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
     }
@@ -316,23 +317,18 @@ function ConteudoEnderecosWms() {
     try {
       await clienteHttp.patch(`/enderecos-wms/${id}/mover`, { alvoId, posicao })
       const ap = Object.values(aps).flat().find((a) => a.id === id)
-      if (ap) await carregarAps(ap.andarId)
+      if (ap) await carregarAps(ap.nivelId)
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Não foi possível mover.'))
     }
   }
 
-  const locais = useMemo(() => arvore.filter((n) => n.nivel === 'local'), [arvore])
-  const areas = useMemo(() => {
-    if (formGerar.novoLocal) return []
-    const local = locais.find((l) => l.id === formGerar.localId)
-    return local?.filhos ?? []
-  }, [locais, formGerar.localId, formGerar.novoLocal])
+  const departamentos = useMemo(() => arvore.filter((n) => n.nivel === 'departamento'), [arvore])
   const ruas = useMemo(() => {
-    if (formGerar.novaArea) return []
-    const area = areas.find((a) => a.id === formGerar.areaId)
-    return area?.filhos ?? []
-  }, [areas, formGerar.areaId, formGerar.novaArea])
+    if (formGerar.novoDepartamento) return []
+    const departamento = departamentos.find((d) => d.id === formGerar.departamentoId)
+    return departamento?.filhos ?? []
+  }, [departamentos, formGerar.departamentoId, formGerar.novoDepartamento])
 
   useEffect(() => {
     if (!modalGerar) return
@@ -364,7 +360,7 @@ function ConteudoEnderecosWms() {
     try {
       const { data } = await clienteHttp.post('/estrutura-wms/gerar', corpoGerarEstruturaWms(formGerar))
       const ids: string[] = data.idsParaExpandir ?? []
-      const andares: string[] = data.andarIds ?? []
+      const niveis: string[] = data.nivelIds ?? []
       setModalGerar(false)
       setPreview(null)
       setMensagem(
@@ -372,7 +368,7 @@ function ConteudoEnderecosWms() {
       )
       setExpandidos(new Set(ids))
       await carregar()
-      await Promise.all(andares.map((id) => carregarAps(id)))
+      await Promise.all(niveis.map((id) => carregarAps(id)))
     } catch (err: unknown) {
       setErroModal(extrairMensagemApi(err, 'Não foi possível gerar.'))
     } finally {
@@ -381,13 +377,11 @@ function ConteudoEnderecosWms() {
   }
 
   function abrirCadastrarEnderecos() {
-    const localRaiz = arvore.find((n) => n.nivel === 'local')
-    const inicial: FormGerarWms = { ...FORM_GERAR_WMS_VAZIO, localId: localRaiz?.id ?? '' }
-    if (inicial.localId) {
-      const primeiraArea = localRaiz?.filhos?.find((f) => f.nivel === 'area') ?? localRaiz?.filhos?.[0]
-      if (primeiraArea) inicial.areaId = primeiraArea.id
-    } else {
-      inicial.novoLocal = true
+    const primeiro = arvore.find((n) => n.nivel === 'departamento')
+    const inicial: FormGerarWms = {
+      ...FORM_GERAR_WMS_VAZIO,
+      departamentoId: primeiro?.id ?? '',
+      novoDepartamento: !primeiro,
     }
     setOrigemGerar(null)
     setCaminhoGerar('')
@@ -424,7 +418,7 @@ function ConteudoEnderecosWms() {
     setExclusao({
       tipo: 'ap',
       id: ap.id,
-      andarId: ap.andarId,
+      nivelId: ap.nivelId,
       titulo: `Excluir apartamento ${ap.codigo}?`,
       mensagem: `Remove ${ap.codigoCompleto}. Se houver produto neste endereço, a exclusão será recusada para você realocar antes.`,
     })
@@ -437,7 +431,7 @@ function ConteudoEnderecosWms() {
     try {
       if (exclusao.tipo === 'ap') {
         await clienteHttp.delete(`/enderecos-wms/${exclusao.id}`)
-        if (exclusao.andarId) await carregarAps(exclusao.andarId)
+        if (exclusao.nivelId) await carregarAps(exclusao.nivelId)
         await carregar()
       } else {
         await clienteHttp.delete(`/estrutura-wms/${exclusao.id}`)
@@ -458,8 +452,9 @@ function ConteudoEnderecosWms() {
     <div className="min-w-0 space-y-6">
       <TituloPagina caminho="Logística > Endereços WMS">Endereços WMS</TituloPagina>
       <p className="text-sm text-muted-foreground">
-        Formato: <span className="font-mono">LOCAL-ÁREA-RUA-BLOCO-ANDAR-AP</span> (ex.:{' '}
-        <span className="font-mono">A-RC-20-01-2-05</span>). Use <strong>Cadastrar endereços</strong>{' '}
+        Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
+        <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>) — departamento com 2 dígitos, rua e
+        prédio com até 2, nível com 1 e apartamento com 3. Use <strong>Cadastrar endereços</strong>{' '}
         ou <strong>Gerar em massa</strong> na linha. O tipo (PP/CX/CH/BC) fica no apartamento. Excluir
         pede realocação se houver produto no endereço.
       </p>
@@ -480,8 +475,8 @@ function ConteudoEnderecosWms() {
                   <Plus className="mr-1 inline size-4" />
                   Cadastrar endereços
                 </BotaoPrimario>
-                <Button type="button" variant="outline" onClick={abrirNovoLocal}>
-                  Novo local
+                <Button type="button" variant="outline" onClick={abrirNovoDepartamento}>
+                  Novo departamento
                 </Button>
               </>
             )}
@@ -494,7 +489,7 @@ function ConteudoEnderecosWms() {
             nomeCampo="busca-lista-enderecos-wms"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Código, RC, 20-01…"
+            placeholder="Código ou trecho (ex.: 14-7-41)"
           />
           <SelectPadrao
             rotulo="Situação"
@@ -513,7 +508,7 @@ function ConteudoEnderecosWms() {
         ) : (
           <ArvoreEnderecosWms
             arvore={arvore}
-            apartamentosPorAndar={aps}
+            apartamentosPorNivel={aps}
             busca={busca}
             filtroStatus={filtroStatus}
             podeEditar={podeEditar}
@@ -541,9 +536,9 @@ function ConteudoEnderecosWms() {
             ? 'Editar'
             : nivelForm === 'apartamento'
               ? 'Novo apartamento'
-              : nivelForm === 'local'
-                ? 'Novo local'
-                : ROTULO_NOVO_FILHO[acharNo(arvore, parentId ?? '')?.nivel ?? 'local'] ?? 'Novo'
+              : nivelForm === 'departamento'
+                ? 'Novo departamento'
+                : ROTULO_NOVO_FILHO[acharNo(arvore, parentId ?? '')?.nivel ?? 'departamento'] ?? 'Novo'
         }
         nivel={nivelForm}
         hierarquia={hierarquia}
@@ -564,8 +559,7 @@ function ConteudoEnderecosWms() {
       <ModalGerarEstruturaWms
         aberto={modalGerar}
         form={formGerar}
-        locais={locais}
-        areas={areas}
+        departamentos={departamentos}
         ruas={ruas}
         total={preview?.total}
         exemplos={preview?.exemplos}

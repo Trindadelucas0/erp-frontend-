@@ -47,8 +47,6 @@ function LinhasDetalheEndereco({ dados, className }: { dados: DadosDetalheEndere
   if (!detalhe) return null
   return (
     <div className={className}>
-      {detalhe.local ? <p>{detalhe.local}</p> : null}
-      {detalhe.area ? <p>{detalhe.area}</p> : null}
       {detalhe.caminho ? <p>{detalhe.caminho}</p> : null}
       {detalhe.tipo ? <p>{detalhe.tipo}</p> : null}
     </div>
@@ -258,14 +256,14 @@ export function ComboboxEnderecoWms({
         )}
         {!carregando && !semPermissao && !erroRede && !busca.trim() && (
           <li className="px-3 py-2 text-muted-foreground">
-            Digite o código do apartamento (ex.: A-RC-20-01-2-05) ou trechos (RC 20 05). Local e área da
-            árvore não aparecem aqui.
+            Digite o código do apartamento (ex.: 14-7-41-0-203) ou trechos (14 7 41). Departamento, rua,
+            prédio e nível sozinhos não aparecem aqui.
           </li>
         )}
         {!carregando && !semPermissao && !erroRede && busca.trim() && opcoes.length === 0 && (
           <li className="px-3 py-2 text-muted-foreground">
-            Nenhum apartamento encontrado. Na tela Endereços WMS abra até o andar e cadastre o
-            apartamento (folha da árvore). RC, Expedição e o prédio sozinhos não são endereço de produto.
+            Nenhum apartamento encontrado. Na tela Endereços WMS abra até o nível e cadastre o
+            apartamento (folha da árvore). Departamento, rua e prédio sozinhos não são endereço de produto.
           </li>
         )}
         {!carregando &&
@@ -310,7 +308,7 @@ export function ComboboxEnderecoWms({
             }}
             onFocus={abrirSeFechado}
             disabled={disabled}
-            placeholder="Buscar apartamento (ex.: A-RC-20-01-2-05)"
+            placeholder="Buscar apartamento (ex.: 14-7-41-0-203)"
             autoComplete="off"
             className={cn(
               classesCampo,

@@ -8,8 +8,9 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import {
   completarCodigoNivelWms,
+  dicaCodigoNivelWms,
   mascaraCodigoNivelWms,
-  ROTULOS_NIVEL_ESTRUTURA_WMS,
+  rotuloNivelEstruturaWms,
   type NivelEstruturaWms,
 } from '@/lib/estrutura-wms'
 import { TIPOS_ENDERECO_WMS } from '@/lib/endereco-wms'
@@ -85,15 +86,17 @@ export function ModalNivelWms({
           <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erro}</p>
         )}
         <InputPadrao
-          rotulo="Código"
+          rotulo={rotuloNivelEstruturaWms(nivel)}
           obrigatorio
+          inputMode="numeric"
           value={codigo}
           onChange={(e) => aoMudarCodigo(mascaraCodigoNivelWms(nivel, e.target.value))}
           onBlur={() => aoMudarCodigo(completarCodigoNivelWms(nivel, codigo))}
           disabled={salvando}
           className="font-mono"
+          placeholder={dicaCodigoNivelWms(nivel)}
         />
-        {!ehAp && nivel !== 'rua' && nivel !== 'bloco' && (
+        {nivel === 'departamento' && (
           <InputPadrao
             rotulo="Nome"
             value={nome}
@@ -119,9 +122,8 @@ export function ModalNivelWms({
           disabled={salvando}
         />
         <p className="text-xs text-muted-foreground">
-          {ehAp
-            ? 'O código completo é montado automaticamente.'
-            : `Nível: ${ROTULOS_NIVEL_ESTRUTURA_WMS[nivel]}`}
+          {`${rotuloNivelEstruturaWms(nivel)}: ${dicaCodigoNivelWms(nivel)}.`}
+          {ehAp ? ' O código completo (DEP-RUA-PRÉDIO-NÍVEL-APTO) é montado automaticamente.' : ''}
         </p>
       </form>
     </Modal>

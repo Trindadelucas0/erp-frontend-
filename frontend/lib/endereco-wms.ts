@@ -1,63 +1,83 @@
-export type ComponentesEnderecoWms = {
-  local: string
-  area: string
-  rua: string
-  bloco: string
-  andar: string
-  posicao: string
+/**
+ * Endereçamento WMS: DEPARTAMENTO-RUA-PRÉDIO-NÍVEL-APARTAMENTO (ex.: 14-7-41-0-203).
+ *
+ * - Departamento: 2 dígitos (13, 05)
+ * - Rua: até 2 dígitos (7, 16)
+ * - Prédio: até 2 dígitos (4, 41)
+ * - Nível: 1 dígito (0 a 9)
+ * - Apartamento: 3 dígitos (203)
+ *
+ * Funções puras: usadas pela tela e pela API local (app/api).
+ */
+
+export type ParteEnderecoWms = 'departamento' | 'rua' | 'predio' | 'nivel' | 'apartamento'
+
+export const PARTES_ENDERECO_WMS: readonly ParteEnderecoWms[] = [
+  'departamento',
+  'rua',
+  'predio',
+  'nivel',
+  'apartamento',
+]
+
+type RegraParte = {
+  rotulo: string
+  /** Máximo de dígitos aceitos. */
+  max: number
+  /** Quantidade fixa (completa com zeros à esquerda). Ausente = sem zeros à esquerda. */
+  fixo?: number
+  dica: string
 }
 
-function soDigitos(valor: string, max: number): string {
-  return String(valor ?? '').replace(/\D/g, '').slice(0, max)
+export const REGRAS_ENDERECO_WMS: Record<ParteEnderecoWms, RegraParte> = {
+  departamento: { rotulo: 'Departamento', max: 2, fixo: 2, dica: '2 dígitos (ex.: 14)' },
+  rua: { rotulo: 'Rua', max: 2, dica: 'até 2 dígitos (ex.: 7)' },
+  predio: { rotulo: 'Prédio', max: 2, dica: 'até 2 dígitos (ex.: 41)' },
+  nivel: { rotulo: 'Nível', max: 1, dica: '1 dígito (ex.: 0)' },
+  apartamento: { rotulo: 'Apartamento', max: 3, fixo: 3, dica: '3 dígitos (ex.: 203)' },
 }
 
-function soAlfanumerico(valor: string, max: number): string {
-  return String(valor ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, max)
+export const FORMATO_ENDERECO_WMS = 'DEP-RUA-PRÉDIO-NÍVEL-APTO'
+export const EXEMPLO_ENDERECO_WMS = '14-7-41-0-203'
+
+/** Deixa só dígitos, no limite da parte (usar enquanto digita). */
+export function mascaraParteEnderecoWms(parte: ParteEnderecoWms, valor: string): string {
+  return String(valor ?? '').replace(/\D/g, '').slice(0, REGRAS_ENDERECO_WMS[parte].max)
 }
 
-function pad2(valor: string): string {
-  const d = soDigitos(valor, 4)
-  if (d.length === 0) return ''
-  if (d.length === 1) return d.padStart(2, '0')
-  return d
+/** Forma final da parte: completa zeros (dep/apto) ou tira zeros à esquerda (rua/prédio). */
+export function normalizarParteEnderecoWms(parte: ParteEnderecoWms, valor: string): string {
+  const digitos = mascaraParteEnderecoWms(parte, valor)
+  if (!digitos) return ''
+  const regra = REGRAS_ENDERECO_WMS[parte]
+  if (regra.fixo) return digitos.padStart(regra.fixo, '0')
+  return String(Number(digitos))
 }
 
-export function mascaraRuaOuPosicao(valor: string): string {
-  return soDigitos(valor, 4)
+/** Mensagem de erro da parte, ou '' se estiver válida. */
+export function validarParteEnderecoWms(parte: ParteEnderecoWms, valor: string): string {
+  const regra = REGRAS_ENDERECO_WMS[parte]
+  const bruto = String(valor ?? '').trim()
+  if (!bruto) return `Informe ${regra.rotulo.toLowerCase()}.`
+  if (!/^\d+$/.test(bruto)) return `${regra.rotulo} aceita só números.`
+  if (bruto.length > regra.max) return `${regra.rotulo}: ${regra.dica}.`
+  return ''
 }
 
-export function completarDoisDigitos(valor: string): string {
-  return pad2(valor)
-}
+export type ComponentesEnderecoWms = Record<ParteEnderecoWms, string>
 
 export function montarCodigoEnderecoWms(c: ComponentesEnderecoWms): string | null {
-  const local = soAlfanumerico(c.local, 6)
-  const area = soAlfanumerico(c.area, 6)
-  const rua = pad2(c.rua)
-  const bloco = pad2(c.bloco)
-  const andar = soDigitos(c.andar, 2)
-  const posicao = pad2(c.posicao)
-  if (!local || !area || !rua || !bloco || !andar || !posicao) return null
-  return `${local}-${area}-${rua}-${bloco}-${andar}-${posicao}`
+  const partes = PARTES_ENDERECO_WMS.map((p) => normalizarParteEnderecoWms(p, c[p]))
+  if (partes.some((p) => !p)) return null
+  return partes.join('-')
 }
 
-export function rotuloNivelWms(codigo: string, nomes?: Record<string, string>): string {
-  return nomes?.[codigo] ?? codigo
-}
-
-export const ROTULOS_LOCAL_WMS: Record<string, string> = {
-  A: 'Prédio principal da fábrica',
-  B: 'Prédio secundário / Anexo II',
-}
-
-export const ROTULOS_AREA_WMS: Record<string, string> = {
-  RC: 'Recebimento',
-  EX: 'Expedição',
-  CQ: 'Controle de Qualidade',
+export function segmentosCodigoEnderecoWms(codigo: string): ComponentesEnderecoWms | null {
+  const partes = String(codigo ?? '').trim().split('-')
+  if (partes.length !== PARTES_ENDERECO_WMS.length) return null
+  if (partes.some((p) => !/^\d+$/.test(p))) return null
+  const [departamento, rua, predio, nivel, apartamento] = partes
+  return { departamento, rua, predio, nivel, apartamento }
 }
 
 export const TIPOS_ENDERECO_WMS = [
@@ -67,66 +87,37 @@ export const TIPOS_ENDERECO_WMS = [
   { value: 'BC', label: 'BC — Bancada' },
 ]
 
-export function segmentosCodigoEnderecoWms(codigo: string): ComponentesEnderecoWms | null {
-  const partes = codigo.trim().toUpperCase().split('-')
-  if (partes.length !== 6) return null
-  const [local, area, rua, bloco, andar, posicao] = partes
-  if (!local || !area || !rua || !bloco || !andar || !posicao) return null
-  return { local, area, rua, bloco, andar, posicao }
-}
-
-export type DadosDetalheEnderecoWms = {
-  codigoCompleto?: string
-  local?: string
-  area?: string
-  rua?: string
-  bloco?: string
-  andar?: string
-  posicao?: string
-  tipoEndereco?: string
-}
-
-export type DetalheEnderecoWms = {
-  codigo: string
-  local: string
-  area: string
-  caminho: string
-  tipo: string
-}
-
-function comNome(codigo: string, rotulos: Record<string, string>) {
-  const nome = rotulos[codigo]
-  return nome ? `${codigo} — ${nome}` : codigo
-}
-
 export function rotuloTipoEnderecoWms(tipo?: string) {
   const t = String(tipo ?? '').trim().toUpperCase()
   if (!t) return ''
   return TIPOS_ENDERECO_WMS.find((o) => o.value === t)?.label ?? t
 }
 
+export type DadosDetalheEnderecoWms = Partial<ComponentesEnderecoWms> & {
+  codigoCompleto?: string
+  tipoEndereco?: string
+}
+
+export type DetalheEnderecoWms = {
+  codigo: string
+  caminho: string
+  tipo: string
+}
+
 export function montarDetalheEnderecoWms(dados: DadosDetalheEnderecoWms): DetalheEnderecoWms | null {
   const doCodigo = dados.codigoCompleto ? segmentosCodigoEnderecoWms(dados.codigoCompleto) : null
-  const local = (dados.local || doCodigo?.local || '').trim().toUpperCase()
-  const area = (dados.area || doCodigo?.area || '').trim().toUpperCase()
-  const rua = (dados.rua || doCodigo?.rua || '').trim()
-  const bloco = (dados.bloco || doCodigo?.bloco || '').trim()
-  const andar = (dados.andar || doCodigo?.andar || '').trim()
-  const posicao = (dados.posicao || doCodigo?.posicao || '').trim()
+  const partes = Object.fromEntries(
+    PARTES_ENDERECO_WMS.map((p) => [p, String(dados[p] || doCodigo?.[p] || '').trim()])
+  ) as ComponentesEnderecoWms
   const codigo =
     dados.codigoCompleto?.trim() ||
-    (local && area && rua && bloco && andar && posicao
-      ? `${local}-${area}-${rua}-${bloco}-${andar}-${posicao}`
-      : '')
+    (PARTES_ENDERECO_WMS.every((p) => partes[p]) ? PARTES_ENDERECO_WMS.map((p) => partes[p]).join('-') : '')
   if (!codigo) return null
-  const tipo = rotuloTipoEnderecoWms(dados.tipoEndereco)
   return {
     codigo,
-    local: local ? `Local ${comNome(local, ROTULOS_LOCAL_WMS)}` : '',
-    area: area ? `Área ${comNome(area, ROTULOS_AREA_WMS)}` : '',
-    caminho: [rua && `Rua ${rua}`, bloco && `Bloco ${bloco}`, andar && `Andar ${andar}`, posicao && `Apartamento ${posicao}`]
-      .filter(Boolean)
+    caminho: PARTES_ENDERECO_WMS.filter((p) => partes[p])
+      .map((p) => `${REGRAS_ENDERECO_WMS[p].rotulo} ${partes[p]}`)
       .join(' · '),
-    tipo,
+    tipo: rotuloTipoEnderecoWms(dados.tipoEndereco),
   }
 }
