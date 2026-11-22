@@ -1,7 +1,11 @@
 import {
+  interpretarCodigosWms,
+  interpretarListaWms,
   mascaraParteEnderecoWms,
   normalizarParteEnderecoWms,
   REGRAS_ENDERECO_WMS,
+  validarParteEnderecoWms,
+  type ListaInterpretadaWms,
   type ParteEnderecoWms,
 } from './endereco-wms'
 
@@ -43,79 +47,107 @@ export const ROTULO_NOVO_FILHO: Record<string, string> = {
   nivel: 'Novo apartamento',
 }
 
-export type ModoCadastroWms = 'um' | 'varios'
+/** Aba do cadastro: montar por campos (lista/faixa) ou colar códigos prontos. */
+export type AbaCadastroWms = 'campos' | 'colar'
+
+/** Campos que aceitam lista e faixa ("1-5, 8"). */
+export type CampoListaWms = 'ruas' | 'predios' | 'niveis' | 'apartamentos'
+
+export const PARTE_DO_CAMPO_WMS: Record<CampoListaWms, ParteEnderecoWms> = {
+  ruas: 'rua',
+  predios: 'predio',
+  niveis: 'nivel',
+  apartamentos: 'apartamento',
+}
 
 export type FormGerarWms = {
-  modo: ModoCadastroWms
+  aba: AbaCadastroWms
   novoDepartamento: boolean
   departamentoId: string
   departamentoCodigo: string
   departamentoNome: string
-  ruaId: string
-  ruaInicio: string
-  ruaFim: string
-  predioInicio: string
-  predioFim: string
-  nivelInicio: string
-  nivelFim: string
-  apartamentoInicio: string
-  apartamentoFim: string
+  ruas: string
+  predios: string
+  niveis: string
+  apartamentos: string
+  codigos: string
   tipoPadrao: string
 }
 
 export const FORM_GERAR_WMS_VAZIO: FormGerarWms = {
-  modo: 'um',
+  aba: 'campos',
   novoDepartamento: false,
   departamentoId: '',
   departamentoCodigo: '',
   departamentoNome: '',
-  ruaId: '',
-  ruaInicio: '1',
-  ruaFim: '1',
-  predioInicio: '1',
-  predioFim: '1',
-  nivelInicio: '0',
-  nivelFim: '0',
-  apartamentoInicio: '101',
-  apartamentoFim: '101',
+  ruas: '',
+  predios: '',
+  niveis: '0',
+  apartamentos: '',
+  codigos: '',
   tipoPadrao: 'CH',
 }
 
-function faixaModo(modo: ModoCadastroWms, inicio: string, fim: string) {
-  return modo === 'um' ? { inicio, fim: inicio } : { inicio, fim }
+export type ResumoCadastroWms = {
+  /** Valores interpretados por campo (aba campos). */
+  listas: Record<CampoListaWms, ListaInterpretadaWms>
+  /** Códigos válidos e erros por linha (aba colar). */
+  colados: ReturnType<typeof interpretarCodigosWms>
+  /** Endereços que serão montados. */
+  total: number
+  /** Primeiro problema que impede gerar, ou ''. */
+  erro: string
+}
+
+/** Lê o formulário inteiro e diz quantos endereços sairão (sem chamar a API). */
+export function resumirCadastroWms(form: FormGerarWms): ResumoCadastroWms {
+  const listas = Object.fromEntries(
+    (Object.keys(PARTE_DO_CAMPO_WMS) as CampoListaWms[]).map((campo) => [
+      campo,
+      interpretarListaWms(PARTE_DO_CAMPO_WMS[campo], form[campo]),
+    ])
+  ) as Record<CampoListaWms, ListaInterpretadaWms>
+  const colados = interpretarCodigosWms(form.codigos)
+
+  if (form.aba === 'colar') {
+    const erro = colados.erros.length
+      ? `${colados.erros.length} linha${colados.erros.length === 1 ? '' : 's'} com problema.`
+      : colados.codigos.length
+        ? ''
+        : 'Cole pelo menos um código.'
+    return { listas, colados, total: colados.codigos.length, erro }
+  }
+
+  let erro = ''
+  if (form.novoDepartamento) {
+    erro = validarParteEnderecoWms('departamento', form.departamentoCodigo)
+  } else if (!form.departamentoId) {
+    erro = 'Escolha o departamento.'
+  }
+  if (!erro) erro = Object.values(listas).find((l) => l.erro)?.erro ?? ''
+  const total = Object.values(listas).reduce((produto, l) => produto * l.valores.length, 1)
+  return { listas, colados, total: erro ? 0 : total, erro }
 }
 
 export function corpoGerarEstruturaWms(form: FormGerarWms) {
-  const rua = faixaModo(form.modo, form.ruaInicio, form.ruaFim)
-  const predio = faixaModo(form.modo, form.predioInicio, form.predioFim)
-  const nivel = faixaModo(form.modo, form.nivelInicio, form.nivelFim)
-  const ap = faixaModo(form.modo, form.apartamentoInicio, form.apartamentoFim)
+  if (form.aba === 'colar') {
+    return { codigos: form.codigos, tipoPadrao: form.tipoPadrao }
+  }
   return {
     departamentoId: form.novoDepartamento ? undefined : form.departamentoId || undefined,
     departamentoCodigo: form.novoDepartamento ? form.departamentoCodigo || undefined : undefined,
     departamentoNome: form.novoDepartamento ? form.departamentoNome || undefined : undefined,
-    ruaId: form.ruaId || undefined,
-    ruaInicio: form.ruaId ? undefined : rua.inicio,
-    ruaFim: form.ruaId ? undefined : rua.fim,
-    predioInicio: predio.inicio,
-    predioFim: predio.fim,
-    nivelInicio: nivel.inicio,
-    nivelFim: nivel.fim,
-    apartamentoInicio: ap.inicio,
-    apartamentoFim: ap.fim,
+    ruas: form.ruas,
+    predios: form.predios,
+    niveis: form.niveis,
+    apartamentos: form.apartamentos,
     tipoPadrao: form.tipoPadrao,
   }
 }
 
 export function cadastroWmsProntoParaPreview(form: FormGerarWms) {
-  const temDepartamento = form.novoDepartamento
-    ? Boolean(form.departamentoCodigo.trim())
-    : Boolean(form.departamentoId)
-  if (!temDepartamento) return false
-  const temRua = Boolean(form.ruaId || form.ruaInicio.trim())
-  return Boolean(
-    temRua && form.predioInicio.trim() && form.nivelInicio.trim() && form.apartamentoInicio.trim()
-  )
+  const resumo = resumirCadastroWms(form)
+  return !resumo.erro && resumo.total > 0
 }
 
 /** Máscara de digitação do código de cada nível (inclui apartamento). */
@@ -177,16 +209,22 @@ export function formGerarAPartirDoNo(arvore: ItemEstruturaWms[], no: ItemEstrutu
   const nivel = porNivel.get('nivel')
   return {
     ...FORM_GERAR_WMS_VAZIO,
-    modo: 'varios',
-    novoDepartamento: false,
     departamentoId: departamento?.id ?? '',
-    ruaId: rua?.id ?? '',
-    ruaInicio: rua?.codigo ?? FORM_GERAR_WMS_VAZIO.ruaInicio,
-    ruaFim: rua?.codigo ?? FORM_GERAR_WMS_VAZIO.ruaFim,
-    predioInicio: predio?.codigo ?? FORM_GERAR_WMS_VAZIO.predioInicio,
-    predioFim: predio?.codigo ?? FORM_GERAR_WMS_VAZIO.predioFim,
-    nivelInicio: nivel?.codigo ?? FORM_GERAR_WMS_VAZIO.nivelInicio,
-    nivelFim: nivel?.codigo ?? FORM_GERAR_WMS_VAZIO.nivelFim,
+    ruas: rua?.codigo ?? '',
+    predios: predio?.codigo ?? '',
+    niveis: nivel?.codigo ?? FORM_GERAR_WMS_VAZIO.niveis,
+  }
+}
+
+/** Campos travados quando o cadastro parte de um item da árvore (o item e acima dele). */
+export function camposTravadosWms(origem: NivelEstruturaWms | null | undefined) {
+  const ordem: NivelEstruturaWms[] = ['departamento', 'rua', 'predio', 'nivel']
+  const ate = origem ? ordem.indexOf(origem) : -1
+  return {
+    departamento: ate >= 0,
+    ruas: ate >= 1,
+    predios: ate >= 2,
+    niveis: ate >= 3,
   }
 }
 

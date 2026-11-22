@@ -2,40 +2,63 @@ import { describe, expect, it } from 'vitest'
 import {
   FORM_GERAR_WMS_VAZIO,
   cadastroWmsProntoParaPreview,
+  camposTravadosWms,
   completarCodigoNivelWms,
   corpoGerarEstruturaWms,
   formGerarAPartirDoNo,
+  resumirCadastroWms,
 } from './estrutura-wms'
 
+const FORM_OK = {
+  ...FORM_GERAR_WMS_VAZIO,
+  departamentoId: 'dep-14',
+  ruas: '7',
+  predios: '1-3',
+  niveis: '0, 1',
+  apartamentos: '101-104',
+}
+
+describe('resumirCadastroWms', () => {
+  it('multiplica as combinações dos campos', () => {
+    const r = resumirCadastroWms(FORM_OK)
+    expect(r.erro).toBe('')
+    expect(r.listas.predios.valores).toEqual(['1', '2', '3'])
+    expect(r.listas.apartamentos.valores).toEqual(['101', '102', '103', '104'])
+    expect(r.total).toBe(1 * 3 * 2 * 4)
+  })
+
+  it('aponta o primeiro campo com problema', () => {
+    expect(resumirCadastroWms({ ...FORM_OK, departamentoId: '' }).erro).toBe('Escolha o departamento.')
+    expect(resumirCadastroWms({ ...FORM_OK, predios: '1-100' }).erro).toMatch(/Prédio/)
+    expect(resumirCadastroWms({ ...FORM_OK, ruas: '' }).erro).toMatch(/Informe rua/)
+  })
+
+  it('na aba colar conta códigos válidos e linhas com erro', () => {
+    const r = resumirCadastroWms({ ...FORM_OK, aba: 'colar', codigos: '14-7-41-0-203\n14 7 42 0 101\nxx' })
+    expect(r.colados.codigos).toEqual(['14-7-41-0-203', '14-7-42-0-101'])
+    expect(r.colados.erros).toHaveLength(1)
+    expect(r.erro).toMatch(/1 linha/)
+  })
+})
+
 describe('corpoGerarEstruturaWms', () => {
-  it('no modo um envia o mesmo valor como início e fim', () => {
-    const corpo = corpoGerarEstruturaWms({
-      ...FORM_GERAR_WMS_VAZIO,
-      modo: 'um',
-      novoDepartamento: true,
-      departamentoCodigo: '14',
-      ruaInicio: '7',
-      ruaFim: '9',
-      predioInicio: '41',
-      predioFim: '50',
-      nivelInicio: '0',
-      nivelFim: '3',
-      apartamentoInicio: '203',
-      apartamentoFim: '205',
+  it('envia os campos de texto para a API interpretar', () => {
+    const corpo = corpoGerarEstruturaWms(FORM_OK)
+    expect(corpo).toMatchObject({ departamentoId: 'dep-14', ruas: '7', predios: '1-3', apartamentos: '101-104' })
+  })
+
+  it('na aba colar envia só os códigos', () => {
+    expect(corpoGerarEstruturaWms({ ...FORM_OK, aba: 'colar', codigos: '14-7-41-0-203' })).toEqual({
+      codigos: '14-7-41-0-203',
+      tipoPadrao: 'CH',
     })
-    expect(corpo.departamentoCodigo).toBe('14')
-    expect(corpo.departamentoId).toBeUndefined()
-    expect(corpo.ruaInicio).toBe('7')
-    expect(corpo.ruaFim).toBe('7')
-    expect(corpo.predioFim).toBe('41')
-    expect(corpo.apartamentoFim).toBe('203')
   })
 })
 
 describe('cadastroWmsProntoParaPreview', () => {
-  it('exige departamento', () => {
+  it('só fica pronto com tudo válido', () => {
     expect(cadastroWmsProntoParaPreview(FORM_GERAR_WMS_VAZIO)).toBe(false)
-    expect(cadastroWmsProntoParaPreview({ ...FORM_GERAR_WMS_VAZIO, departamentoId: 'd1' })).toBe(true)
+    expect(cadastroWmsProntoParaPreview(FORM_OK)).toBe(true)
   })
 })
 
@@ -47,8 +70,8 @@ describe('completarCodigoNivelWms', () => {
   })
 })
 
-describe('formGerarAPartirDoNo', () => {
-  it('trava ancestrais da rua e deixa faixa de prédio em diante', () => {
+describe('cadastro a partir de um item da árvore', () => {
+  it('preenche e trava os níveis até o item escolhido', () => {
     const arvore = [
       {
         id: 'dep-14',
@@ -56,14 +79,12 @@ describe('formGerarAPartirDoNo', () => {
         codigo: '14',
         nome: 'Hidráulica',
         ativo: true,
-        filhos: [
-          { id: 'rua-7', nivel: 'rua', codigo: '7', nome: '7', ativo: true, parentId: 'dep-14', filhos: [] },
-        ],
+        filhos: [{ id: 'rua-7', nivel: 'rua', codigo: '7', nome: '7', ativo: true, parentId: 'dep-14', filhos: [] }],
       },
     ]
     const form = formGerarAPartirDoNo(arvore, arvore[0]!.filhos![0]!)
     expect(form.departamentoId).toBe('dep-14')
-    expect(form.ruaId).toBe('rua-7')
-    expect(form.novoDepartamento).toBe(false)
+    expect(form.ruas).toBe('7')
+    expect(camposTravadosWms('rua')).toEqual({ departamento: true, ruas: true, predios: false, niveis: false })
   })
 })

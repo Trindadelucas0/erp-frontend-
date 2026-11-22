@@ -66,6 +66,97 @@ export function validarParteEnderecoWms(parte: ParteEnderecoWms, valor: string):
 
 export type ComponentesEnderecoWms = Record<ParteEnderecoWms, string>
 
+// ─── Listas e faixas ("1-5, 8") ──────────────────────────────────────────────
+
+export const MAX_VALORES_POR_CAMPO_WMS = 1000
+
+export type ListaInterpretadaWms = { valores: string[]; erro: string }
+
+function ordenarNumerico(valores: string[]): string[] {
+  return [...valores].sort((a, b) => Number(a) - Number(b))
+}
+
+/**
+ * Lê um campo que aceita número, lista e faixa: "7", "1, 3, 5", "1-5", "1-3, 8 10-12".
+ * Devolve os valores normalizados, sem repetição e em ordem.
+ */
+export function interpretarListaWms(parte: ParteEnderecoWms, texto: string): ListaInterpretadaWms {
+  const regra = REGRAS_ENDERECO_WMS[parte]
+  const tokens = String(texto ?? '')
+    .split(/[,;\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (!tokens.length) return { valores: [], erro: `Informe ${regra.rotulo.toLowerCase()}.` }
+  const valores = new Set<string>()
+  for (const token of tokens) {
+    const faixa = token.match(/^(\d+)\s*(?:-|a|até|\.\.)\s*(\d+)$/i)
+    if (faixa) {
+      const [, ini, fim] = faixa
+      const erro = validarParteEnderecoWms(parte, ini) || validarParteEnderecoWms(parte, fim)
+      if (erro) return { valores: [], erro }
+      if (Number(fim) < Number(ini)) {
+        return { valores: [], erro: `${regra.rotulo}: em “${token}” o final é menor que o início.` }
+      }
+      for (let v = Number(ini); v <= Number(fim); v++) {
+        valores.add(normalizarParteEnderecoWms(parte, String(v)))
+        if (valores.size > MAX_VALORES_POR_CAMPO_WMS) {
+          return { valores: [], erro: `${regra.rotulo}: no máximo ${MAX_VALORES_POR_CAMPO_WMS} valores.` }
+        }
+      }
+      continue
+    }
+    if (!/^\d+$/.test(token)) {
+      return { valores: [], erro: `${regra.rotulo}: “${token}” não é número nem faixa (ex.: 1-5).` }
+    }
+    const erro = validarParteEnderecoWms(parte, token)
+    if (erro) return { valores: [], erro }
+    valores.add(normalizarParteEnderecoWms(parte, token))
+  }
+  return { valores: ordenarNumerico([...valores]), erro: '' }
+}
+
+/** Resumo curto de uma lista: "1, 2, 3 … 10". */
+export function resumirListaWms(valores: string[], max = 6): string {
+  if (valores.length <= max) return valores.join(', ')
+  return `${valores.slice(0, max - 1).join(', ')} … ${valores[valores.length - 1]}`
+}
+
+export type ErroLinhaCodigoWms = { linha: number; texto: string; erro: string }
+
+/**
+ * Lê vários códigos colados, um por linha. Aceita "14-7-41-0-203", "14 7 41 0 203"
+ * ou colunas copiadas de planilha (tab). Devolve códigos válidos e erros por linha.
+ */
+export function interpretarCodigosWms(texto: string): {
+  codigos: string[]
+  erros: ErroLinhaCodigoWms[]
+} {
+  const codigos = new Set<string>()
+  const erros: ErroLinhaCodigoWms[] = []
+  String(texto ?? '')
+    .split(/\r?\n/)
+    .forEach((bruto, indice) => {
+      const linha = bruto.trim()
+      if (!linha) return
+      const partes = linha.split(/[\s\-./;,|]+/).filter(Boolean)
+      if (partes.length !== PARTES_ENDERECO_WMS.length) {
+        erros.push({
+          linha: indice + 1,
+          texto: linha,
+          erro: `Precisa de 5 partes (dep, rua, prédio, nível, apto); veio ${partes.length}.`,
+        })
+        return
+      }
+      const problema = PARTES_ENDERECO_WMS.map((p, i) => validarParteEnderecoWms(p, partes[i])).find(Boolean)
+      if (problema) {
+        erros.push({ linha: indice + 1, texto: linha, erro: problema })
+        return
+      }
+      codigos.add(PARTES_ENDERECO_WMS.map((p, i) => normalizarParteEnderecoWms(p, partes[i])).join('-'))
+    })
+  return { codigos: [...codigos], erros }
+}
+
 export function montarCodigoEnderecoWms(c: ComponentesEnderecoWms): string | null {
   const partes = PARTES_ENDERECO_WMS.map((p) => normalizarParteEnderecoWms(p, c[p]))
   if (partes.some((p) => !p)) return null

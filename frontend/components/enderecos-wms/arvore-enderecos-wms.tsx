@@ -173,7 +173,7 @@ function LinhaNo({
             itens={[
               { rotulo: 'Editar', icone: Pencil, onClick: aoEditar, oculto: !podeEditar },
               {
-                rotulo: 'Gerar em massa',
+                rotulo: 'Cadastrar vários aqui',
                 icone: Copy,
                 onClick: () => aoGerarEmMassa?.(),
                 oculto: !podeCriar || !aoGerarEmMassa,

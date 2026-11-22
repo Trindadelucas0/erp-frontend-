@@ -5,6 +5,8 @@
  *   enderecosWms: apartamentos (folhas), com o código completo DEP-RUA-PRÉDIO-NÍVEL-APTO
  */
 import {
+  interpretarCodigosWms,
+  interpretarListaWms,
   normalizarParteEnderecoWms,
   REGRAS_ENDERECO_WMS,
   validarParteEnderecoWms,
@@ -140,88 +142,88 @@ function montarArvore(banco: Banco) {
   return montar(null)
 }
 
-// ─── Geração em faixa ────────────────────────────────────────────────────────
+// ─── Cadastro em lote (listas/faixas ou códigos colados) ─────────────────────
 
-function faixa(parte: ParteEnderecoWms, inicio: unknown, fim: unknown): string[] {
-  const a = codigoValido(parte, inicio)
-  const b = codigoValido(parte, fim ?? inicio)
-  const [ini, fin] = [Number(a), Number(b)]
-  if (fin < ini) {
-    throw new ErroWms(`${REGRAS_ENDERECO_WMS[parte].rotulo}: o final não pode ser menor que o inicial.`)
-  }
-  const valores: string[] = []
-  for (let v = ini; v <= fin; v++) valores.push(normalizarParteEnderecoWms(parte, String(v)))
+type Combinacao = [departamento: string, rua: string, predio: string, nivel: string, apartamento: string]
+
+type PlanoGeracao = {
+  combinacoes: Combinacao[]
+  nomeDepartamento?: string
+  tipo: string
+}
+
+function listaObrigatoria(parte: ParteEnderecoWms, texto: unknown): string[] {
+  const { valores, erro } = interpretarListaWms(parte, String(texto ?? ''))
+  if (erro) throw new ErroWms(erro)
   return valores
 }
 
-type PlanoGeracao = {
-  departamento: { id?: string; codigo: string; nome?: string }
-  ruas: { id?: string; codigo: string }[]
-  predios: string[]
-  niveis: string[]
-  apartamentos: string[]
-  tipo: string
-  total: number
-}
-
 function planejar(banco: Banco, corpo: Record<string, unknown>): PlanoGeracao {
-  let departamento: PlanoGeracao['departamento']
+  const tipo = String(corpo.tipoPadrao || 'CH')
+
+  if (typeof corpo.codigos === 'string') {
+    const { codigos, erros } = interpretarCodigosWms(corpo.codigos)
+    if (erros.length) throw new ErroWms(`Linha ${erros[0].linha}: ${erros[0].erro}`)
+    if (!codigos.length) throw new ErroWms('Cole pelo menos um código.')
+    if (codigos.length > LIMITE_GERACAO) {
+      throw new ErroWms(`São ${codigos.length} códigos. O limite por vez é ${LIMITE_GERACAO}.`)
+    }
+    return { combinacoes: codigos.map((c) => c.split('-') as Combinacao), tipo }
+  }
+
+  let departamento: string
+  let nomeDepartamento: string | undefined
   if (corpo.departamentoId) {
     const no = nos(banco).find((n) => n.id === corpo.departamentoId && n.nivel === 'departamento')
     if (!no) throw new ErroWms('Departamento não encontrado.', 404)
-    departamento = { id: no.id, codigo: String(no.codigo) }
+    departamento = String(no.codigo)
   } else {
-    departamento = {
-      codigo: codigoValido('departamento', corpo.departamentoCodigo),
-      nome: String(corpo.departamentoNome ?? ''),
-    }
+    departamento = codigoValido('departamento', corpo.departamentoCodigo)
+    nomeDepartamento = String(corpo.departamentoNome ?? '')
   }
-
-  let ruas: PlanoGeracao['ruas']
-  if (corpo.ruaId) {
-    const rua = nos(banco).find((n) => n.id === corpo.ruaId && n.nivel === 'rua')
-    if (!rua) throw new ErroWms('Rua não encontrada.', 404)
-    ruas = [{ id: rua.id, codigo: String(rua.codigo) }]
-  } else {
-    ruas = faixa('rua', corpo.ruaInicio, corpo.ruaFim).map((codigo) => ({ codigo }))
-  }
-
-  const predios = faixa('predio', corpo.predioInicio, corpo.predioFim)
-  const niveis = faixa('nivel', corpo.nivelInicio, corpo.nivelFim)
-  const apartamentos = faixa('apartamento', corpo.apartamentoInicio, corpo.apartamentoFim)
+  const ruas = listaObrigatoria('rua', corpo.ruas)
+  const predios = listaObrigatoria('predio', corpo.predios)
+  const niveis = listaObrigatoria('nivel', corpo.niveis)
+  const apartamentos = listaObrigatoria('apartamento', corpo.apartamentos)
   const total = ruas.length * predios.length * niveis.length * apartamentos.length
   if (total > LIMITE_GERACAO) {
-    throw new ErroWms(`A faixa gera ${total} endereços. O limite por vez é ${LIMITE_GERACAO}.`)
+    throw new ErroWms(`Isso dá ${total} endereços. O limite por vez é ${LIMITE_GERACAO}.`)
   }
-  return {
-    departamento,
-    ruas,
-    predios,
-    niveis,
-    apartamentos,
-    tipo: String(corpo.tipoPadrao || 'CH'),
-    total,
-  }
+  const combinacoes: Combinacao[] = []
+  for (const rua of ruas)
+    for (const predio of predios)
+      for (const nivel of niveis)
+        for (const ap of apartamentos) combinacoes.push([departamento, rua, predio, nivel, ap])
+  return { combinacoes, nomeDepartamento, tipo }
 }
 
-function previa(plano: PlanoGeracao) {
-  const exemplos: string[] = []
-  const ultimo = [
-    plano.departamento.codigo,
-    plano.ruas.at(-1)!.codigo,
-    plano.predios.at(-1),
-    plano.niveis.at(-1),
-    plano.apartamentos.at(-1),
-  ].join('-')
-  outer: for (const rua of plano.ruas)
-    for (const predio of plano.predios)
-      for (const nivel of plano.niveis)
-        for (const ap of plano.apartamentos) {
-          exemplos.push([plano.departamento.codigo, rua.codigo, predio, nivel, ap].join('-'))
-          if (exemplos.length >= 5) break outer
-        }
-  if (plano.total > 5) exemplos.push('…', ultimo)
-  return { total: plano.total, exemplos }
+/** Acha um nó pelo caminho de códigos, sem criar. */
+function acharNo(banco: Banco, codigos: string[]): Registro | undefined {
+  let pai: string | null = null
+  let no: Registro | undefined
+  for (const codigo of codigos) {
+    no = nos(banco).find((n) => (n.parentId ?? null) === pai && n.codigo === codigo)
+    if (!no) return undefined
+    pai = no.id
+  }
+  return no
+}
+
+function apartamentoExiste(banco: Banco, c: Combinacao): boolean {
+  const nivel = acharNo(banco, c.slice(0, 4))
+  return Boolean(nivel && aps(banco).some((a) => a.nivelId === nivel.id && a.codigo === c[4]))
+}
+
+function previa(banco: Banco, plano: PlanoGeracao) {
+  const novos = plano.combinacoes.filter((c) => !apartamentoExiste(banco, c))
+  const codigos = novos.map((c) => c.join('-'))
+  const exemplos = codigos.length > 9 ? [...codigos.slice(0, 8), '…', codigos[codigos.length - 1]] : codigos
+  return {
+    total: plano.combinacoes.length,
+    novos: novos.length,
+    existentes: plano.combinacoes.length - novos.length,
+    exemplos,
+  }
 }
 
 function gerar(banco: Banco, plano: PlanoGeracao) {
@@ -229,41 +231,28 @@ function gerar(banco: Banco, plano: PlanoGeracao) {
   const nivelIds = new Set<string>()
   let criados = 0
   let pulados = 0
-  const dep = plano.departamento.id
-    ? nos(banco).find((n) => n.id === plano.departamento.id)!
-    : garantirNo(banco, 'departamento', plano.departamento.codigo, null, plano.departamento.nome).no
-  expandir.add(dep.id)
-  for (const r of plano.ruas) {
-    const rua = r.id ? nos(banco).find((n) => n.id === r.id)! : garantirNo(banco, 'rua', r.codigo, dep.id).no
-    expandir.add(rua.id)
-    for (const p of plano.predios) {
-      const predio = garantirNo(banco, 'predio', p, rua.id).no
-      expandir.add(predio.id)
-      for (const n of plano.niveis) {
-        const nivel = garantirNo(banco, 'nivel', n, predio.id).no
-        expandir.add(nivel.id)
-        nivelIds.add(nivel.id)
-        const irmaos = aps(banco).filter((a) => a.nivelId === nivel.id)
-        for (const codigo of plano.apartamentos) {
-          if (irmaos.some((a) => a.codigo === codigo)) {
-            pulados++
-            continue
-          }
-          const ap: Registro = {
-            id: novoId(),
-            nivelId: nivel.id,
-            codigo,
-            tipoEndereco: plano.tipo,
-            status: 'ativo',
-            ativo: true,
-            sequencia: proximaSequencia(irmaos),
-          }
-          aps(banco).push(ap)
-          irmaos.push(ap)
-          criados++
-        }
-      }
+  for (const [dep, rua, predio, nivel, codigo] of plano.combinacoes) {
+    const noDep = garantirNo(banco, 'departamento', dep, null, plano.nomeDepartamento).no
+    const noRua = garantirNo(banco, 'rua', rua, noDep.id).no
+    const noPredio = garantirNo(banco, 'predio', predio, noRua.id).no
+    const noNivel = garantirNo(banco, 'nivel', nivel, noPredio.id).no
+    for (const id of [noDep.id, noRua.id, noPredio.id, noNivel.id]) expandir.add(id)
+    nivelIds.add(noNivel.id)
+    const irmaos = aps(banco).filter((a) => a.nivelId === noNivel.id)
+    if (irmaos.some((a) => a.codigo === codigo)) {
+      pulados++
+      continue
     }
+    aps(banco).push({
+      id: novoId(),
+      nivelId: noNivel.id,
+      codigo,
+      tipoEndereco: plano.tipo,
+      status: 'ativo',
+      ativo: true,
+      sequencia: proximaSequencia(irmaos),
+    })
+    criados++
   }
   recalcularApartamentos(banco)
   return { criados, pulados, idsParaExpandir: [...expandir], nivelIds: [...nivelIds] }
@@ -298,7 +287,7 @@ export async function tratarWms(
     if (metodo === 'POST' && (id === 'gerar-preview' || id === 'gerar')) {
       if (id === 'gerar-preview') {
         const banco = await lerBanco()
-        return { corpo: previa(planejar(banco, corpo)) }
+        return { corpo: previa(banco, planejar(banco, corpo)) }
       }
       const resultado = await alterarBanco((banco) => gerar(banco, planejar(banco, corpo)))
       return { corpo: resultado }

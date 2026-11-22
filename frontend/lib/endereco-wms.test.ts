@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  interpretarCodigosWms,
+  interpretarListaWms,
   mascaraParteEnderecoWms,
   montarCodigoEnderecoWms,
   montarDetalheEnderecoWms,
@@ -32,6 +34,36 @@ describe('partes do endereço', () => {
     expect(validarParteEnderecoWms('nivel', '12')).toMatch(/1 dígito/)
     expect(validarParteEnderecoWms('apartamento', 'A1')).toMatch(/só números/)
     expect(validarParteEnderecoWms('departamento', '')).toMatch(/Informe/)
+  })
+})
+
+describe('interpretarListaWms', () => {
+  it('aceita número, lista e faixa juntos', () => {
+    expect(interpretarListaWms('predio', '1-3, 8 10-11').valores).toEqual(['1', '2', '3', '8', '10', '11'])
+    expect(interpretarListaWms('apartamento', '101-103;205').valores).toEqual(['101', '102', '103', '205'])
+    expect(interpretarListaWms('rua', '07, 7, 3').valores).toEqual(['3', '7'])
+  })
+
+  it('explica o que está errado', () => {
+    expect(interpretarListaWms('rua', '5-2').erro).toMatch(/final é menor/)
+    expect(interpretarListaWms('nivel', '0-12').erro).toMatch(/1 dígito/)
+    expect(interpretarListaWms('predio', 'A').erro).toMatch(/não é número/)
+    expect(interpretarListaWms('rua', '').erro).toMatch(/Informe/)
+  })
+})
+
+describe('interpretarCodigosWms', () => {
+  it('lê códigos colados em formatos diferentes e normaliza', () => {
+    const r = interpretarCodigosWms('14-7-41-0-203\n14 07 41 0 203\n13\t6\t77\t0\t202\n\n15-8-41-0-5')
+    expect(r.codigos).toEqual(['14-7-41-0-203', '13-6-77-0-202', '15-8-41-0-005'])
+    expect(r.erros).toEqual([])
+  })
+
+  it('aponta a linha com erro', () => {
+    const r = interpretarCodigosWms('14-7-41-0-203\n14-7-41-0\n14-123-1-0-101')
+    expect(r.erros.map((e) => e.linha)).toEqual([2, 3])
+    expect(r.erros[0].erro).toMatch(/5 partes/)
+    expect(r.erros[1].erro).toMatch(/Rua/)
   })
 })
 

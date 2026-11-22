@@ -33,7 +33,10 @@ import {
 import { EXEMPLO_ENDERECO_WMS, FORMATO_ENDERECO_WMS } from '@/lib/endereco-wms'
 import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
 import { ModalNivelWms } from '@/components/enderecos-wms/modal-nivel-wms'
-import { ModalGerarEstruturaWms } from '@/components/enderecos-wms/modal-gerar-estrutura-wms'
+import {
+  ModalGerarEstruturaWms,
+  type PreviaCadastroWms,
+} from '@/components/enderecos-wms/modal-gerar-estrutura-wms'
 
 function acharNo(nos: ItemEstruturaWms[], id: string): ItemEstruturaWms | null {
   for (const no of nos) {
@@ -109,7 +112,8 @@ function ConteudoEnderecosWms() {
   const [origemGerar, setOrigemGerar] = useState<NivelEstruturaWms | null>(null)
   const [caminhoGerar, setCaminhoGerar] = useState('')
   const [formGerar, setFormGerar] = useState<FormGerarWms>(FORM_GERAR_WMS_VAZIO)
-  const [preview, setPreview] = useState<{ total: number; exemplos: string[] } | null>(null)
+  const [preview, setPreview] = useState<PreviaCadastroWms | null>(null)
+  const [calculandoPreview, setCalculandoPreview] = useState(false)
   const [exclusao, setExclusao] = useState<{
     tipo: 'no' | 'ap'
     id: string
@@ -324,35 +328,41 @@ function ConteudoEnderecosWms() {
   }
 
   const departamentos = useMemo(() => arvore.filter((n) => n.nivel === 'departamento'), [arvore])
-  const ruas = useMemo(() => {
-    if (formGerar.novoDepartamento) return []
-    const departamento = departamentos.find((d) => d.id === formGerar.departamentoId)
-    return departamento?.filhos ?? []
-  }, [departamentos, formGerar.departamentoId, formGerar.novoDepartamento])
 
   useEffect(() => {
     if (!modalGerar) return
     if (!cadastroWmsProntoParaPreview(formGerar)) {
       setPreview(null)
+      setCalculandoPreview(false)
       return
     }
     const corpo = corpoGerarEstruturaWms(formGerar)
+    setCalculandoPreview(true)
+    let cancelado = false
     const timer = window.setTimeout(async () => {
       try {
         const { data } = await clienteHttp.post('/estrutura-wms/gerar-preview', corpo)
-        setPreview({ total: data.total, exemplos: data.exemplos ?? [] })
+        if (cancelado) return
+        setPreview({
+          total: data.total,
+          novos: data.novos ?? data.total,
+          existentes: data.existentes ?? 0,
+          exemplos: data.exemplos ?? [],
+        })
         setErroModal('')
       } catch (err: unknown) {
+        if (cancelado) return
         setErroModal(extrairMensagemApi(err, 'Não foi possível calcular a prévia.'))
         setPreview(null)
+      } finally {
+        if (!cancelado) setCalculandoPreview(false)
       }
-    }, 300)
-    return () => window.clearTimeout(timer)
+    }, 350)
+    return () => {
+      cancelado = true
+      window.clearTimeout(timer)
+    }
   }, [modalGerar, formGerar])
-
-  async function aoPreviewGerar(evento: FormEvent) {
-    evento.preventDefault()
-  }
 
   async function aoConfirmarGerar() {
     setSalvando(true)
@@ -364,7 +374,8 @@ function ConteudoEnderecosWms() {
       setModalGerar(false)
       setPreview(null)
       setMensagem(
-        `${data.criados} endereço${data.criados === 1 ? '' : 's'} criado${data.criados === 1 ? '' : 's'}, ${data.pulados} já existiam.`
+        `${data.criados} endereço${data.criados === 1 ? '' : 's'} cadastrado${data.criados === 1 ? '' : 's'}` +
+          (data.pulados ? `, ${data.pulados} já existia${data.pulados === 1 ? '' : 'm'}.` : '.')
       )
       setExpandidos(new Set(ids))
       await carregar()
@@ -455,7 +466,7 @@ function ConteudoEnderecosWms() {
         Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
         <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>) — departamento com 2 dígitos, rua e
         prédio com até 2, nível com 1 e apartamento com 3. Use <strong>Cadastrar endereços</strong>{' '}
-        ou <strong>Gerar em massa</strong> na linha. O tipo (PP/CX/CH/BC) fica no apartamento. Excluir
+        (vários de uma vez, por faixa ou colando códigos) ou <strong>Cadastrar vários aqui</strong> no menu da linha. O tipo (PP/CX/CH/BC) fica no apartamento. Excluir
         pede realocação se houver produto no endereço.
       </p>
       {mensagem && (
@@ -504,7 +515,11 @@ function ConteudoEnderecosWms() {
           />
         </div>
         {carregando ? (
-          <LinhasSkeletonTabela colunas={5} linhas={6} />
+          <table className="w-full text-sm">
+            <tbody>
+              <LinhasSkeletonTabela colunas={5} linhas={6} />
+            </tbody>
+          </table>
         ) : (
           <ArvoreEnderecosWms
             arvore={arvore}
@@ -560,22 +575,20 @@ function ConteudoEnderecosWms() {
         aberto={modalGerar}
         form={formGerar}
         departamentos={departamentos}
-        ruas={ruas}
-        total={preview?.total}
-        exemplos={preview?.exemplos}
+        previa={preview}
+        calculando={calculandoPreview}
         salvando={salvando}
         erro={erroModal}
         origemNivel={origemGerar}
         caminho={caminhoGerar}
         aoMudar={(f) => {
           setFormGerar(f)
-          setPreview(null)
+          setErroModal('')
         }}
         aoFechar={() => {
           setModalGerar(false)
           setOrigemGerar(null)
         }}
-        aoPreview={aoPreviewGerar}
         aoConfirmar={aoConfirmarGerar}
       />
 
