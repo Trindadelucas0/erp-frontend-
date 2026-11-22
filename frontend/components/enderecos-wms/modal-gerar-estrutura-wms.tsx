@@ -12,7 +12,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import {
   EXEMPLO_ENDERECO_WMS,
   REGRAS_ENDERECO_WMS,
-  TIPOS_ENDERECO_WMS,
   resumirListaWms,
 } from '@/lib/endereco-wms'
 import {
@@ -291,14 +290,6 @@ export function ModalGerarEstruturaWms({
             </section>
           </>
         )}
-
-        <SelectPadrao
-          rotulo="Tipo dos apartamentos"
-          valor={form.tipoPadrao}
-          aoMudar={(v) => aoMudar({ ...form, tipoPadrao: v })}
-          opcoes={TIPOS_ENDERECO_WMS}
-          disabled={salvando}
-        />
 
         {erro && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erro}</p>}
 
