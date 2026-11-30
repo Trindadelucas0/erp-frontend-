@@ -57,7 +57,10 @@ export function ProvedorSessaoDoUsuario({
       }
 
       return perfilAtualizado
-    } catch {
+    } catch (erro) {
+      // Só sessão inválida (401) encerra o login; falha de rede ou 500 mantém o token e o perfil atual.
+      const status = (erro as { response?: { status?: number } })?.response?.status
+      if (status !== 401) return null
       if (localStorage.getItem('token') === tokenNoInicio) {
         limparSessaoLocal()
       }

@@ -80,15 +80,35 @@ function cadeiaCodigos(banco: Banco, noId: string): Partial<Record<Nivel, string
 
 /** Recalcula código completo e partes de todos os apartamentos (após mudar a árvore). */
 function recalcularApartamentos(banco: Banco) {
+  const renomeados = new Map<string, string>()
   for (const ap of aps(banco)) {
     const c = cadeiaCodigos(banco, String(ap.nivelId))
+    const anterior = typeof ap.codigoCompleto === 'string' ? ap.codigoCompleto : ''
+    const codigoCompleto = [c.departamento, c.rua, c.predio, c.nivel, ap.codigo].join('-')
+    if (anterior && anterior !== codigoCompleto) renomeados.set(anterior, codigoCompleto)
     Object.assign(ap, {
       departamento: c.departamento ?? '',
       rua: c.rua ?? '',
       predio: c.predio ?? '',
       nivel: c.nivel ?? '',
-      codigoCompleto: [c.departamento, c.rua, c.predio, c.nivel, ap.codigo].join('-'),
+      codigoCompleto,
     })
+  }
+  atualizarEnderecosDosProdutos(banco, renomeados)
+}
+
+/** Produtos guardam o código completo: acompanha quando o endereço é renomeado ou movido. */
+function atualizarEnderecosDosProdutos(banco: Banco, renomeados: Map<string, string>) {
+  if (!renomeados.size) return
+  for (const produto of colecao(banco, 'produtos')) {
+    const enderecos = produto.enderecosEstoque as Record<string, unknown>[] | undefined
+    if (!Array.isArray(enderecos)) continue
+    for (const e of enderecos) {
+      for (const campo of ['endereco', 'codigoCompleto']) {
+        const novo = typeof e[campo] === 'string' ? renomeados.get(e[campo] as string) : undefined
+        if (novo) e[campo] = novo
+      }
+    }
   }
 }
 
