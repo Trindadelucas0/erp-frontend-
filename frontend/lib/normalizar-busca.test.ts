@@ -93,6 +93,15 @@ describe('filtrarCadastroPessoa', () => {
   it('retorna todos quando busca vazia', () => {
     expect(filtrarCadastroPessoa(cadastros, '')).toHaveLength(2)
   })
+
+  it('acha CNPJ gravado com máscara, digitado com ou sem pontuação', () => {
+    const comMascara = [{ nome: 'Mercado Bom Preço Ltda', nomeFantasia: 'Bom Preço', cnpj: '12.345.678/0001-95' }]
+    expect(filtrarCadastroPessoa(comMascara, '12345678000195')).toHaveLength(1)
+    expect(filtrarCadastroPessoa(comMascara, '12.345.678/0001-95')).toHaveLength(1)
+    expect(filtrarCadastroPessoa(comMascara, '0001-95')).toHaveLength(1)
+    expect(filtrarCadastroPessoa(comMascara, 'bom preco')).toHaveLength(1)
+    expect(filtrarCadastroPessoa(comMascara, 'mercado ltda')).toHaveLength(1)
+  })
 })
 
 describe('segmentarTextoPorTermo', () => {

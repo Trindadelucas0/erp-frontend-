@@ -741,7 +741,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                   id="busca-cliente-orcamento"
                   name="busca-cliente"
                   className={classesCampoCompacto}
-                  placeholder="Nome, nome fantasia ou documento"
+                  placeholder="Razão social, nome fantasia ou CNPJ/CPF"
                   value={buscaClienteAberta ? buscaCliente : orcamento.clienteNome}
                   autoComplete="off"
                   disabled={bloqueado}
@@ -767,11 +767,18 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         <li key={cliente.id}>
                           <button
                             type="button"
-                            className="flex w-full px-3 py-2 text-left hover:bg-accent"
+                            className="flex w-full flex-col px-3 py-2 text-left hover:bg-accent"
                             onMouseDown={(evento) => evento.preventDefault()}
                             onClick={() => escolherCliente(cliente)}
                           >
-                            {cliente.nome}
+                            <span>{cliente.nome}</span>
+                            {(cliente.nomeFantasia || cliente.cnpj || cliente.cpf) && (
+                              <span className="text-xs text-muted-foreground">
+                                {[cliente.nomeFantasia, cliente.cnpj || cliente.cpf]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
                           </button>
                         </li>
                       ))

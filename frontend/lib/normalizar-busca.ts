@@ -150,9 +150,10 @@ export function filtrarCadastroPessoa<T extends CadastroPessoaFiltravel>(
   return itens.filter((item) => {
     const camposTexto = [item.nome, item.nomeFantasia, item.email, item.estado]
     if (textosContemTodosTermos(camposTexto, busca)) return true
+    // CPF/CNPJ podem estar gravados com máscara (12.345.678/0001-95): compara só os dígitos.
     if (digitosBusca.length >= 3) {
-      if (item.cpf && item.cpf.includes(digitosBusca)) return true
-      if (item.cnpj && item.cnpj.includes(digitosBusca)) return true
+      if (item.cpf && somenteDigitos(item.cpf).includes(digitosBusca)) return true
+      if (item.cnpj && somenteDigitos(item.cnpj).includes(digitosBusca)) return true
     }
     return false
   })
