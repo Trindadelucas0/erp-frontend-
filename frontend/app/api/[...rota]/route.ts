@@ -755,7 +755,14 @@ async function rotaEspecial(
 
   if (segmentos[0] === 'estoque' && segmentos[2] === 'saldos') {
     const banco = await lerBanco()
-    return json({ ...saldosDoProduto(banco, segmentos[1]), saldos: [] })
+    const p = colecao(banco, 'produtos').find((x) => x.id === segmentos[1])
+    if (!p) return erro('Produto não encontrado.', 404)
+    return json({
+      ...saldosDoProduto(banco, p.id),
+      saldos: [],
+      produto: { id: p.id, sku: p.sku ?? null, nomeVenda: p.nomeVenda ?? '', unidade: p.unidade ?? 'UN' },
+      bloqueioAtivo: null,
+    })
   }
 
   // Extrato do produto (entradas, saídas e saldo).
