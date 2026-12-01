@@ -367,20 +367,15 @@ function Conteudo() {
                 </label>
               </fieldset>
               {filtros.selecaoMeses === 'sequenciais' ? (
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">Meses para a média</legend>
-                  <label htmlFor="media-fechados" className="flex items-center gap-2 text-sm">
-                    <input id="media-fechados" name="meses-media" type="radio" className="size-4" checked={!filtros.incluirMesAtual} onChange={() => mudar({ incluirMesAtual: false })} />
-                    Últimos meses fechados
-                  </label>
-                  <label htmlFor="media-fechados-atual" className="flex items-center gap-2 text-sm">
-                    <input id="media-fechados-atual" name="meses-media" type="radio" className="size-4" checked={filtros.incluirMesAtual} onChange={() => mudar({ incluirMesAtual: true })} />
-                    Últimos meses fechados + mês atual (projetado pelos dias úteis)
-                  </label>
-                  <div className="max-w-[10rem]">
-                    <CampoNumero id="meses-fechados" rotulo="Meses fechados" valor={filtros.quantidadeMeses} aoMudar={(v) => mudar({ quantidadeMeses: v })} />
-                  </div>
-                </fieldset>
+                <div className="max-w-[14rem]">
+                  <CampoNumero
+                    id="meses-fechados"
+                    rotulo="Meses fechados para a média"
+                    valor={filtros.quantidadeMeses}
+                    aoMudar={(v) => mudar({ quantidadeMeses: v })}
+                    ajuda="O mês atual não entra na média."
+                  />
+                </div>
               ) : (
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">Escolha os meses</legend>
@@ -413,7 +408,6 @@ function Conteudo() {
                     ['somenteAtivos', 'Somente produtos ativos'],
                     ['somenteComVendas', 'Somente produtos com vendas no período analisado'],
                     ['somenteComMinimo', 'Somente produtos com estoque mínimo definido'],
-                    ['incluirBloqueadosCompra', 'Incluir produtos bloqueados para compra'],
                   ] as const
                 ).map(([campo, rotulo]) => (
                   <label key={campo} htmlFor={`filtro-${campo}`} className="flex items-center gap-2 text-sm">
@@ -422,32 +416,8 @@ function Conteudo() {
                   </label>
                 ))}
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label htmlFor="sob-encomenda" className="text-sm font-medium">
-                    Sob encomenda
-                  </label>
-                  <select id="sob-encomenda" name="sob-encomenda" value={filtros.sobEncomenda} onChange={(e) => mudar({ sobEncomenda: e.target.value as FiltrosSugestao['sobEncomenda'] })} className={classesCampo}>
-                    <option value="nao">Não (só produtos de estoque)</option>
-                    <option value="sim">Sim (só sob encomenda)</option>
-                    <option value="todos">Todos</option>
-                  </select>
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="bloqueio-venda" className="text-sm font-medium">
-                    Tipo de bloqueio de venda
-                  </label>
-                  <select id="bloqueio-venda" name="bloqueio-venda" value={filtros.bloqueioVenda} onChange={(e) => mudar({ bloqueioVenda: e.target.value as FiltrosSugestao['bloqueioVenda'] })} className={classesCampo}>
-                    <option value="nao_filtrar">Não filtrar</option>
-                    <option value="somente_liberados">Só liberados para venda</option>
-                    <option value="somente_bloqueados">Só bloqueados para venda</option>
-                  </select>
-                </div>
-              </div>
               <SelecaoMultipla id="filtro-produto" rotulo="Produto" opcoes={opcoesProdutos} selecionados={filtros.produtoIds} aoMudar={(v) => mudar({ produtoIds: v })} omitir={filtros.omitirProdutos} aoMudarOmitir={(v) => mudar({ omitirProdutos: v })} />
-              <SelecaoMultipla id="filtro-marca" rotulo="Marca" opcoes={opcoesMarcas} selecionados={filtros.marcas} aoMudar={(v) => mudar({ marcas: v })} omitir={filtros.omitirMarcas} aoMudarOmitir={(v) => mudar({ omitirMarcas: v })} />
-              <SelecaoMultipla id="filtro-fornecedor" rotulo="Fornecedor (produtos que ele fornece)" opcoes={opcoesFornecedores} selecionados={filtros.fornecedorFiltroIds} aoMudar={(v) => mudar({ fornecedorFiltroIds: v })} />
-            </div>
+              <SelecaoMultipla id="filtro-marca" rotulo="Marca" opcoes={opcoesMarcas} selecionados={filtros.marcas} aoMudar={(v) => mudar({ marcas: v })} omitir={filtros.omitirMarcas} aoMudarOmitir={(v) => mudar({ omitirMarcas: v })} />            </div>
           </CardPadrao>
 
           <div className="flex flex-wrap justify-end gap-2">

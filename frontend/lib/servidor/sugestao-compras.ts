@@ -67,7 +67,6 @@ function normalizarFiltros(corpo: Record<string, unknown>): FiltrosSugestao {
     quantidadeMeses: Math.round(num(f.quantidadeMeses)),
     produtoIds: Array.isArray(f.produtoIds) ? f.produtoIds.map(String) : [],
     marcas: Array.isArray(f.marcas) ? f.marcas.map(String) : [],
-    fornecedorFiltroIds: Array.isArray(f.fornecedorFiltroIds) ? f.fornecedorFiltroIds.map(String) : [],
     mesesManuais: Array.isArray(f.mesesManuais) ? f.mesesManuais.map(String).filter((m) => /^\d{4}-\d{2}$/.test(m)) : [],
   }
 }
@@ -121,18 +120,14 @@ function aReceberPorProduto(banco: Banco): Map<string, number> {
   return mapa
 }
 
-function ehSobEncomenda(p: Registro): boolean {
-  if (p.tipoEntrega === 'encomenda') return true
-  return p.entregaPorEncomenda === true && !p.entregaNoAto && !p.entregaARetirar && !p.entregar
-}
-
 export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = new Date()) {
   const problema = validarFiltros(filtros)
   if (problema) throw new ErroSugestao(problema)
   const diasUteis = diasUteisDoMes(hoje)
   const meses = filtros.selecaoMeses === 'manuais' ? [...filtros.mesesManuais].sort().reverse() : ultimosMesesFechados(hoje, filtros.quantidadeMeses)
-  const mesCorrente = filtros.selecaoMeses === 'sequenciais' && filtros.incluirMesAtual ? mesAtual(hoje) : null
-  const periodo = new Set([...meses, ...(mesCorrente ? [mesCorrente] : [])])
+  // Só meses fechados entram na média.
+  const mesCorrente: string | null = null
+  const periodo = new Set(meses)
 
   const vendas = vendasPorProduto(banco)
   const aReceber = aReceberPorProduto(banco)
@@ -155,14 +150,10 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
     const principal = fornecedoresDoProduto[0]
     // Filtros de cadastro
     if (filtros.somenteAtivos && p.ativo === false) continue
-    if (!filtros.incluirBloqueadosCompra && p.bloqueadoCompra === true) continue
+    // Bloqueado para compra nunca entra na sugestão.
+    if (p.bloqueadoCompra === true) continue
     if (filtros.produtoIds.length && filtros.produtoIds.includes(id) === filtros.omitirProdutos) continue
     if (filtros.marcas.length && filtros.marcas.includes(marca) === filtros.omitirMarcas) continue
-    if (filtros.fornecedorFiltroIds.length && !fornecedoresDoProduto.some((f) => filtros.fornecedorFiltroIds.includes(String(f.fornecedorPessoaId)))) continue
-    if (filtros.sobEncomenda === 'nao' && ehSobEncomenda(p)) continue
-    if (filtros.sobEncomenda === 'sim' && !ehSobEncomenda(p)) continue
-    if (filtros.bloqueioVenda === 'somente_bloqueados' && p.bloqueadoVenda !== true) continue
-    if (filtros.bloqueioVenda === 'somente_liberados' && p.bloqueadoVenda === true) continue
     const estoqueMinimo = numOuNull(p.estoqueMinimo)
     const estoqueMaximo = numOuNull(p.estoqueMaximo)
     if (filtros.somenteComMinimo && estoqueMinimo == null) continue

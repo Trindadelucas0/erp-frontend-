@@ -2,8 +2,8 @@
  * Sugestão de compras — regras puras (tela Compras › Sugestão de compras e API).
  *
  * Como calcula, por produto (boas práticas de reposição):
- *  1. Média mensal de saídas = vendas (menos devoluções) nos meses escolhidos ÷ nº de meses.
- *     Com "últimos meses fechados + mês atual", o mês atual entra projetado pelos dias úteis.
+ *  1. Média mensal de saídas = vendas (menos devoluções) nos meses escolhidos ÷ nº de meses
+ *     (só meses fechados). Produto bloqueado para compra fica de fora.
  *  2. Ajuste de crescimento: média × (1 + % crescimento).
  *  3. Demanda diária = média ajustada ÷ dias úteis do mês atual.
  *  4. Necessidade = demanda diária × (dias de entrega do fornecedor + dias de segurança + dias do ciclo).
@@ -43,20 +43,14 @@ export type FiltrosSugestao = {
   omitirProdutos: boolean
   marcas: string[]
   omitirMarcas: boolean
-  fornecedorFiltroIds: string[]
   somenteComSugestao: boolean
   somenteAtivos: boolean
   somenteComVendas: boolean
   somenteComMinimo: boolean
-  /** Inclui produtos bloqueados para compra? (padrão: não). */
-  incluirBloqueadosCompra: boolean
-  sobEncomenda: 'nao' | 'sim' | 'todos'
-  bloqueioVenda: 'nao_filtrar' | 'somente_bloqueados' | 'somente_liberados'
   agrupador: 'nenhum' | 'marca' | 'fornecedor'
   selecaoMeses: 'sequenciais' | 'manuais'
-  /** Meses sequenciais: quantos meses fechados entram na média. */
+  /** Meses sequenciais: quantos meses fechados entram na média (o mês atual não entra). */
   quantidadeMeses: number
-  incluirMesAtual: boolean
   /** Meses manuais: "AAAA-MM". */
   mesesManuais: string[]
 }
@@ -73,18 +67,13 @@ export const FILTROS_PADRAO: FiltrosSugestao = {
   omitirProdutos: false,
   marcas: [],
   omitirMarcas: false,
-  fornecedorFiltroIds: [],
   somenteComSugestao: true,
   somenteAtivos: true,
   somenteComVendas: false,
   somenteComMinimo: false,
-  incluirBloqueadosCompra: false,
-  sobEncomenda: 'nao',
-  bloqueioVenda: 'nao_filtrar',
   agrupador: 'marca',
   selecaoMeses: 'sequenciais',
   quantidadeMeses: 3,
-  incluirMesAtual: false,
   mesesManuais: [],
 }
 
