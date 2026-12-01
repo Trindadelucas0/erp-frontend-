@@ -9,6 +9,8 @@ import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-r
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { ModalDescontoOrcamento } from '@/components/orcamentos/modal-desconto-orcamento'
+import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
+import type { LiberacaoDesconto } from '@/lib/descontos'
 import { ModalCopiarPedido } from '@/components/orcamentos/modal-copiar-pedido'
 import { Abas } from '@/components/ui/abas'
 import { BadgeStatus } from '@/components/ui/badge-status'
@@ -195,6 +197,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [carregandoProdutos, setCarregandoProdutos] = useState(false)
   const [modalFinalizadoAberto, setModalFinalizadoAberto] = useState(false)
   const [modalDescontoAberto, setModalDescontoAberto] = useState(false)
+  /** Mensagem da API quando o desconto passa do limite ao fechar (abre a janela de liberação). */
+  const [liberacaoFinalizar, setLiberacaoFinalizar] = useState<string | null>(null)
   const [modalCopiarAberto, setModalCopiarAberto] = useState(false)
   const [modalIaAberto, setModalIaAberto] = useState(false)
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([])
@@ -538,18 +542,19 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setItensSelecionados([])
   }
 
-  async function aplicarDesconto(percentual: number, itemIds: string[] | null) {
+  async function aplicarDesconto(percentual: number, itemIds: string[] | null, liberacao?: LiberacaoDesconto) {
     if (!podeAprovar) return
     setOcupado(true)
     try {
       const gravado = await gravar()
       const { data } = await clienteHttp.post<{ orcamento: OrcamentoApi }>(
         `/orcamentos/${gravado.id}/desconto`,
-        { percentual, itemIds }
+        { percentual, itemIds, ...(liberacao ? { liberacao } : {}) }
       )
       aplicarGravado(data.orcamento)
     } catch (erro) {
-      avisoSeNaoValidacao(erro, 'Não foi possível aplicar o desconto.')
+      // Desconto acima do limite: a própria janela de desconto pede a liberação.
+      if (!descontoAcimaDoLimite(erro)) avisoSeNaoValidacao(erro, 'Não foi possível aplicar o desconto.')
       throw erro
     } finally {
       setOcupado(false)
@@ -620,13 +625,16 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setModalFinalizadoAberto(false)
   }
 
-  async function finalizar() {
+  /** Fecha o pedido. Com `liberacao` (vinda da janela de liberação), falhas voltam para a janela. */
+  async function finalizar(liberacao?: LiberacaoDesconto) {
     setOcupado(true)
     try {
       const gravado = await gravar()
       const { data } = await clienteHttp.post<{ orcamento: OrcamentoApi }>(
-        `/orcamentos/${gravado.id}/finalizar`
+        `/orcamentos/${gravado.id}/finalizar`,
+        liberacao ? { liberacao } : {}
       )
+      setLiberacaoFinalizar(null)
       aplicarGravado(data.orcamento)
       setAviso('')
       setAvisoErro(false)
@@ -641,7 +649,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       }
       setModalFinalizadoAberto(true)
     } catch (erro) {
-      avisoSeNaoValidacao(erro, 'Não foi possível fechar o pedido.')
+      if (liberacao) throw erro
+      const acima = descontoAcimaDoLimite(erro)
+      if (acima) setLiberacaoFinalizar(acima)
+      else avisoSeNaoValidacao(erro, 'Não foi possível fechar o pedido.')
     } finally {
       setOcupado(false)
     }
@@ -1350,8 +1361,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         aberto={modalDescontoAberto}
         itens={orcamento.itens}
         selecionados={itensSelecionados}
+        limite={perfil?.ehAdmin ? null : perfil?.descontoMaximo ?? null}
         aoFechar={() => setModalDescontoAberto(false)}
         aoAplicar={aplicarDesconto}
+      />
+      <ModalLiberacaoDesconto
+        mensagem={liberacaoFinalizar}
+        textoAcao="Liberar e fechar pedido"
+        aoLiberar={(liberacao) => finalizar(liberacao)}
+        aoCancelar={() => setLiberacaoFinalizar(null)}
       />
       <ModalCopiarPedido
         aberto={modalCopiarAberto}

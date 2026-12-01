@@ -8,9 +8,15 @@ import { InputPadrao } from '@/components/ui/input-padrao'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 
+/** Cabeçalho que libera uma ação irreversível na API (token de uso único da senha conferida). */
+export function cabecalhoConfirmacao(tokenConfirmacao: string) {
+  return { headers: { 'X-Confirmacao-Senha': tokenConfirmacao } }
+}
+
 type Props = {
   mensagem: string
-  onConfirmar: () => void | Promise<void>
+  /** Recebe o token de uso único para mandar na ação (ver cabecalhoConfirmacao). */
+  onConfirmar: (tokenConfirmacao: string) => void | Promise<void>
   onCancelar: () => void
   carregandoExterno?: boolean
   /** Quando informado, a verificação emite token de reautenticação para o escopo especificado. */
@@ -37,19 +43,32 @@ export function ConfirmacaoComSenha({
     setVerificando(true)
     setErro('')
 
+    let data: { tokenConfirmacao?: string; token?: string; tokenReauth?: string; expiraEm?: string }
     try {
-      const { data } = await clienteHttp.post('/auth/verificar-senha', {
-        senha,
-        ...(escopo ? { escopo } : {}),
-      })
-      if (escopo === 'assinatura-documentos' && data.tokenReauth) {
-        salvarTokenReauth(data.tokenReauth, data.expiraEm)
-      }
-      await onConfirmar()
+      data = (
+        await clienteHttp.post('/auth/verificar-senha', {
+          senha,
+          ...(escopo ? { escopo } : {}),
+        })
+      ).data
     } catch (e: unknown) {
       const mensagemErro =
         (e as { response?: { data?: { mensagem?: string } } })?.response?.data
           ?.mensagem ?? 'Senha incorreta'
+      setErro(mensagemErro)
+      setVerificando(false)
+      return
+    }
+    try {
+      if (escopo === 'assinatura-documentos' && data.tokenReauth) {
+        salvarTokenReauth(data.tokenReauth, data.expiraEm ?? '')
+      }
+      await onConfirmar(String(data.tokenConfirmacao ?? data.token ?? ''))
+    } catch (e: unknown) {
+      // Senha certa, mas a ação falhou: mostra o motivo da ação, não "senha incorreta".
+      const mensagemErro =
+        (e as { response?: { data?: { mensagem?: string } } })?.response?.data
+          ?.mensagem ?? (e instanceof Error && e.message ? e.message : 'Não foi possível concluir a ação.')
       setErro(mensagemErro)
     } finally {
       setVerificando(false)

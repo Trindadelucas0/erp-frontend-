@@ -18,6 +18,8 @@ import { type OrcamentoListaApi } from '@/lib/orcamento-api'
 import { formatarDataCivil, rotuloStatusOrcamento } from '@/lib/orcamento-layout'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
 import { clienteHttp } from '@/services/api'
+import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
+import type { LiberacaoDesconto } from '@/lib/descontos'
 
 function ConteudoDaPagina() {
   const roteador = useRouter()
@@ -33,6 +35,7 @@ function ConteudoDaPagina() {
     id: string
     numero: string
   } | null>(null)
+  const [liberacaoPendente, setLiberacaoPendente] = useState<{ id: string; mensagem: string } | null>(null)
 
   const carregar = useCallback(() => {
     setCarregando(true)
@@ -62,16 +65,20 @@ function ConteudoDaPagina() {
     [busca, orcamentos]
   )
 
-  async function executarFinalizar(id: string) {
+  async function executarFinalizar(id: string, liberacao?: LiberacaoDesconto) {
     setFinalizandoId(id)
     setErro('')
     setAviso('')
     try {
-      await clienteHttp.post(`/orcamentos/${id}/finalizar`)
+      await clienteHttp.post(`/orcamentos/${id}/finalizar`, liberacao ? { liberacao } : {})
+      setLiberacaoPendente(null)
       setAviso('Orçamento finalizado.')
       await carregar()
     } catch (falha: unknown) {
-      setErro(extrairMensagemApi(falha, 'Não foi possível fechar o pedido.'))
+      if (liberacao) throw falha
+      const acima = descontoAcimaDoLimite(falha)
+      if (acima) setLiberacaoPendente({ id, mensagem: acima })
+      else setErro(extrairMensagemApi(falha, 'Não foi possível fechar o pedido.'))
     } finally {
       setFinalizandoId(null)
       setConfirmarFinalizar(null)
@@ -190,6 +197,12 @@ function ConteudoDaPagina() {
           if (confirmarFinalizar) void executarFinalizar(confirmarFinalizar.id)
         }}
         aoCancelar={() => setConfirmarFinalizar(null)}
+      />
+      <ModalLiberacaoDesconto
+        mensagem={liberacaoPendente?.mensagem ?? null}
+        textoAcao="Liberar e fechar pedido"
+        aoLiberar={(liberacao) => (liberacaoPendente ? executarFinalizar(liberacaoPendente.id, liberacao) : Promise.resolve())}
+        aoCancelar={() => setLiberacaoPendente(null)}
       />
     </div>
   )

@@ -23,6 +23,7 @@ import type { RegraSalario } from '@/lib/rh/folha'
 import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { Abas } from '@/components/ui/abas'
+import { lerLimiteDesconto, textoDoLimite } from '@/lib/descontos'
 
 type FormCargo = Omit<Cargo, 'id' | 'acesso' | 'fixo'> & { acesso: AcessoCargo }
 type AbaCargo = 'dados' | 'acesso'
@@ -56,6 +57,7 @@ function ConteudoCargos() {
   const [idEdicao, setIdEdicao] = useState<string | null>(null)
   const [fixo, setFixo] = useState<Cargo['fixo']>(undefined)
   const [form, setForm] = useState<FormCargo>(CARGO_VAZIO)
+  const [descontoTexto, setDescontoTexto] = useState('')
   const [aba, setAba] = useState<AbaCargo>('dados')
   const [tentou, setTentou] = useState(false)
   const [salvando, setSalvando] = useState(false)
@@ -78,6 +80,7 @@ function ConteudoCargos() {
           }
         : { ...CARGO_VAZIO, acesso: { ...ACESSO_CARGO_VAZIO }, metricas: [novaMetrica('assiduidade')] }
     )
+    setDescontoTexto(c?.descontoMaximo != null ? String(c.descontoMaximo).replace('.', ',') : '')
     setAba('dados')
     setTentou(false)
     setErroSalvar('')
@@ -95,10 +98,16 @@ function ConteudoCargos() {
       setErroSalvar('Corrija os itens destacados antes de salvar.')
       return
     }
+    const limite = lerLimiteDesconto(descontoTexto)
+    if (limite.erro && !form.acesso.administrador) {
+      setAba('acesso')
+      setErroSalvar(`Desconto máximo: ${limite.erro}`)
+      return
+    }
     setSalvando(true)
     setErroSalvar('')
     try {
-      const corpo = { ...form, nome: form.nome.trim() }
+      const corpo = { ...form, nome: form.nome.trim(), descontoMaximo: form.acesso.administrador ? null : limite.valor }
       if (idEdicao) await clienteHttp.put(`/cargos/${idEdicao}`, corpo)
       else await clienteHttp.post('/cargos', corpo)
       setModalAberto(false)
@@ -193,6 +202,23 @@ function ConteudoCargos() {
                   {fixo === 'administrador' && ' Sempre marcado neste cargo.'}
                 </span>
               </label>
+              <div className="max-w-md space-y-1">
+                <InputPadrao
+                  rotulo="Desconto máximo nas vendas (%)"
+                  name="desconto-maximo"
+                  inputMode="decimal"
+                  placeholder={form.acesso.administrador ? 'Sem limite (Administrador)' : 'Em branco = sem limite'}
+                  value={form.acesso.administrador ? '' : descontoTexto}
+                  disabled={form.acesso.administrador}
+                  onChange={(e) => setDescontoTexto(e.target.value)}
+                  mensagemDeErro={tentou && !form.acesso.administrador ? lerLimiteDesconto(descontoTexto).erro || undefined : undefined}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {form.acesso.administrador
+                    ? 'O Administrador não tem limite de desconto.'
+                    : 'Acima deste percentual, o orçamento só fecha com a liberação (CPF e senha) de alguém com limite maior.'}
+                </p>
+              </div>
               {form.acesso.administrador ? (
                 <Aviso>Com “Administrador” marcado, não é preciso escolher telas: o cargo acessa tudo.</Aviso>
               ) : (
@@ -335,13 +361,14 @@ function ConteudoCargos() {
                 <Th>Métricas de desempenho</Th>
                 <Th>Regra de salário</Th>
                 <Th>Acesso ao sistema</Th>
+                <Th>Desconto máximo</Th>
                 <Th>Funcionários</Th>
               </tr>
             </thead>
             <tbody>
-              {cargos.carregando && <LinhasCarregando colunas={5} />}
+              {cargos.carregando && <LinhasCarregando colunas={6} />}
               {!cargos.carregando && ordenados.length === 0 && (
-                <LinhaVazia colunas={5}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
+                <LinhaVazia colunas={6}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
               )}
               {!cargos.carregando &&
                 ordenados.map((c) => {
@@ -360,6 +387,9 @@ function ConteudoCargos() {
                       <td className="px-2 py-2 text-muted-foreground">{regra?.nome ?? 'Sem regra'}</td>
                       <td className="px-2 py-2">
                         {c.acesso?.administrador ? <BadgeStatus variante="info">Administrador</BadgeStatus> : <span className="text-muted-foreground">{resumoAcesso(c.acesso)}</span>}
+                      </td>
+                      <td className="px-2 py-2 text-muted-foreground">
+                        {c.acesso?.administrador ? 'Sem limite' : textoDoLimite(c.descontoMaximo).replace(/^./, (l) => l.toUpperCase())}
                       </td>
                       <td className="px-2 py-2">
                         <BadgeStatus variante={qtdFuncionarios(c.id) ? 'ativo' : 'inativo'}>{qtdFuncionarios(c.id)}</BadgeStatus>

@@ -112,6 +112,30 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   return ''
 }
 
+// ─── Ações irreversíveis ─────────────────────────────────────────────────────
+
+/**
+ * Ações que pedem a senha de quem faz (cabeçalho X-Confirmacao-Senha), até para o Administrador:
+ * cancelar nota fiscal, registrar devolução, estornar baixa e excluir conta a pagar/receber.
+ * Devolve a descrição da ação, ou '' quando não precisa.
+ */
+export function exigeConfirmacaoSenha(metodo: string, segmentos: string[]): string {
+  const [recurso, id, acao, extra] = segmentos
+  if (metodo === 'POST' && recurso === 'notas-fiscais' && id && acao === 'cancelar' && !extra) return 'cancelar a nota fiscal'
+  if (metodo === 'POST' && recurso === 'devolucoes-venda' && !id) return 'registrar a devolução'
+  if (
+    metodo === 'POST' &&
+    (recurso === 'contas-a-pagar' || recurso === 'contas-a-receber') &&
+    id === 'baixas' &&
+    !!acao &&
+    extra === 'cancelar'
+  ) {
+    return 'cancelar a baixa'
+  }
+  if (metodo === 'DELETE' && (recurso === 'contas-a-pagar' || recurso === 'contas-a-receber') && id && !acao) return 'excluir a conta'
+  return ''
+}
+
 // ─── Escalada de acesso ──────────────────────────────────────────────────────
 
 type AcessoPessoaComparavel = { habilitado?: boolean; paginasExtras?: string[]; permissoesExtras?: string[] } | null | undefined
@@ -142,6 +166,11 @@ export function alteraAcesso(
     return false
   }
   if (recurso === 'cargos') {
+    // Limite de desconto também é acesso: quem não é admin não aumenta o próprio limite.
+    if ('descontoMaximo' in corpo) {
+      const novoLimite = corpo.descontoMaximo ?? null
+      if (existente ? novoLimite !== (existente.descontoMaximo ?? null) : novoLimite !== null) return true
+    }
     const novo = corpo.acesso as AcessoCargoComparavel
     if (!novo) return false
     const atual = existente?.acesso as AcessoCargoComparavel

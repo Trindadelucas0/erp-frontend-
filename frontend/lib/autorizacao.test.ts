@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alteraAcesso, autorizarRota, type PerfilAutorizacao } from './autorizacao'
+import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha, type PerfilAutorizacao } from './autorizacao'
 
 const admin: PerfilAutorizacao = { ehAdmin: true, paginas: [], permissoes: [] }
 const vendedor: PerfilAutorizacao = {
@@ -70,5 +70,33 @@ describe('alteraAcesso', () => {
     expect(alteraAcesso('cargos', { nome: 'X' }, cargo)).toBe(false)
     expect(alteraAcesso('cargos', { acesso: { administrador: true, paginas: ['clientes'], permissoes: [] } }, cargo)).toBe(true)
     expect(alteraAcesso('cargos', { acesso: { administrador: false, paginas: [], permissoes: [] } }, undefined)).toBe(false)
+  })
+
+  it('cargo: mudar o limite de desconto é mudança de acesso', () => {
+    expect(alteraAcesso('cargos', { descontoMaximo: 30 }, { descontoMaximo: 10 })).toBe(true)
+    expect(alteraAcesso('cargos', { descontoMaximo: null }, { descontoMaximo: 10 })).toBe(true)
+    expect(alteraAcesso('cargos', { descontoMaximo: 5 }, undefined)).toBe(true)
+    expect(alteraAcesso('cargos', { descontoMaximo: 10 }, { descontoMaximo: 10 })).toBe(false)
+    expect(alteraAcesso('cargos', { descontoMaximo: null }, {})).toBe(false)
+    expect(alteraAcesso('cargos', { descontoMaximo: null }, undefined)).toBe(false)
+  })
+})
+
+describe('exigeConfirmacaoSenha', () => {
+  it('pede senha nas ações irreversíveis', () => {
+    expect(exigeConfirmacaoSenha('POST', ['notas-fiscais', 'n1', 'cancelar'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['devolucoes-venda'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['contas-a-pagar', 'baixas', 'b1', 'cancelar'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['contas-a-receber', 'baixas', 'b1', 'cancelar'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('DELETE', ['contas-a-pagar', 'c1'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('DELETE', ['contas-a-receber', 'c1'])).not.toBe('')
+  })
+
+  it('não pede no resto', () => {
+    expect(exigeConfirmacaoSenha('GET', ['devolucoes-venda'])).toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['contas-a-pagar', 'baixas'])).toBe('')
+    expect(exigeConfirmacaoSenha('DELETE', ['contas-a-pagar', 'c1', 'anexos', 'a1'])).toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['notas-fiscais', 'manual'])).toBe('')
+    expect(exigeConfirmacaoSenha('DELETE', ['clientes', 'c1'])).toBe('')
   })
 })

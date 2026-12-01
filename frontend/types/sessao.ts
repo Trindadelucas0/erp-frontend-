@@ -34,5 +34,7 @@ export type PerfilDoUsuario = {
   /** Abas permitidas por pageKey; vazio/ausente para admin = todas. */
   abasPorPagina?: Record<string, string[]>
   permissoesEfetivas: string[]
+  /** Limite de desconto do cargo em % (null/ausente = sem limite). */
+  descontoMaximo?: number | null
   empresas: EmpresaDaSessao[]
 }

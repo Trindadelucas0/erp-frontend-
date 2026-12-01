@@ -10,6 +10,7 @@ import { Modal } from '@/components/ui/modal'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { DetalheNota } from '@/components/notas-fiscais/detalhe-nota'
+import { ConfirmacaoComSenha, cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
 import { validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
@@ -31,26 +32,36 @@ export function ListaNotas({
   const [tentou, setTentou] = useState(false)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [pedindoSenha, setPedindoSenha] = useState(false)
 
   function abrirCancelamento(n: NotaFiscal) {
     setCancelando(n)
+    setPedindoSenha(false)
     setMotivo('')
     setTentou(false)
     setErro('')
   }
 
-  async function confirmarCancelamento() {
+  /** 1º passo: confere o motivo e pede a senha. */
+  function pedirSenha() {
     if (!cancelando) return
     setTentou(true)
     const problema = validarMotivoCancelamento(motivo)
     if (problema) return setErro(problema)
+    setErro('')
+    setPedindoSenha(true)
+  }
+
+  /** 2º passo: senha conferida — cancela com o token de confirmação. */
+  async function cancelarComSenha(tokenConfirmacao: string) {
+    if (!cancelando) return
     setSalvando(true)
     try {
-      await clienteHttp.post(`/notas-fiscais/${cancelando.id}/cancelar`, { motivo })
+      await clienteHttp.post(`/notas-fiscais/${cancelando.id}/cancelar`, { motivo }, cabecalhoConfirmacao(tokenConfirmacao))
       aoMudar(`Nota nº ${cancelando.numero} cancelada.`)
       setCancelando(null)
     } catch (e) {
-      setErro(mensagemDeErroApi(e, 'Não foi possível cancelar a nota.'))
+      throw new Error(mensagemDeErroApi(e, 'Não foi possível cancelar a nota.'))
     } finally {
       setSalvando(false)
     }
@@ -153,16 +164,31 @@ export function ListaNotas({
         descricao="A nota cancelada continua na lista (com o motivo) e sai da apuração de impostos."
         largura="lg"
         rodape={
-          <>
-            <Button type="button" variant="outline" onClick={() => setCancelando(null)} disabled={salvando}>
-              Voltar
-            </Button>
-            <Button type="button" variant="destructive" onClick={() => void confirmarCancelamento()} disabled={salvando}>
-              {salvando ? 'Cancelando...' : 'Confirmar cancelamento'}
-            </Button>
-          </>
+          pedindoSenha ? undefined : (
+            <>
+              <Button type="button" variant="outline" onClick={() => setCancelando(null)} disabled={salvando}>
+                Voltar
+              </Button>
+              <Button type="button" variant="destructive" onClick={pedirSenha} disabled={salvando}>
+                Continuar para a senha
+              </Button>
+            </>
+          )
         }
       >
+        {pedindoSenha && cancelando ? (
+          <div className="space-y-3">
+            <p className="text-sm">
+              Motivo: <span className="text-muted-foreground">{motivo.trim()}</span>
+            </p>
+            <ConfirmacaoComSenha
+              mensagem={`Cancelar a nota nº ${cancelando.numero} não tem volta. Digite sua senha para confirmar.`}
+              onConfirmar={cancelarComSenha}
+              onCancelar={() => setPedindoSenha(false)}
+              carregandoExterno={salvando}
+            />
+          </div>
+        ) : (
         <div className="space-y-3">
           {erro && <Aviso tipo="erro">{erro}</Aviso>}
           <div className="space-y-1.5">
@@ -183,6 +209,7 @@ export function ListaNotas({
             <p className="text-xs text-muted-foreground">Mínimo de 15 caracteres ({motivo.trim().length} digitados).</p>
           </div>
         </div>
+        )}
       </Modal>
     </>
   )

@@ -262,6 +262,8 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
       roles: [{ role: { name: ehAdmin ? 'admin' : String(cargo?.nome ?? 'sem-cargo') } }],
     },
     ehAdmin,
+    /** Limite de desconto do cargo em % (null = sem limite). */
+    descontoMaximo: !ehAdmin && typeof cargo?.descontoMaximo === 'number' ? (cargo.descontoMaximo as number) : null,
     paginasPermitidas: ehAdmin ? paginasPermitidas : paginasPermitidas.filter((p) => acesso.paginas.includes(p.chave)),
     permissoesEfetivas: ehAdmin ? [] : acesso.permissoes,
     empresas: colecao(banco, 'empresas')

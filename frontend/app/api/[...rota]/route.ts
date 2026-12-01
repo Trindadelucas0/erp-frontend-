@@ -46,7 +46,9 @@ import {
   protegerCargoFixo,
   senhaConfere,
 } from '@/lib/servidor/acessos'
-import { alteraAcesso, autorizarRota } from '@/lib/autorizacao'
+import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha } from '@/lib/autorizacao'
+import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/servidor/confirmacao-senha'
+import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
 import { montarDevolucao, type DevolucaoVenda, type PedidoParaDevolucao } from '@/lib/devolucoes'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
@@ -102,7 +104,7 @@ const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
 
 /** Campos controlados pelo fluxo (pagamento, nota, saída): o CRUD genérico não grava. */
 const CAMPOS_DE_FLUXO: Record<string, string[]> = {
-  orcamentos: ['status', 'pedidoVenda'],
+  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado'],
   pedidosVenda: ['status', 'pagamento', 'notaFiscal', 'saidaEstoque', 'orcamentoId'],
   notasFiscais: ['status', 'numero', 'totais', 'itens'],
   devolucoesVenda: ['itens', 'total', 'notaFiscal'],
@@ -121,6 +123,11 @@ function json(corpo: unknown, status = 200) {
 
 function erro(mensagem: string, status: number) {
   return json({ mensagem }, status)
+}
+
+/** Desconto acima do limite: devolve o código e os percentuais para a tela pedir a liberação. */
+function erroDesconto(falha: FalhaDesconto) {
+  return json({ mensagem: falha.erro, codigo: falha.codigo, percentual: falha.percentual, limite: falha.limite }, falha.status)
 }
 
 function limpar<T>(valor: T): T {
@@ -491,7 +498,9 @@ async function rotaEspecial(
     if (!senhaConfere(usuario, String(corpo.senha ?? ''))) {
       return erro('Senha incorreta', 401)
     }
-    return json({ ok: true, token: novoId(), tokenReauth: novoId() })
+    // Token de uso único para a próxima ação irreversível (cabeçalho X-Confirmacao-Senha).
+    const confirmacao = emitirConfirmacao(String(usuario.id))
+    return json({ ok: true, token: confirmacao.token, tokenConfirmacao: confirmacao.token, expiraEm: confirmacao.expiraEm, tokenReauth: novoId() })
   }
 
   // Usuários agora são os funcionários com acesso. Leitura mantida para telas que listam vendedores.
@@ -842,6 +851,18 @@ async function rotaEspecial(
             const faltas = faltaDeEstoque(banco, (o.itens as Record<string, unknown>[] | undefined) ?? [])
             if (faltas.length) return { erro: `Sem estoque para entregar no ato: ${faltas.join('; ')}.`, status: 409 }
           }
+          // Desconto: o caixa não decide desconto — vale o limite do vendedor do orçamento
+          // (ou de quem recebe, se não houver vendedor), salvo liberação já registrada.
+          if (!montarPerfilPessoa(banco, usuario).ehAdmin) {
+            const vendedor = colecao(banco, 'funcionarios').find((f) => f.id === o.vendedorId) ?? usuario
+            const conferido = conferirDesconto(banco, o, limiteDaPessoa(banco, vendedor), null)
+            if ('erro' in conferido) {
+              return {
+                erro: `${conferido.erro.replace(/ Peça a liberação.*$/, '')} Libere o desconto no orçamento nº ${o.numero} antes de receber.`,
+                status: 409,
+              }
+            }
+          }
           const problemaPreco = vendaAbaixoDoCusto(banco, o, usuario)
           if (problemaPreco) return { erro: problemaPreco, status: 409 }
           o.status = 'convertido'
@@ -908,14 +929,35 @@ async function rotaEspecial(
         return { erro: `O orçamento nº ${orcamento.numero} já virou pedido de venda.`, status: 409 }
       }
       let avisoNota: string | null = null
+      if (acao === 'desconto') {
+        // Aplica o percentual nos itens escolhidos (ou em todos) — confere o limite antes de gravar.
+        const percentual = Number(corpo.percentual)
+        if (!Number.isFinite(percentual) || percentual < 0 || percentual > 100) {
+          return { erro: 'Informe um percentual de desconto entre 0 e 100.', status: 400 }
+        }
+        const alvos = Array.isArray(corpo.itemIds) ? (corpo.itemIds as unknown[]).map(String) : null
+        const itens = ((orcamento.itens as Record<string, unknown>[] | undefined) ?? []).map((item) =>
+          !alvos || alvos.includes(String(item.id)) ? { ...item, percentualDesconto: percentual } : item
+        )
+        const proposta = { ...orcamento, itens }
+        const conferido = conferirDesconto(banco, proposta, limiteDaPessoa(banco, usuario), corpo.liberacao)
+        if ('erro' in conferido) return { falhaDesconto: conferido }
+        orcamento.itens = itens
+        if (conferido.liberado) orcamento.descontoLiberado = conferido.liberado
+        orcamento.total = totalOrcamento(orcamento)
+        orcamento.updatedAt = new Date().toISOString()
+      }
       if (acao === 'finalizar' && !orcamento.pedidoVenda) {
         const noAto = momentoDaNota(orcamento.prazoEntrega as string | null) === 'pagamento'
+        const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
+        if ('erro' in conferido) return { falhaDesconto: conferido }
         const problemaPreco = vendaAbaixoDoCusto(banco, orcamento, usuario)
         if (problemaPreco) return { erro: problemaPreco, status: 409 }
         if (noAto) {
           const faltas = faltaDeEstoque(banco, (orcamento.itens as Record<string, unknown>[] | undefined) ?? [])
           if (faltas.length) return { erro: `Sem estoque para entregar no ato: ${faltas.join('; ')}.`, status: 409 }
         }
+        if (conferido.liberado) orcamento.descontoLiberado = conferido.liberado
         orcamento.status = 'convertido'
         orcamento.pedidoVenda = gerarPedidoVenda(banco, orcamento)
         const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (orcamento.pedidoVenda as { id: string }).id)
@@ -931,12 +973,9 @@ async function rotaEspecial(
           }
         }
       }
-      if (acao === 'desconto') {
-        Object.assign(orcamento, corpo)
-        orcamento.total = totalOrcamento(orcamento)
-      }
       return { orcamento, avisoNota }
     })
+    if ('falhaDesconto' in resultado && resultado.falhaDesconto) return erroDesconto(resultado.falhaDesconto)
     if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
     return json({ orcamento: limpar(resultado.orcamento), avisoNota: resultado.avisoNota, ok: true })
   }
@@ -1122,11 +1161,19 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
     }
   }
 
+  // Ação irreversível: só passa com a senha conferida há pouco (token de uso único).
+  const acaoIrreversivel = exigeConfirmacaoSenha(req.method, segmentos)
+  const tokenConfirmacao = req.headers.get('x-confirmacao-senha')
+  if (acaoIrreversivel && !confirmacaoValida(tokenConfirmacao, String(usuario.id))) {
+    return json({ mensagem: `Confirme com a sua senha para ${acaoIrreversivel}.`, codigo: 'CONFIRMACAO_SENHA' }, 428)
+  }
+
   // Auditoria: consulta, e registro de toda alteração que deu certo (quem, quando, antes/depois).
   if (caminho === 'auditoria' && req.method === 'GET') return json(await consultarAuditoria(req.nextUrl.searchParams))
   const alvo = req.method === 'GET' ? null : encontrarRecurso(segmentos)
   const antes = alvo ? estadoAnterior(banco, alvo.recurso.colecao, alvo.resto[0]) : null
   const resposta = await rotear(req, caminho, segmentos, corpo, usuario)
+  if (acaoIrreversivel && resposta.status < 400) gastarConfirmacao(tokenConfirmacao)
   if (req.method !== 'GET' && resposta.status < 400) {
     try {
       const corpoResposta = await resposta.clone().json().catch(() => null)

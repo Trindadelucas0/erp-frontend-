@@ -7,6 +7,8 @@
  */
 import { FormEvent, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
+import { ConfirmacaoComSenha, cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
+import { Modal } from '@/components/ui/modal'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -54,6 +56,7 @@ function ConteudoDevolucoes() {
   const [erroSalvar, setErroSalvar] = useState('')
   const [mensagem, setMensagem] = useState('')
   const [avisoNota, setAvisoNota] = useState('')
+  const [pedindoSenha, setPedindoSenha] = useState(false)
 
   const documentoDoCliente = useMemo(() => {
     const mapa = new Map<string, string>()
@@ -98,7 +101,8 @@ function ConteudoDevolucoes() {
     setAvisoNota('')
   }
 
-  async function registrar(e: FormEvent) {
+  /** 1º passo: confere a devolução e pede a senha (a devolução não se desfaz). */
+  function registrar(e: FormEvent) {
     e.preventDefault()
     setTentou(true)
     if (!pedido || !calculo) return
@@ -106,15 +110,26 @@ function ConteudoDevolucoes() {
       setErroSalvar(calculo.erros[0])
       return
     }
-    setSalvando(true)
     setErroSalvar('')
+    setPedindoSenha(true)
+  }
+
+  /** 2º passo: senha conferida — grava com o token de confirmação. */
+  async function registrarComSenha(tokenConfirmacao: string) {
+    if (!pedido || !calculo) return
+    setSalvando(true)
     try {
-      const { data } = await clienteHttp.post<{ devolucao: DevolucaoVenda }>('/devolucoes-venda', {
-        pedidoId: pedido.id,
-        itens: calculo.itens.map((i) => ({ itemId: i.itemId, quantidade: i.quantidade })),
-        devolverFrete,
-        motivo,
-      })
+      const { data } = await clienteHttp.post<{ devolucao: DevolucaoVenda }>(
+        '/devolucoes-venda',
+        {
+          pedidoId: pedido.id,
+          itens: calculo.itens.map((i) => ({ itemId: i.itemId, quantidade: i.quantidade })),
+          devolverFrete,
+          motivo,
+        },
+        cabecalhoConfirmacao(tokenConfirmacao)
+      )
+      setPedindoSenha(false)
       const d = data.devolucao
       setMensagem(
         `Devolução nº ${d.numero} registrada: ${formatarMoeda(d.total)} do pedido nº ${d.pedidoNumero} (${d.clienteNome}).` +
@@ -128,7 +143,7 @@ function ConteudoDevolucoes() {
       setTentou(false)
       await devolucoes.recarregar()
     } catch (err) {
-      setErroSalvar(mensagemDeErroApi(err, 'Não foi possível registrar a devolução.'))
+      throw new Error(mensagemDeErroApi(err, 'Não foi possível registrar a devolução.'))
     } finally {
       setSalvando(false)
     }
@@ -141,6 +156,25 @@ function ConteudoDevolucoes() {
       <TituloPagina caminho="Vendas > Devolução de vendas">Devolução de vendas</TituloPagina>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {avisoNota && <Aviso tipo="alerta">{avisoNota}</Aviso>}
+
+      <Modal
+        aberto={pedindoSenha && !!pedido && !!calculo}
+        aoFechar={() => !salvando && setPedindoSenha(false)}
+        titulo="Confirmar devolução"
+        descricao={
+          pedido && calculo
+            ? `Pedido nº ${pedido.numero} (${pedido.clienteNome}) — devolver ${formatarMoeda(calculo.total)}.`
+            : undefined
+        }
+        largura="lg"
+      >
+        <ConfirmacaoComSenha
+          mensagem="A devolução não se desfaz: gera a nota de entrada, volta o estoque e mexe no financeiro. Digite sua senha para confirmar."
+          onConfirmar={registrarComSenha}
+          onCancelar={() => setPedindoSenha(false)}
+          carregandoExterno={salvando}
+        />
+      </Modal>
 
       <CardPadrao titulo="1. Buscar o pedido" descricao="Digite o nome do cliente, o CNPJ/CPF ou o número do pedido.">
         <div className="space-y-3">

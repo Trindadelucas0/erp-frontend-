@@ -19,7 +19,8 @@ import { FormularioContaReceber } from '@/components/contas-a-receber/formulario
 import { ComboboxPessoa } from '@/components/pedidos-compra/combobox-pessoa'
 import { TelaBaixasContasAReceber } from '@/components/contas-a-receber/tela-baixas-contas-a-receber'
 import { TelaHistoricoBaixasContasAReceber } from '@/components/contas-a-receber/tela-historico-baixas-contas-a-receber'
-import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
+import { ModalConfirmacaoComSenha } from '@/components/compartilhado/modal-confirmacao-com-senha'
+import { cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { filtrarAbasPagina, primeiraAbaPermitida } from '@/lib/filtrar-abas-pagina'
 import {
@@ -270,21 +271,21 @@ function ConteudoContasAReceber() {
     }
   }
 
-  async function confirmarExclusaoTitulo() {
+  async function confirmarExclusaoTitulo(tokenConfirmacao: string) {
     if (!editando || !ehAdmin) return
-    setConfirmExcluirAberto(false)
     setExcluindo(true)
     setErroForm(null)
     try {
-      await clienteHttp.delete(`/contas-a-receber/${editando.id}`)
-      setModalAberto(false)
-      setEditando(null)
-      await carregar()
+      await clienteHttp.delete(`/contas-a-receber/${editando.id}`, cabecalhoConfirmacao(tokenConfirmacao))
     } catch (e) {
-      setErroForm(extrairMensagemApi(e, 'Não foi possível excluir.'))
-    } finally {
       setExcluindo(false)
+      throw new Error(extrairMensagemApi(e, 'Não foi possível excluir.'))
     }
+    setExcluindo(false)
+    setConfirmExcluirAberto(false)
+    setModalAberto(false)
+    setEditando(null)
+    await carregar()
   }
 
   const somenteLeitura = Boolean(
@@ -583,24 +584,17 @@ function ConteudoContasAReceber() {
         />
       </Modal>
 
-      <ModalConfirmacao
+      <ModalConfirmacaoComSenha
         aberto={confirmExcluirAberto}
         titulo="Excluir título?"
-        mensagem={
-          editando
-            ? `Tem certeza que deseja excluir o título ${
-                editando.codigoExibicao ?? formatarCodigoContaReceber(editando.codigo)
-              }?\n\nEsta ação não pode ser desfeita.`
-            : 'Tem certeza que deseja excluir este título?'
-        }
-        textoConfirmar={excluindo ? 'Excluindo…' : 'Excluir título'}
-        textoCancelar="Cancelar"
+        mensagem={`Excluir o título ${
+          editando ? editando.codigoExibicao ?? formatarCodigoContaReceber(editando.codigo) : ''
+        } não pode ser desfeito. Digite sua senha para confirmar.`}
         aoCancelar={() => {
           if (!excluindo) setConfirmExcluirAberto(false)
         }}
-        aoConfirmar={() => {
-          if (!excluindo) void confirmarExclusaoTitulo()
-        }}
+        aoConfirmar={confirmarExclusaoTitulo}
+        ocupado={excluindo}
       />
     </div>
   )
