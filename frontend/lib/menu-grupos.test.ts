@@ -34,10 +34,16 @@ describe('GRUPOS_DO_MENU', () => {
     expect(compras?.chaves).not.toContain('contagens')
   })
 
-  it('Vendas agrupa orçamentos e receber pagamento', () => {
+  it('Vendas agrupa orçamentos, pedidos, devolução e receber pagamento', () => {
     const vendas = GRUPOS_DO_MENU.find((grupo) => grupo.id === 'vendas')
     expect(vendas?.rotulo).toBe('Vendas')
-    expect(vendas?.chaves).toEqual(['orcamentos', 'pedidos-venda', 'receber-pagamento'])
+    expect(vendas?.chaves).toEqual(['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'receber-pagamento'])
+  })
+
+  it('Notas Fiscais vem logo depois de Vendas', () => {
+    const ids = GRUPOS_DO_MENU.map((g) => g.id)
+    expect(ids.indexOf('notas-fiscais')).toBe(ids.indexOf('vendas') + 1)
+    expect(GRUPOS_DO_MENU.find((g) => g.id === 'notas-fiscais')?.chaves).toEqual(['emissao-nf', 'apuracao-impostos', 'nota-manual'])
   })
 })
 

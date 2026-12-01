@@ -63,9 +63,21 @@ async function conteudoInicial(): Promise<string> {
   }
 }
 
+/**
+ * Cache do banco em memória: só relê o arquivo quando ele mudou (data de modificação),
+ * em vez de ler e converter o JSON inteiro várias vezes por requisição. Mudanças feitas
+ * direto no arquivo continuam valendo (a data muda e o cache é descartado).
+ */
+let cache: { mtimeMs: number; texto: string } | null = null
+
 async function lerArquivo(): Promise<Banco> {
   try {
-    return JSON.parse(await fs.readFile(CAMINHO_BANCO, 'utf8')) as Banco
+    const { mtimeMs } = await fs.stat(CAMINHO_BANCO)
+    if (!cache || cache.mtimeMs !== mtimeMs) {
+      cache = { mtimeMs, texto: await fs.readFile(CAMINHO_BANCO, 'utf8') }
+    }
+    // Cada chamada recebe a sua cópia: quem altera não suja o cache se a gravação falhar.
+    return JSON.parse(cache.texto) as Banco
   } catch (erro) {
     if (!ehArquivoInexistente(erro)) throw erro
     const inicial = await conteudoInicial()
@@ -77,8 +89,11 @@ async function lerArquivo(): Promise<Banco> {
 
 async function gravarArquivo(banco: Banco) {
   const temporario = `${CAMINHO_BANCO}.tmp`
-  await fs.writeFile(temporario, JSON.stringify(banco, null, 2), 'utf8')
+  const texto = JSON.stringify(banco, null, 2)
+  await fs.writeFile(temporario, texto, 'utf8')
   await fs.rename(temporario, CAMINHO_BANCO)
+  const { mtimeMs } = await fs.stat(CAMINHO_BANCO)
+  cache = { mtimeMs, texto }
 }
 
 /** Lê o banco (somente leitura). */

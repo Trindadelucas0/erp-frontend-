@@ -91,6 +91,16 @@ const RECURSOS: Record<string, Recurso> = {
 /** Coleções que recebem número sequencial ao criar. */
 const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
 
+/** Campos controlados pelo fluxo (pagamento, nota, saída): o CRUD genérico não grava. */
+const CAMPOS_DE_FLUXO: Record<string, string[]> = {
+  orcamentos: ['status', 'pedidoVenda'],
+  pedidosVenda: ['status', 'pagamento', 'notaFiscal', 'saidaEstoque', 'orcamentoId'],
+  notasFiscais: ['status', 'numero', 'totais', 'itens'],
+  devolucoesVenda: ['itens', 'total', 'notaFiscal'],
+}
+
+const NAO_IMPLEMENTADO = 'Esta função ainda não está ligada no sistema (API local). Nada foi gravado.'
+
 /** Campos que nunca saem da API. */
 const CAMPOS_PRIVADOS = new Set(['senhaHash', 'login'])
 
@@ -790,19 +800,31 @@ async function rotaEspecial(
     const [, id, acao] = segmentos
     const resultado = await alterarBanco((banco) => {
       const orcamento = colecao(banco, 'orcamentos').find((o) => o.id === id)
-      if (!orcamento) return null
+      if (!orcamento) return { erro: 'Orçamento não encontrado', status: 404 }
+      if ((acao === 'finalizar' || acao === 'desconto') && orcamento.status === 'convertido') {
+        return { erro: `O orçamento nº ${orcamento.numero} já virou pedido de venda.`, status: 409 }
+      }
+      let avisoNota: string | null = null
       if (acao === 'finalizar' && !orcamento.pedidoVenda) {
         orcamento.status = 'convertido'
         orcamento.pedidoVenda = gerarPedidoVenda(banco, orcamento)
+        // Fechado a prazo com entrega no ato: o cliente leva agora, a nota sai no fechamento.
+        if (momentoDaNota(orcamento.prazoEntrega as string | null) === 'pagamento') {
+          const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (orcamento.pedidoVenda as { id: string }).id)
+          if (pedido) {
+            const r = gerarNotaDoPedido(banco, pedido, String(usuario.nome ?? ''))
+            if (!('nota' in r)) avisoNota = r.aviso
+          }
+        }
       }
       if (acao === 'desconto') {
         Object.assign(orcamento, corpo)
         orcamento.total = totalOrcamento(orcamento)
       }
-      return orcamento
+      return { orcamento, avisoNota }
     })
-    if (!resultado) return erro('Orçamento não encontrado', 404)
-    return json({ orcamento: limpar(resultado), ok: true })
+    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+    return json({ orcamento: limpar(resultado.orcamento), avisoNota: resultado.avisoNota, ok: true })
   }
 
   return null
@@ -870,6 +892,24 @@ async function crud(
   }
 
   if (!id) return erro('Informe o identificador do registro', 400)
+
+  // Ação via POST que a API local não implementa: avisa em vez de fingir que gravou.
+  if (metodo === 'POST' && !['ativo', 'aprovacao', 'cancelar', 'aprovar'].includes(acao ?? '')) {
+    return erro(NAO_IMPLEMENTADO, 501)
+  }
+
+  // Travas de fluxo: orçamento fechado e pedido de venda não se editam/excluem pelo CRUD genérico.
+  {
+    const banco = await lerBanco()
+    const atual = colecao(banco, recurso.colecao).find((i) => i.id === id)
+    if (atual && recurso.colecao === 'orcamentos' && atual.status === 'convertido') {
+      return erro(`O orçamento nº ${atual.numero} já virou pedido de venda e não pode ser alterado nem excluído.`, 409)
+    }
+    if (atual && recurso.colecao === 'pedidosVenda' && metodo === 'DELETE') {
+      return erro('Pedido de venda não se exclui. Para desfazer a venda, registre a devolução.', 409)
+    }
+  }
+  for (const campo of CAMPOS_DE_FLUXO[recurso.colecao] ?? []) delete corpo[campo]
 
   if (metodo === 'DELETE') {
     const removido = await alterarBanco((banco) => {
@@ -999,10 +1039,9 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   const encontrado = encontrarRecurso(segmentos)
   if (encontrado) return crud(req, encontrado.recurso, encontrado.resto, corpo)
 
-  // Rota sem implementação: responde vazio para a tela abrir sem erro.
+  // Rota sem implementação: leitura responde vazio (a tela abre); gravação avisa que nada foi salvo.
   if (req.method === 'GET') return json(vazio(segmentos))
-  if (req.method === 'DELETE') return json({ ok: true })
-  return json({ ok: true, id: novoId(), ...corpo })
+  return erro(NAO_IMPLEMENTADO, 501)
 }
 
 export { tratar as GET, tratar as POST, tratar as PUT, tratar as PATCH, tratar as DELETE }

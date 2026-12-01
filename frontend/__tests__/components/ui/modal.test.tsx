@@ -66,7 +66,7 @@ describe('Modal', () => {
     expect(aoFechar).toHaveBeenCalledTimes(1)
   })
 
-  it('chama aoFechar ao clicar no overlay (fora do modal)', () => {
+  it('não fecha ao clicar fora (evita perder o que foi preenchido por um clique errado)', () => {
     const aoFechar = vi.fn()
     const { container } = render(
       <Modal aberto={true} aoFechar={aoFechar} titulo="Modal">
@@ -76,7 +76,7 @@ describe('Modal', () => {
     // O overlay é o div com fixed inset-0
     const overlay = container.firstChild as HTMLElement
     fireEvent.click(overlay)
-    expect(aoFechar).toHaveBeenCalledTimes(1)
+    expect(aoFechar).not.toHaveBeenCalled()
   })
 
   it('não chama aoFechar ao clicar dentro do conteúdo', () => {
