@@ -8,11 +8,14 @@
  */
 import { promises as fs } from 'fs'
 import path from 'path'
-import { createHash, randomUUID } from 'crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'crypto'
 
 export type Registro = Record<string, unknown> & { id: string }
+/** Sessão: pessoa e quando entrou (formato antigo: só o id da pessoa, tratado como expirado). */
+export type Sessao = { pessoaId: string; criadaEm: string }
+
 export type Banco = Record<string, unknown> & {
-  sessoes?: Record<string, string>
+  sessoes?: Record<string, string | Sessao>
 }
 
 const DIRETORIO_DADOS = path.join(process.cwd(), 'dados')
@@ -87,7 +90,35 @@ async function lerArquivo(): Promise<Banco> {
   }
 }
 
+const DIRETORIO_BACKUPS = path.join(DIRETORIO_DADOS, 'backups')
+const DIAS_DE_BACKUP = 14
+let ultimoBackup = ''
+
+/** Uma cópia por dia do banco (antes da 1ª gravação do dia); guarda os últimos 14 dias. */
+async function backupDiario() {
+  const d = new Date()
+  const dia = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  if (ultimoBackup === dia) return
+  const destino = path.join(DIRETORIO_BACKUPS, `db-${dia}.json`)
+  try {
+    await fs.mkdir(DIRETORIO_BACKUPS, { recursive: true })
+    try {
+      await fs.access(destino)
+    } catch {
+      await fs.copyFile(CAMINHO_BANCO, destino)
+    }
+    const arquivos = (await fs.readdir(DIRETORIO_BACKUPS)).filter((a) => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(a)).sort()
+    for (const velho of arquivos.slice(0, Math.max(0, arquivos.length - DIAS_DE_BACKUP))) {
+      await fs.unlink(path.join(DIRETORIO_BACKUPS, velho))
+    }
+    ultimoBackup = dia
+  } catch {
+    // Backup nunca impede a gravação.
+  }
+}
+
 async function gravarArquivo(banco: Banco) {
+  await backupDiario()
   const temporario = `${CAMINHO_BANCO}.tmp`
   const texto = JSON.stringify(banco, null, 2)
   await fs.writeFile(temporario, texto, 'utf8')
@@ -124,6 +155,27 @@ export function novoId(): string {
   return randomUUID()
 }
 
+/**
+ * Senha guardada com scrypt + sal aleatório ("scrypt$sal$hash"). Senhas antigas (SHA-256 puro)
+ * continuam valendo e são trocadas pelo formato novo no próximo login.
+ */
 export function hashSenha(senha: string): string {
-  return createHash('sha256').update(senha).digest('hex')
+  const sal = randomBytes(16).toString('hex')
+  return `scrypt$${sal}$${scryptSync(senha, sal, 32).toString('hex')}`
+}
+
+export function senhaBate(senha: string, guardado: string | null | undefined): boolean {
+  if (!guardado) return false
+  if (guardado.startsWith('scrypt$')) {
+    const [, sal, hash] = guardado.split('$')
+    const calculado = scryptSync(senha, sal, 32)
+    const esperado = Buffer.from(hash, 'hex')
+    return esperado.length === calculado.length && timingSafeEqual(esperado, calculado)
+  }
+  return createHash('sha256').update(senha).digest('hex') === guardado
+}
+
+/** Formato antigo (SHA-256 sem sal): trocar no próximo login. */
+export function hashAntigo(guardado: string | null | undefined): boolean {
+  return !!guardado && !guardado.startsWith('scrypt$')
 }

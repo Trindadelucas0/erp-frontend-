@@ -8,7 +8,7 @@
  */
 import { converterPermissaoAntiga, acessoEfetivo, type AcessoCargo, type AcessoPessoa } from '@/lib/acessos'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
-import { alterarBanco, colecao, hashSenha, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { alterarBanco, colecao, hashSenha, lerBanco, senhaBate, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export const VERSAO_ACESSOS = 1
 
@@ -243,7 +243,7 @@ export function encontrarParaLogin(banco: Banco, identificador: string): Registr
 
 export function senhaConfere(f: Registro, senha: string): boolean {
   const hash = (f.acesso as { senhaHash?: string } | undefined)?.senhaHash
-  return !!hash && hash === hashSenha(senha)
+  return senhaBate(senha, hash)
 }
 
 export function montarPerfilPessoa(banco: Banco, f: Registro) {

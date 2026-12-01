@@ -16,11 +16,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   alterarBanco,
   colecao,
+  hashAntigo,
   hashSenha,
   lerBanco,
   novoId,
   type Banco,
   type Registro,
+  type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
@@ -32,6 +34,8 @@ import { gerarContasDaVenda, lancarDevolucaoNoFinanceiro } from '@/lib/servidor/
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
 import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
+import { validarCnpj, validarCpf } from '@/lib/documentos'
+import { consultarAuditoria, estadoAnterior, registrarAuditoria } from '@/lib/servidor/auditoria'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -316,12 +320,19 @@ function tokenDaRequisicao(req: NextRequest): string | null {
 }
 
 /** A pessoa logada (o funcionário é o usuário). Desligamento ou bloqueio encerram a sessão. */
+/** Sessão vale 12 horas a partir do login (um turno de trabalho); depois, entrar de novo. */
+const DURACAO_SESSAO_MS = 12 * 60 * 60 * 1000
+
+function sessaoValida(s: string | Sessao | undefined): s is Sessao {
+  return typeof s === 'object' && !!s && Date.now() - new Date(s.criadaEm).getTime() < DURACAO_SESSAO_MS
+}
+
 function usuarioDaSessao(banco: Banco, req: NextRequest): Registro | null {
   const token = tokenDaRequisicao(req)
   if (!token) return null
-  const pessoaId = banco.sessoes?.[token]
-  if (!pessoaId) return null
-  const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === pessoaId)
+  const sessao = banco.sessoes?.[token]
+  if (!sessaoValida(sessao)) return null
+  const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === sessao.pessoaId)
   return pessoa && !motivoBloqueio(pessoa, hojeIso()) ? pessoa : null
 }
 
@@ -334,8 +345,13 @@ async function login(corpo: Record<string, unknown>) {
     if (!pessoa || !senhaConfere(pessoa, senha)) return erro('CPF ou senha incorretos', 401)
     const bloqueio = motivoBloqueio(pessoa, hojeIso())
     if (bloqueio) return erro(bloqueio, 401)
+    // Senha no formato antigo (SHA-256 sem sal) é trocada pelo novo agora que sabemos a senha.
+    const acesso = pessoa.acesso as { senhaHash?: string } | undefined
+    if (acesso && hashAntigo(acesso.senhaHash)) acesso.senhaHash = hashSenha(senha)
+    // Limpa sessões vencidas e abre a nova.
+    const ativas = Object.fromEntries(Object.entries(banco.sessoes ?? {}).filter(([, s]) => sessaoValida(s)))
     const token = novoId()
-    banco.sessoes = { ...(banco.sessoes ?? {}), [token]: pessoa.id }
+    banco.sessoes = { ...ativas, [token]: { pessoaId: pessoa.id, criadaEm: new Date().toISOString() } }
     return json({ token })
   })
 }
@@ -560,6 +576,23 @@ async function rotaEspecial(
   ) {
     const banco = await lerBanco()
     return json(consultarPorDocumento(banco, segmentos[0], segmentos[2]))
+  }
+
+  // Cadastro de pessoas: CPF/CNPJ com dígito verificador válido (a tela confere, o servidor garante).
+  if (
+    (metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH') &&
+    segmentos.length <= 2 &&
+    ENTIDADES_PESSOA.some((e) => e.rota === segmentos[0])
+  ) {
+    const cpf = typeof corpo.cpf === 'string' ? corpo.cpf.trim() : ''
+    const cnpj = typeof corpo.cnpj === 'string' ? corpo.cnpj.trim() : ''
+    // Só confere documento novo ou alterado: cadastros antigos continuam editáveis.
+    const existente = segmentos[1]
+      ? colecao(await lerBanco(), ENTIDADES_PESSOA.find((e) => e.rota === segmentos[0])!.colecao).find((r) => r.id === segmentos[1])
+      : undefined
+    const mudou = (novo: string, antigo: unknown) => somenteDocumento(novo) !== somenteDocumento(antigo)
+    if (cpf && mudou(cpf, existente?.cpf) && !validarCpf(cpf)) return erro('CPF inválido: confira os dígitos.', 400)
+    if (cnpj && mudou(cnpj, existente?.cnpj) && !validarCnpj(cnpj)) return erro('CNPJ inválido: confira os dígitos.', 400)
   }
 
   // Devolução de vendas: confere o saldo do pedido no servidor; registrada não se altera.
@@ -1082,6 +1115,29 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
     }
   }
 
+  // Auditoria: consulta, e registro de toda alteração que deu certo (quem, quando, antes/depois).
+  if (caminho === 'auditoria' && req.method === 'GET') return json(await consultarAuditoria(req.nextUrl.searchParams))
+  const alvo = req.method === 'GET' ? null : encontrarRecurso(segmentos)
+  const antes = alvo ? estadoAnterior(banco, alvo.recurso.colecao, alvo.resto[0]) : null
+  const resposta = await rotear(req, caminho, segmentos, corpo, usuario)
+  if (req.method !== 'GET' && resposta.status < 400) {
+    try {
+      const corpoResposta = await resposta.clone().json().catch(() => null)
+      await registrarAuditoria(usuario, req.method, segmentos, corpo, antes, corpoResposta)
+    } catch {
+      // A auditoria nunca derruba a operação.
+    }
+  }
+  return resposta
+}
+
+async function rotear(
+  req: NextRequest,
+  caminho: string,
+  segmentos: string[],
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Promise<NextResponse> {
   if (segmentos[0] === 'estrutura-wms' || segmentos[0] === 'enderecos-wms') {
     try {
       const resposta = await tratarWms(req.method, segmentos, req.nextUrl.searchParams, corpo)
