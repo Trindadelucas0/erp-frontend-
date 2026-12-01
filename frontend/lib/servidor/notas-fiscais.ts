@@ -1,0 +1,284 @@
+/**
+ * Notas Fiscais na API local (geradas no sistema, sem transmissão à SEFAZ).
+ *
+ *   GET    /notas-fiscais                         → lista
+ *   POST   /notas-fiscais/de-pedido              → gera a nota de um pedido de venda { pedidoId }
+ *   POST   /notas-fiscais/manual                 → nota avulsa { natureza, destinatario, itens, valorFrete?, informacoesComplementares? }
+ *   POST   /notas-fiscais/:id/cancelar           → { motivo }
+ *   GET    /notas-fiscais/config | PUT           → alíquota interna de ICMS e série
+ *   GET    /notas-fiscais/apuracao?competencia=  → apuração do mês (Lucro Real)
+ *   PUT    /notas-fiscais/apuracao/:competencia  → salva os créditos/lucro informados do mês
+ */
+import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import {
+  CONFIG_FISCAL_PADRAO,
+  CREDITOS_VAZIOS,
+  apurarLucroReal,
+  calcularNota,
+  naturezaPorCodigo,
+  validarMotivoCancelamento,
+  validarNota,
+  type ConfigFiscal,
+  type CreditosInformados,
+  type ItemEntradaNota,
+  type NaturezaOperacao,
+  type NotaFiscal,
+  type ParticipanteNota,
+} from '@/lib/notas-fiscais'
+
+type Resposta = { corpo: unknown; status?: number }
+const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
+
+function hojeLocal(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export function configFiscal(banco: Banco): ConfigFiscal {
+  return { ...CONFIG_FISCAL_PADRAO, ...((banco.configFiscal as Partial<ConfigFiscal>) ?? {}) }
+}
+
+function notas(banco: Banco): NotaFiscal[] {
+  return colecao(banco, 'notasFiscais') as unknown as NotaFiscal[]
+}
+
+function emitenteDoBanco(banco: Banco): ParticipanteNota | null {
+  const e = colecao(banco, 'empresas').find((x) => x.active !== false)
+  if (!e) return null
+  return {
+    nome: String(e.name ?? ''),
+    documento: String(e.cnpj ?? ''),
+    uf: String(e.estado ?? ''),
+    cidade: String(e.cidade ?? ''),
+    endereco: [e.logradouro, e.numero, e.bairro].filter(Boolean).join(', '),
+  }
+}
+
+function participanteDoCliente(c: Registro): ParticipanteNota {
+  return {
+    nome: String(c.nome ?? c.razaoSocial ?? ''),
+    documento: String(c.cnpj ?? c.cpf ?? ''),
+    ie: c.ie ? String(c.ie) : undefined,
+    uf: String(c.estado ?? c.uf ?? ''),
+    cidade: String(c.cidade ?? ''),
+    endereco: [c.logradouro, c.numero, c.bairro].filter(Boolean).join(', '),
+  }
+}
+
+function proximoNumero(banco: Banco, serie: string): number {
+  return notas(banco).filter((n) => n.serie === serie).reduce((m, n) => Math.max(m, Number(n.numero) || 0), 0) + 1
+}
+
+function criarNota(
+  banco: Banco,
+  dados: {
+    natureza: NaturezaOperacao
+    emitente: ParticipanteNota
+    destinatario: ParticipanteNota
+    itens: ItemEntradaNota[]
+    valorFrete?: number
+    origem: 'pedido' | 'manual'
+    pedidoId?: string | null
+    pedidoNumero?: string | null
+    informacoesComplementares?: string
+    geradaPor: string
+  }
+): NotaFiscal {
+  const config = configFiscal(banco)
+  const calculo = calcularNota({ ...dados, config })
+  const nota: NotaFiscal = {
+    id: novoId(),
+    numero: proximoNumero(banco, config.serie),
+    serie: config.serie,
+    tipo: dados.natureza.tipo,
+    origem: dados.origem,
+    pedidoId: dados.pedidoId ?? null,
+    pedidoNumero: dados.pedidoNumero ?? null,
+    dataEmissao: hojeLocal(),
+    natureza: dados.natureza.codigo,
+    naturezaRotulo: dados.natureza.rotulo,
+    cfop: calculo.cfop,
+    emitente: dados.emitente,
+    destinatario: dados.destinatario,
+    itens: calculo.itens,
+    freteIcms: calculo.freteIcms,
+    totais: calculo.totais,
+    informacoesComplementares: dados.informacoesComplementares?.trim() ?? '',
+    status: 'gerada',
+    geradaPor: dados.geradaPor,
+    createdAt: new Date().toISOString(),
+  }
+  notas(banco).push(nota)
+  return nota
+}
+
+const numero = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
+
+export async function tratarNotasFiscais(
+  metodo: string,
+  segmentos: string[],
+  corpo: Record<string, unknown>,
+  params: URLSearchParams,
+  usuario: Registro
+): Promise<Resposta | null> {
+  if (segmentos[0] !== 'notas-fiscais') return null
+  const [, id, acao] = segmentos
+  const quem = String(usuario.nome ?? usuario.name ?? '')
+
+  if (id === 'config') {
+    if (metodo === 'GET') return { corpo: { config: configFiscal(await lerBanco()) } }
+    if (metodo === 'PUT' || metodo === 'PATCH') {
+      const aliq = numero(corpo.aliquotaIcmsInterna)
+      if (!(aliq > 0 && aliq <= 40)) return falha('Alíquota interna de ICMS deve ficar entre 0 e 40%.')
+      const serie = String(corpo.serie ?? '').trim() || '1'
+      if (!/^\d{1,3}$/.test(serie)) return falha('Série deve ter de 1 a 3 dígitos.')
+      const config: ConfigFiscal = { aliquotaIcmsInterna: aliq, serie }
+      await alterarBanco((b) => {
+        b.configFiscal = config
+      })
+      return { corpo: { config } }
+    }
+    return falha('Método não suportado.', 405)
+  }
+
+  if (id === 'apuracao') {
+    const competencia = String((metodo === 'GET' ? params.get('competencia') : acao) ?? '')
+    if (!/^\d{4}-\d{2}$/.test(competencia)) return falha('Informe o mês da apuração (AAAA-MM).')
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      const salvos = ((banco.apuracoesImpostos as Record<string, CreditosInformados> | undefined) ?? {})[competencia]
+      const creditos = { ...CREDITOS_VAZIOS, ...(salvos ?? {}) }
+      return { corpo: { creditos, salvo: !!salvos, apuracao: apurarLucroReal(notas(banco), competencia, creditos) } }
+    }
+    if (metodo === 'PUT' || metodo === 'PATCH') {
+      const creditos: CreditosInformados = {
+        icmsCompras: Math.max(0, numero(corpo.icmsCompras)),
+        baseCreditoPisCofinsCompras: Math.max(0, numero(corpo.baseCreditoPisCofinsCompras)),
+        saldoCredorIcmsAnterior: Math.max(0, numero(corpo.saldoCredorIcmsAnterior)),
+        lucroRealPeriodo: numero(corpo.lucroRealPeriodo),
+      }
+      const apuracao = await alterarBanco((b) => {
+        const todas = ((b.apuracoesImpostos as Record<string, CreditosInformados> | undefined) ?? {})
+        todas[competencia] = creditos
+        b.apuracoesImpostos = todas
+        return apurarLucroReal(notas(b), competencia, creditos)
+      })
+      return { corpo: { creditos, salvo: true, apuracao } }
+    }
+    return falha('Método não suportado.', 405)
+  }
+
+  if (metodo === 'GET') {
+    const banco = await lerBanco()
+    if (id) {
+      const nota = notas(banco).find((n) => n.id === id)
+      return nota ? { corpo: { nota } } : falha('Nota não encontrada.', 404)
+    }
+    const lista = [...notas(banco)].sort((a, b) => b.numero - a.numero)
+    return { corpo: { notas: lista, total: lista.length } }
+  }
+
+  if (metodo === 'POST' && id === 'de-pedido') {
+    const pedidoId = String(corpo.pedidoId ?? '')
+    const r = await alterarBanco((banco): Resposta => {
+      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId)
+      if (!pedido) return falha('Pedido de venda não encontrado.', 404)
+      const jaTem = notas(banco).find((n) => n.pedidoId === pedidoId && n.status === 'gerada')
+      if (jaTem) return falha(`O pedido nº ${pedido.numero} já tem a nota nº ${jaTem.numero}. Cancele-a para gerar outra.`, 409)
+      const emitente = emitenteDoBanco(banco)
+      if (!emitente) return falha('Cadastre a empresa emitente em Cadastros › Empresas.')
+      const cliente = colecao(banco, 'clientes').find((c) => c.id === pedido.clienteId)
+      if (!cliente) return falha(`O pedido nº ${pedido.numero} não tem cliente cadastrado (${pedido.clienteNome}). Use “Gerar nota manual”.`)
+      const produtos = colecao(banco, 'produtos')
+      const itens: ItemEntradaNota[] = ((pedido.itens as Record<string, unknown>[] | undefined) ?? []).map((i) => {
+        const produto = produtos.find((p) => p.sku === i.codigo || p.id === i.produtoId)
+        return {
+          produtoId: (produto?.id as string) ?? null,
+          codigo: String(i.codigo ?? ''),
+          descricao: String(i.descricao ?? produto?.nomeVenda ?? ''),
+          ncm: String(produto?.ncm ?? i.ncm ?? ''),
+          origem: String(produto?.codigoOrigem ?? '0'),
+          unidade: String(i.unidade ?? produto?.unidade ?? 'UN'),
+          quantidade: Number(i.quantidade) || 0,
+          valorUnitario: Number(i.precoUnitario) || 0,
+          valorTotal: Number(i.total) || undefined,
+        }
+      })
+      const destinatario = participanteDoCliente(cliente)
+      const natureza = naturezaPorCodigo('venda')!
+      const erros = validarNota({ natureza, destinatario, itens })
+      if (erros.length) return falha(`Não dá para gerar a nota do pedido nº ${pedido.numero}: ${erros.join(' ')}`)
+      const nota = criarNota(banco, {
+        natureza,
+        emitente,
+        destinatario,
+        itens,
+        valorFrete: Number(pedido.valorFrete) || 0,
+        origem: 'pedido',
+        pedidoId: String(pedido.id),
+        pedidoNumero: String(pedido.numero),
+        informacoesComplementares: `Pedido de venda nº ${pedido.numero}.`,
+        geradaPor: quem,
+      })
+      return { corpo: { nota }, status: 201 }
+    })
+    return r
+  }
+
+  if (metodo === 'POST' && id === 'manual') {
+    const natureza = naturezaPorCodigo(String(corpo.natureza ?? ''))
+    const d = (corpo.destinatario ?? {}) as Partial<ParticipanteNota>
+    const destinatario: ParticipanteNota = {
+      nome: String(d.nome ?? ''),
+      documento: String(d.documento ?? ''),
+      ie: d.ie ? String(d.ie) : undefined,
+      uf: String(d.uf ?? '').toUpperCase(),
+      cidade: String(d.cidade ?? ''),
+      endereco: String(d.endereco ?? ''),
+    }
+    const itens: ItemEntradaNota[] = (Array.isArray(corpo.itens) ? (corpo.itens as Partial<ItemEntradaNota>[]) : []).map((i) => ({
+      produtoId: i.produtoId ?? null,
+      codigo: String(i.codigo ?? ''),
+      descricao: String(i.descricao ?? ''),
+      ncm: String(i.ncm ?? '').replace(/\D/g, ''),
+      origem: String(i.origem ?? '0'),
+      unidade: String(i.unidade ?? 'UN'),
+      quantidade: numero(i.quantidade),
+      valorUnitario: numero(i.valorUnitario),
+    }))
+    const erros = validarNota({ natureza, destinatario, itens })
+    if (erros.length) return falha(erros[0])
+    return alterarBanco((banco): Resposta => {
+      const emitente = emitenteDoBanco(banco)
+      if (!emitente) return falha('Cadastre a empresa emitente em Cadastros › Empresas.')
+      const nota = criarNota(banco, {
+        natureza: natureza!,
+        emitente,
+        destinatario,
+        itens,
+        valorFrete: Math.max(0, numero(corpo.valorFrete)),
+        origem: 'manual',
+        informacoesComplementares: String(corpo.informacoesComplementares ?? ''),
+        geradaPor: quem,
+      })
+      return { corpo: { nota }, status: 201 }
+    })
+  }
+
+  if (metodo === 'POST' && id && acao === 'cancelar') {
+    const motivo = String(corpo.motivo ?? '')
+    const problema = validarMotivoCancelamento(motivo)
+    if (problema) return falha(problema)
+    return alterarBanco((banco): Resposta => {
+      const nota = notas(banco).find((n) => n.id === id)
+      if (!nota) return falha('Nota não encontrada.', 404)
+      if (nota.status === 'cancelada') return falha(`A nota nº ${nota.numero} já está cancelada.`)
+      nota.status = 'cancelada'
+      nota.motivoCancelamento = motivo.trim()
+      nota.canceladaEm = new Date().toISOString()
+      return { corpo: { nota } }
+    })
+  }
+
+  return falha('Nota gerada não pode ser alterada nem excluída; cancele e gere outra.', 405)
+}

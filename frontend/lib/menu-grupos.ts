@@ -2,7 +2,9 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Archive,
   Briefcase,
+  Calculator,
   CalendarClock,
+  FilePen,
   Clock,
   Plane,
   Receipt,
@@ -62,6 +64,11 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
     id: 'vendas',
     rotulo: 'Vendas',
     chaves: ['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'receber-pagamento'],
+  },
+  {
+    id: 'notas-fiscais',
+    rotulo: 'Notas Fiscais',
+    chaves: ['emissao-nf', 'apuracao-impostos', 'nota-manual'],
   },
   {
     id: 'compras',
@@ -125,6 +132,9 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   orcamentos: FileText,
   'pedidos-venda': ShoppingCart,
   'devolucoes-venda': Undo2,
+  'emissao-nf': FileText,
+  'apuracao-impostos': Calculator,
+  'nota-manual': FilePen,
   'receber-pagamento': HandCoins,
   'pedidos-compra': ShoppingCart,
   'entrada-notas': FileInput,

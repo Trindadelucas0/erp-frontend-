@@ -25,6 +25,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
+import { tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -871,6 +872,9 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
 
   const pessoas = await tratarPessoas(req.method, segmentos, corpo)
   if (pessoas) return json(pessoas.corpo, pessoas.status)
+
+  const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
+  if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
 
   const especial = await rotaEspecial(req, caminho, segmentos, corpo, usuario)
   if (especial) return especial

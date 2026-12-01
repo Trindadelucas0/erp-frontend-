@@ -23,6 +23,8 @@ type RegraRecurso = {
 
 const PESSOAS_LEITURA = ['funcionarios', 'cargos', 'jornadas', 'controle-ponto', 'contratacao', 'salarios', 'contra-cheques', 'desempenho', 'ferias']
 
+const TELAS_NOTAS = ['emissao-nf', 'nota-manual', 'apuracao-impostos']
+
 const REGRAS: Record<string, RegraRecurso> = {
   companies: { modulo: 'cadastros' },
   clientes: { modulo: 'clientes' },
@@ -33,6 +35,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   orcamentos: { modulo: 'vendas' },
   'pedidos-venda': { modulo: 'vendas' },
   'devolucoes-venda': { modulo: 'vendas' },
+  'notas-fiscais': { telasGravar: TELAS_NOTAS, telasLer: TELAS_NOTAS },
   'pedidos-compra': { modulo: 'compras' },
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
