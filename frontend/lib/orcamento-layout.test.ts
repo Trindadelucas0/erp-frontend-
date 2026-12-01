@@ -90,6 +90,7 @@ describe('vendedorIdNovoOrcamento', () => {
   it('pré-seleciona o usuário quando o cargo contém vendedor', () => {
     expect(vendedorIdNovoOrcamento({ id: 'u-1', cargo: 'Vendedor interno' })).toBe('u-1')
     expect(vendedorIdNovoOrcamento({ id: 'u-1', cargo: 'Caixa' })).toBe('')
+    expect(vendedorIdNovoOrcamento({ id: 'u-1', cargo: 'Administrador' })).toBe('u-1')
   })
 })
 

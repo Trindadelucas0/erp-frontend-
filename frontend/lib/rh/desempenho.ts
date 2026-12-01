@@ -26,9 +26,10 @@ export type MetricaCargo = {
 export type Cargo = {
   id: string
   nome: string
-  setor: string
   descricao: string
   metricas: MetricaCargo[]
+  /** Cargo fixo do sistema: não pode ser excluído nem renomeado. */
+  fixo?: 'administrador' | 'vendedor'
   /** O que quem ocupa o cargo acessa no sistema (o antigo "papel"). */
   acesso?: { administrador: boolean; paginas: string[]; permissoes: string[] }
   ativo?: boolean

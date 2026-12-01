@@ -24,10 +24,10 @@ import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { Abas } from '@/components/ui/abas'
 
-type FormCargo = Omit<Cargo, 'id' | 'acesso'> & { acesso: AcessoCargo }
+type FormCargo = Omit<Cargo, 'id' | 'acesso' | 'fixo'> & { acesso: AcessoCargo }
 type AbaCargo = 'dados' | 'acesso'
 const ID_FORM = 'form-cargo'
-const CARGO_VAZIO: FormCargo = { nome: '', setor: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO } }
+const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO } }
 
 function resumoAcesso(a: AcessoCargo | undefined): string {
   if (!a) return 'Sem acesso'
@@ -54,6 +54,7 @@ function ConteudoCargos() {
   const regras = useColecao<RegraSalario>('/regras-salario', 'regras')
   const [modalAberto, setModalAberto] = useState(false)
   const [idEdicao, setIdEdicao] = useState<string | null>(null)
+  const [fixo, setFixo] = useState<Cargo['fixo']>(undefined)
   const [form, setForm] = useState<FormCargo>(CARGO_VAZIO)
   const [aba, setAba] = useState<AbaCargo>('dados')
   const [tentou, setTentou] = useState(false)
@@ -66,11 +67,11 @@ function ConteudoCargos() {
 
   function abrir(c?: Cargo) {
     setIdEdicao(c?.id ?? null)
+    setFixo(c?.fixo)
     setForm(
       c
         ? {
             nome: c.nome,
-            setor: c.setor ?? '',
             descricao: c.descricao ?? '',
             metricas: (c.metricas ?? []).map((m) => ({ ...m })),
             acesso: { ...ACESSO_CARGO_VAZIO, ...(c.acesso ?? {}) },
@@ -97,7 +98,7 @@ function ConteudoCargos() {
     setSalvando(true)
     setErroSalvar('')
     try {
-      const corpo = { ...form, nome: form.nome.trim(), setor: form.setor.trim() }
+      const corpo = { ...form, nome: form.nome.trim() }
       if (idEdicao) await clienteHttp.put(`/cargos/${idEdicao}`, corpo)
       else await clienteHttp.post('/cargos', corpo)
       setModalAberto(false)
@@ -143,10 +144,13 @@ function ConteudoCargos() {
         largura="4xl"
         rodape={
           <>
-            {idEdicao && (
+            {idEdicao && !fixo && (
               <Button type="button" variant="outline" className="mr-auto text-destructive" onClick={excluir} disabled={salvando}>
                 Excluir cargo
               </Button>
+            )}
+            {idEdicao && fixo && (
+              <p className="mr-auto text-sm text-muted-foreground">Cargo fixo do sistema: não pode ser excluído.</p>
             )}
             <Button type="button" variant="outline" onClick={() => setModalAberto(false)} disabled={salvando}>
               Cancelar
@@ -180,11 +184,13 @@ function ConteudoCargos() {
                   type="checkbox"
                   className="mt-0.5 size-4"
                   checked={form.acesso.administrador}
+                  disabled={fixo === 'administrador'}
                   onChange={(e) => setForm((f) => ({ ...f, acesso: { ...f.acesso, administrador: e.target.checked } }))}
                 />
                 <span>
                   <strong>Administrador</strong> — acesso total a todas as telas e permissões, inclusive cadastrar
                   funcionários, cargos e acessos.
+                  {fixo === 'administrador' && ' Sempre marcado neste cargo.'}
                 </span>
               </label>
               {form.acesso.administrador ? (
@@ -202,23 +208,18 @@ function ConteudoCargos() {
           )}
           {aba === 'dados' && (
           <>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="max-w-md space-y-1">
             <InputPadrao
               rotulo="Nome do cargo"
               name="nome"
               obrigatorio
               placeholder="Ex.: Vendedor"
               value={form.nome}
+              disabled={!!fixo}
               onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))}
               mensagemDeErro={tentou ? erros.nome : undefined}
             />
-            <InputPadrao
-              rotulo="Setor"
-              name="setor"
-              placeholder="Ex.: Comercial"
-              value={form.setor}
-              onChange={(e) => setForm((f) => ({ ...f, setor: e.target.value }))}
-            />
+            {fixo && <p className="text-xs text-muted-foreground">Cargo fixo do sistema: o nome não muda.</p>}
           </div>
           <AreaTexto
             rotulo="Descrição das atividades"
@@ -331,7 +332,6 @@ function ConteudoCargos() {
             <thead>
               <tr className="border-b border-border bg-muted/50">
                 <Th>Cargo</Th>
-                <Th>Setor</Th>
                 <Th>Métricas de desempenho</Th>
                 <Th>Regra de salário</Th>
                 <Th>Acesso ao sistema</Th>
@@ -339,17 +339,19 @@ function ConteudoCargos() {
               </tr>
             </thead>
             <tbody>
-              {cargos.carregando && <LinhasCarregando colunas={6} />}
+              {cargos.carregando && <LinhasCarregando colunas={5} />}
               {!cargos.carregando && ordenados.length === 0 && (
-                <LinhaVazia colunas={6}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
+                <LinhaVazia colunas={5}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
               )}
               {!cargos.carregando &&
                 ordenados.map((c) => {
                   const regra = regras.itens.find((r) => r.cargoId === c.id)
                   return (
                     <LinhaTabelaClicavel key={c.id} aoClicar={() => abrir(c)} ariaLabel={`Abrir cargo ${c.nome}`}>
-                      <td className="px-2 py-2 font-medium">{c.nome}</td>
-                      <td className="px-2 py-2 text-muted-foreground">{c.setor || '—'}</td>
+                      <td className="px-2 py-2 font-medium">
+                        {c.nome}
+                        {c.fixo && <span className="ml-2 text-xs font-normal text-muted-foreground">(fixo)</span>}
+                      </td>
                       <td className="px-2 py-2 text-muted-foreground">
                         {(c.metricas ?? []).length
                           ? c.metricas.map((m) => `${m.nome} (meta ${m.meta.toLocaleString('pt-BR')}${m.unidade ? ` ${m.unidade}` : ''})`).join(' · ')

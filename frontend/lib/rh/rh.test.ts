@@ -147,7 +147,7 @@ describe('férias', () => {
 describe('desempenho e admissão', () => {
   it('avalia métricas do cargo', () => {
     const cargo: Cargo = {
-      id: 'c', nome: 'Vendedor', setor: '', descricao: '',
+      id: 'c', nome: 'Vendedor', descricao: '',
       metricas: [
         { id: 'm1', nome: 'Vendas', fonte: 'manual', unidade: 'R$', meta: 50000, maiorMelhor: true },
         { id: 'm2', nome: 'Assiduidade', fonte: 'assiduidade', unidade: '%', meta: 95, maiorMelhor: true },

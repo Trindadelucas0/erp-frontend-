@@ -219,7 +219,8 @@ export function vendedorIdNovoOrcamento(usuario?: {
   id: string
   cargo?: string | null
 } | null): string {
-  if (usuario?.id && /vendedor/i.test(usuario.cargo ?? '')) return usuario.id
+  // Vendedor e Administrador vendem: o orçamento já nasce no nome deles.
+  if (usuario?.id && /vendedor|administrador/i.test(usuario.cargo ?? '')) return usuario.id
   return ''
 }
 

@@ -32,6 +32,7 @@ import {
   montarPerfilPessoa,
   motivoBloqueio,
   prepararAcessoDoCorpo,
+  protegerCargoFixo,
   senhaConfere,
 } from '@/lib/servidor/acessos'
 import { alteraAcesso, autorizarRota } from '@/lib/autorizacao'
@@ -521,6 +522,15 @@ async function rotaEspecial(
   ) {
     const banco = await lerBanco()
     return json(consultarPorDocumento(banco, segmentos[0], segmentos[2]))
+  }
+
+  // Cargos fixos (Administrador e Vendedor): não se excluem nem se renomeiam.
+  if (segmentos[0] === 'cargos' && metodo !== 'GET') {
+    const banco = await lerBanco()
+    const existente = segmentos[1] ? colecao(banco, 'cargos').find((c) => c.id === segmentos[1]) : undefined
+    const problema = protegerCargoFixo(metodo, corpo, existente)
+    if (problema) return erro(problema, 400)
+    return null
   }
 
   // Funcionário: um CPF só pode ter um cadastro de funcionário.

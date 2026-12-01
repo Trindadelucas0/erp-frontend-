@@ -75,7 +75,6 @@ export function migrarAcessos(banco: Banco): boolean {
       cargo = {
         id: `cargo-${papel.id}`,
         nome,
-        setor: '',
         descricao: String(papel.description ?? ''),
         metricas: [],
         acesso,
@@ -140,11 +139,76 @@ export function migrarAcessos(banco: Banco): boolean {
   return true
 }
 
+// ─── Cargos fixos ────────────────────────────────────────────────────────────
+
+export type CargoFixo = 'administrador' | 'vendedor'
+
+const ACESSO_FIXO: Record<CargoFixo, AcessoCargo> = {
+  administrador: { administrador: true, paginas: [], permissoes: [] },
+  vendedor: {
+    administrador: false,
+    paginas: ['clientes', 'produtos', 'orcamentos', 'pedidos-venda'],
+    permissoes: ['clientes:view', 'clientes:create', 'clientes:edit', 'produtos:view', 'vendas:view', 'vendas:create', 'vendas:edit'],
+  },
+}
+const NOME_FIXO: Record<CargoFixo, string> = { administrador: 'Administrador', vendedor: 'Vendedor' }
+
+const faltaCargoFixo = (banco: Banco) =>
+  (Object.keys(NOME_FIXO) as CargoFixo[]).some((fixo) => !colecao(banco, 'cargos').some((c) => c.fixo === fixo))
+
+/** Administrador e Vendedor sempre existem e ficam marcados como fixos (não se excluem). */
+export function garantirCargosFixos(banco: Banco): boolean {
+  const cargos = colecao(banco, 'cargos')
+  let mudou = false
+  for (const fixo of Object.keys(NOME_FIXO) as CargoFixo[]) {
+    if (cargos.some((c) => c.fixo === fixo)) continue
+    const existente =
+      cargos.find((c) => !c.fixo && normalizar(c.nome) === fixo && (fixo !== 'administrador' || (c.acesso as AcessoCargo | undefined)?.administrador)) ??
+      cargos.find((c) => !c.fixo && normalizar(c.nome) === fixo)
+    if (existente) {
+      existente.fixo = fixo
+      if (fixo === 'administrador') existente.acesso = { ...ACESSO_FIXO.administrador, ...(existente.acesso as object), administrador: true }
+    } else {
+      const agora = new Date().toISOString()
+      cargos.push({
+        id: `cargo-${fixo}`,
+        nome: NOME_FIXO[fixo],
+        descricao: '',
+        metricas: [],
+        acesso: ACESSO_FIXO[fixo],
+        fixo,
+        ativo: true,
+        createdAt: agora,
+        updatedAt: agora,
+      })
+    }
+    mudou = true
+  }
+  return mudou
+}
+
+/**
+ * Regras de cargo fixo numa gravação. Devolve o motivo da recusa ou '' (e ajusta o corpo:
+ * nome e marca "fixo" não mudam; o Administrador continua com acesso total).
+ */
+export function protegerCargoFixo(metodo: string, corpo: Record<string, unknown>, existente: Registro | undefined): string {
+  delete corpo.fixo
+  const fixo = existente?.fixo as CargoFixo | undefined
+  if (!fixo) return ''
+  if (metodo === 'DELETE') return `O cargo ${NOME_FIXO[fixo]} é fixo do sistema e não pode ser excluído.`
+  if ('nome' in corpo) corpo.nome = existente!.nome
+  if (fixo === 'administrador' && corpo.acesso) {
+    corpo.acesso = { ...(corpo.acesso as object), administrador: true }
+  }
+  return ''
+}
+
 export async function garantirMigracaoAcessos() {
   const banco = await lerBanco()
-  if (Number(banco.versaoAcessos) >= VERSAO_ACESSOS) return
+  if (Number(banco.versaoAcessos) >= VERSAO_ACESSOS && !faltaCargoFixo(banco)) return
   await alterarBanco((b) => {
     migrarAcessos(b)
+    garantirCargosFixos(b)
   })
 }
 
