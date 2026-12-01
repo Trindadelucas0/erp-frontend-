@@ -25,6 +25,8 @@ describe('GRUPOS_DO_MENU', () => {
       'requisicoes',
       'guardar-mercadorias',
       'separacao',
+      'entregas',
+      'totem-retirada',
     ])
   })
 

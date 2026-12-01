@@ -34,6 +34,8 @@ export type Cargo = {
   acesso?: { administrador: boolean; paginas: string[]; permissoes: string[] }
   /** Desconto máximo que quem ocupa o cargo pode dar, em % (null/ausente = sem limite). */
   descontoMaximo?: number | null
+  /** Funções de logística (ex.: "separacao"): a distribuição automática de tarefas usa isto. */
+  funcoes?: string[]
   ativo?: boolean
 }
 

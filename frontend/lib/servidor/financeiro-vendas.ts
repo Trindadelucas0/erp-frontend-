@@ -147,6 +147,32 @@ export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pag
   return criadas
 }
 
+/**
+ * Cliente pagou no caixa um pedido já fechado: as contas em aberto do pedido ficam pagas.
+ * Boleto continua em aberto (o cliente paga no banco, nas datas das parcelas).
+ */
+export function quitarContasDaVenda(banco: Banco, pedido: Registro, forma: string): number {
+  if (forma === 'boleto') return 0
+  const hoje = hojeLocal()
+  let quitadas = 0
+  for (const conta of colecao(banco, 'contasAReceber')) {
+    if (conta.origem !== 'pedido_venda' || conta.origemId !== pedido.id) continue
+    if (conta.status !== 'aberto' && conta.status !== 'parcial') continue
+    const saldo = Number(conta.saldoDevedor) || 0
+    conta.valorPagoPrincipal = arred((Number(conta.valorPagoPrincipal) || 0) + saldo)
+    conta.saldoDevedor = 0
+    conta.status = 'pago'
+    conta.baixas = [
+      ...((conta.baixas as unknown[] | undefined) ?? []),
+      { id: novoId(), data: hoje, valor: saldo, forma, observacao: 'Recebido no caixa' },
+    ]
+    conta.observacao = `${conta.observacao ?? ''} Recebido no caixa (${forma}).`.trim()
+    conta.updatedAt = new Date().toISOString()
+    quitadas++
+  }
+  return quitadas
+}
+
 /** Abate a devolução nas parcelas em aberto; o excedente vira reembolso (conta a pagar). */
 export function lancarDevolucaoNoFinanceiro(
   banco: Banco,

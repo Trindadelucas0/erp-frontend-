@@ -122,6 +122,15 @@ export type RequisicaoWms = {
   createdAt: string
   updatedAt: string
   eventos?: EventoRequisicao[]
+  /** Separação de pedido de venda: de qual pedido/cliente é. */
+  pedidoVendaId?: string | null
+  pedidoVendaNumero?: string | null
+  clienteNome?: string | null
+}
+
+/** Na separação, o que bipar agora: primeiro o endereço, depois o produto. */
+export function etapaDaBipagem(item: Pick<RequisicaoWms, 'origemCodigo' | 'conferidoOrigemEm'>): 'endereco' | 'produto' {
+  return item.origemCodigo && !item.conferidoOrigemEm ? 'endereco' : 'produto'
 }
 
 export type ListaRequisicoes = {

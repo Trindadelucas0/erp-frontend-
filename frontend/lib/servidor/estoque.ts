@@ -1,8 +1,8 @@
 /**
  * Estoque na API local: todo movimento passa por aqui e fica no extrato (kardex).
  *
- *  - Venda: baixa quando a mercadoria sai (no ato → no pagamento/fechamento;
- *    entregar/retirar/encomenda → na saída do estoque).
+ *  - Venda: fechar o pedido reserva o disponível; o físico só baixa quando a mercadoria
+ *    sai (entregue ao cliente no balcão ou saiu para entrega).
  *  - Devolução de venda: entrada do que voltou.
  *  - Sem saldo, a venda é recusada — a não ser que o produto permita estoque negativo
  *    ou não controle estoque.
@@ -46,8 +46,16 @@ export function produtoDoItem(banco: Banco, item: { produtoId?: unknown; codigo?
 
 const controla = (p: Registro) => p.controlaEstoque !== false
 
-/** Itens sem saldo suficiente (texto para a tela); lista vazia = pode baixar. */
-export function faltaDeEstoque(banco: Banco, itens: { produtoId?: unknown; codigo?: unknown; descricao?: unknown; quantidade?: unknown }[]): string[] {
+/**
+ * Itens sem saldo suficiente (texto para a tela); lista vazia = pode.
+ * Físico (padrão): o que está na prateleira — vale para a mercadoria sair.
+ * Disponível: físico − reservado por outros pedidos — vale para vender (fechar o pedido).
+ */
+export function faltaDeEstoque(
+  banco: Banco,
+  itens: { produtoId?: unknown; codigo?: unknown; descricao?: unknown; quantidade?: unknown }[],
+  opcoes: { disponivel?: boolean; ignorarPedidoId?: string } = {}
+): string[] {
   const pedido = new Map<string, number>()
   for (const i of itens) {
     const p = produtoDoItem(banco, i)
@@ -57,8 +65,13 @@ export function faltaDeEstoque(banco: Banco, itens: { produtoId?: unknown; codig
   const faltas: string[] = []
   for (const [id, qtd] of pedido) {
     const p = colecao(banco, 'produtos').find((x) => x.id === id)!
-    const saldo = Number(p.estoque) || 0
-    if (qtd > saldo + 1e-9) faltas.push(`${p.nomeVenda ?? p.sku}: precisa de ${qtd.toLocaleString('pt-BR')}, há ${saldo.toLocaleString('pt-BR')} em estoque`)
+    const fisico = Number(p.estoque) || 0
+    const saldo = opcoes.disponivel ? arredQtd(fisico - reservado(banco, id, opcoes.ignorarPedidoId)) : fisico
+    if (qtd > saldo + 1e-9) {
+      faltas.push(
+        `${p.nomeVenda ?? p.sku}: precisa de ${qtd.toLocaleString('pt-BR')}, há ${saldo.toLocaleString('pt-BR')} ${opcoes.disponivel ? 'disponível (descontado o reservado)' : 'em estoque'}`
+      )
+    }
   }
   return faltas
 }
@@ -146,10 +159,10 @@ export function baixarPedido(banco: Banco, pedido: Registro, usuario: Registro |
 }
 
 /** Quantidade vendida que ainda não saiu (pedidos sem baixa de estoque). */
-function reservado(banco: Banco, produtoId: string): number {
+function reservado(banco: Banco, produtoId: string, ignorarPedidoId?: string): number {
   let total = 0
   for (const pedido of colecao(banco, 'pedidosVenda')) {
-    if (pedido.estoqueBaixado || pedido.status === 'cancelado') continue
+    if (pedido.estoqueBaixado || pedido.status === 'cancelado' || pedido.id === ignorarPedidoId) continue
     for (const item of itensQueSaem(banco, pedido)) {
       if (produtoDoItem(banco, item)?.id === produtoId) total += Number(item.quantidade) || 0
     }

@@ -56,10 +56,14 @@ function ConteudoLista() {
         <div>
           <h1 className="text-lg font-bold">Separação de pedidos</h1>
           <p className="text-sm text-muted-foreground">
-            Fila de Separação. Cada ordem continua criada em Requisições.
+            As ordens chegam sozinhas: quando o cliente paga (no ato), pede a retirada no totem ou no dia
+            da entrega. O sistema entrega a próxima ordem a quem tem a função Separação e está livre.
           </p>
         </div>
         <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => void carregar()} disabled={carregando}>
+            Atualizar
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -92,19 +96,21 @@ function ConteudoLista() {
             <thead>
               <tr className="border-b border-border text-left text-muted-foreground">
                 <th className="px-3 py-2">Nº</th>
+                <th className="px-3 py-2">Pedido</th>
                 <th className="px-3 py-2">Produto</th>
                 <th className="px-3 py-2">Endereço</th>
                 <th className="px-3 py-2">Qtd</th>
                 <th className="px-3 py-2">Prioridade</th>
+                <th className="px-3 py-2">Responsável</th>
                 <th className="px-3 py-2">Status</th>
               </tr>
             </thead>
             <tbody>
               {carregando ? (
-                <LinhasSkeletonTabela linhas={5} colunas={6} />
+                <LinhasSkeletonTabela linhas={5} colunas={8} />
               ) : itens.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-3 py-8 text-center text-muted-foreground">
                     Nenhuma separação nesta fila.
                   </td>
                 </tr>
@@ -119,6 +125,10 @@ function ConteudoLista() {
                         {formatarNumeroRequisicao(item.numero)}
                       </Link>
                     </td>
+                    <td className="px-3 py-2">
+                      {item.pedidoVendaNumero ? `nº ${item.pedidoVendaNumero}` : '—'}
+                      {item.clienteNome ? <span className="block text-xs text-muted-foreground">{item.clienteNome}</span> : null}
+                    </td>
                     <td className="px-3 py-2">{item.produtoNome || '—'}</td>
                     <td className="px-3 py-2">{item.origemCodigo || '—'}</td>
                     <td className="px-3 py-2">
@@ -127,6 +137,7 @@ function ConteudoLista() {
                     <td className="px-3 py-2">
                       <BadgePrioridadeRequisicao prioridade={item.prioridade} />
                     </td>
+                    <td className="px-3 py-2">{item.responsavelNome || 'Aguardando alguém livre'}</td>
                     <td className="px-3 py-2">
                       <BadgeStatusRequisicao status={item.status} />
                     </td>

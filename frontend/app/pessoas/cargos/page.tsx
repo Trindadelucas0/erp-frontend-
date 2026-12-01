@@ -24,11 +24,12 @@ import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { Abas } from '@/components/ui/abas'
 import { lerLimiteDesconto, textoDoLimite } from '@/lib/descontos'
+import { FUNCOES_LOGISTICA } from '@/lib/logistica'
 
 type FormCargo = Omit<Cargo, 'id' | 'acesso' | 'fixo'> & { acesso: AcessoCargo }
 type AbaCargo = 'dados' | 'acesso'
 const ID_FORM = 'form-cargo'
-const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO } }
+const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO }, funcoes: [] }
 
 function resumoAcesso(a: AcessoCargo | undefined): string {
   if (!a) return 'Sem acesso'
@@ -77,6 +78,7 @@ function ConteudoCargos() {
             descricao: c.descricao ?? '',
             metricas: (c.metricas ?? []).map((m) => ({ ...m })),
             acesso: { ...ACESSO_CARGO_VAZIO, ...(c.acesso ?? {}) },
+            funcoes: [...(c.funcoes ?? [])],
           }
         : { ...CARGO_VAZIO, acesso: { ...ACESSO_CARGO_VAZIO }, metricas: [novaMetrica('assiduidade')] }
     )
@@ -219,6 +221,33 @@ function ConteudoCargos() {
                     : 'Acima deste percentual, o orçamento só fecha com a liberação (CPF e senha) de alguém com limite maior.'}
                 </p>
               </div>
+              <fieldset className="space-y-2 rounded-md border border-border p-3">
+                <legend className="px-1 text-sm font-medium">Funções na logística</legend>
+                <p className="text-xs text-muted-foreground">
+                  O sistema manda as tarefas sozinho para quem tem a função, está no turno (ponto batido) e está livre.
+                  Para separar, o cargo também precisa da tela “Separação de pedidos”.
+                </p>
+                {FUNCOES_LOGISTICA.map((funcao) => (
+                  <label key={funcao.valor} htmlFor={`cargo-funcao-${funcao.valor}`} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      id={`cargo-funcao-${funcao.valor}`}
+                      name={`funcao-${funcao.valor}`}
+                      type="checkbox"
+                      className="size-4"
+                      checked={(form.funcoes ?? []).includes(funcao.valor)}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          funcoes: e.target.checked
+                            ? [...new Set([...(f.funcoes ?? []), funcao.valor])]
+                            : (f.funcoes ?? []).filter((x) => x !== funcao.valor),
+                        }))
+                      }
+                    />
+                    {funcao.rotulo}
+                  </label>
+                ))}
+              </fieldset>
               {form.acesso.administrador ? (
                 <Aviso>Com “Administrador” marcado, não é preciso escolher telas: o cargo acessa tudo.</Aviso>
               ) : (

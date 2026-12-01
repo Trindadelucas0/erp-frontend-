@@ -24,6 +24,8 @@ export const paginasPermitidas = [
   { chave: 'requisicoes', caminho: '/requisicoes', rotulo: 'Requisições' },
   { chave: 'guardar-mercadorias', caminho: '/guardar-mercadorias', rotulo: 'Guardar mercadorias' },
   { chave: 'separacao', caminho: '/separacao', rotulo: 'Separação de pedidos' },
+  { chave: 'entregas', caminho: '/entregas', rotulo: 'Entregas e retiradas' },
+  { chave: 'totem-retirada', caminho: '/totem-retirada', rotulo: 'Totem de retirada' },
   { chave: 'contas', caminho: '/configuracoes?aba=financeiro&secao=contas', rotulo: 'Contas' },
   { chave: 'contas-a-pagar', caminho: '/contas-a-pagar', rotulo: 'Contas a Pagar' },
   { chave: 'contas-a-receber', caminho: '/contas-a-receber', rotulo: 'Contas a Receber' },

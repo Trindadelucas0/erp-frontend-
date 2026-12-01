@@ -15,6 +15,8 @@ import { DetalheNota } from '@/components/notas-fiscais/detalhe-nota'
 import { usePermissao } from '@/hooks/use-permissao'
 import { clienteHttp } from '@/services/api'
 import { ROTULO_MOMENTO_NOTA, momentoDaNota, type NotaFiscal } from '@/lib/notas-fiscais'
+import { ROTULO_ETAPA, ROTULO_MODALIDADE, etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 
 export type InfoNotaPedido = {
   id: string
@@ -23,6 +25,9 @@ export type InfoNotaPedido = {
   pagamento?: { recebidoEm?: string } | null
   saidaEstoque?: { em: string; por?: string } | null
   notaFiscal?: { id: string; numero: number } | null
+  status?: string | null
+  /** Já teve ordem de separação (a saída só libera depois de separar). */
+  temSeparacao?: boolean
 }
 
 const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
@@ -30,7 +35,13 @@ const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateSt
 export function CardNotaPedido({ pedido, aoMudar }: { pedido: InfoNotaPedido; aoMudar: () => void }) {
   const podeEstoque = usePermissao('estoque:edit')
   const podeVendas = usePermissao('vendas:edit')
+  const { perfil } = useSessaoDoUsuario()
+  const podeEntregas = !!perfil?.ehAdmin || !!perfil?.paginasPermitidas.some((p) => p.chave === 'entregas')
   const momento = momentoDaNota(pedido.prazoEntrega)
+  const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
+  const etapa = etapaDoPedido(pedido)
+  // Sai do estoque depois da separação (vendas antigas sem separação também podem sair).
+  const podeSair = etapa === 'separado' || (etapa === 'aguardando_separacao' && !pedido.temSeparacao)
   const [nota, setNota] = useState<NotaFiscal | null>(null)
   const [vendo, setVendo] = useState(false)
   const [ocupado, setOcupado] = useState(false)
@@ -81,26 +92,47 @@ export function CardNotaPedido({ pedido, aoMudar }: { pedido: InfoNotaPedido; ao
             {pedido.saidaEstoque.por ? ` por ${pedido.saidaEstoque.por}` : ''}.
           </p>
         )}
+        <p>
+          <span className="text-muted-foreground">Logística ({ROTULO_MODALIDADE[modalidade]}): </span>
+          <strong>{ROTULO_ETAPA[etapa]}</strong>
+        </p>
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
         {aviso && <Aviso tipo="alerta">{aviso}</Aviso>}
-        {pedido.notaFiscal ? (
+        {pedido.notaFiscal && (
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-emerald-700">Nota fiscal nº {pedido.notaFiscal.numero} emitida.</span>
             <Button type="button" variant="outline" size="sm" disabled={!nota} onClick={() => setVendo(true)}>
               Ver e imprimir nota
             </Button>
           </div>
-        ) : momento === 'saida_estoque' && !pedido.saidaEstoque ? (
+        )}
+        {etapa === 'aguardando_pagamento' ? (
+          <p className="text-muted-foreground">Aguardando o cliente pagar em Vendas › Receber pagamento. O estoque já está reservado.</p>
+        ) : !pedido.saidaEstoque && podeSair ? (
           <div className="space-y-2">
-            <p className="text-muted-foreground">Quando a mercadoria sair do estoque (entrega ou retirada), registre aqui: a nota é emitida na hora.</p>
-            <BotaoPrimario type="button" onClick={() => void registrarSaida()} disabled={ocupado || !(podeEstoque || podeVendas)}>
-              {ocupado ? 'Registrando...' : 'Registrar saída do estoque e emitir nota'}
+            <p className="text-muted-foreground">
+              {modalidade === 'entregar'
+                ? 'Quando a mercadoria sair para entrega, registre aqui: o estoque físico baixa agora'
+                : 'Quando entregar a mercadoria ao cliente, registre aqui: o estoque físico baixa agora'}
+              {pedido.notaFiscal ? '.' : ' e a nota é emitida.'}
+            </p>
+            <BotaoPrimario type="button" onClick={() => void registrarSaida()} disabled={ocupado || !(podeEstoque || podeVendas || podeEntregas)}>
+              {ocupado ? 'Registrando...' : modalidade === 'entregar' ? 'Saiu para entrega' : 'Entregue ao cliente'}
             </BotaoPrimario>
-            {!(podeEstoque || podeVendas) && <p className="text-xs text-destructive">Sem permissão (Estoque: editar).</p>}
+            {!(podeEstoque || podeVendas || podeEntregas) && <p className="text-xs text-destructive">Sem permissão (Estoque: editar).</p>}
           </div>
-        ) : momento === 'pagamento' && !pedido.pagamento ? (
-          <p className="text-muted-foreground">Aguardando pagamento em Vendas › Receber pagamento.</p>
-        ) : (
+        ) : !pedido.saidaEstoque ? (
+          <p className="text-muted-foreground">
+            {etapa === 'em_separacao'
+              ? 'Em separação: a saída fica liberada quando a separação terminar.'
+              : modalidade === 'entregar'
+                ? 'A separação sai no dia agendado da entrega (Logística › Entregas e retiradas).'
+                : modalidade === 'no_ato'
+                  ? 'Aguardando a separação.'
+                  : 'A separação sai quando o cliente pedir a retirada no totem.'}
+          </p>
+        ) : null}
+        {!pedido.notaFiscal && etapa !== 'aguardando_pagamento' && pedido.saidaEstoque && (
           <p className="text-amber-700">Nota ainda não emitida. Emita em Notas Fiscais › Emissão de nota fiscal.</p>
         )}
       </div>

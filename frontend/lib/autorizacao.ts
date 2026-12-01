@@ -24,6 +24,8 @@ type RegraRecurso = {
 const PESSOAS_LEITURA = ['funcionarios', 'cargos', 'jornadas', 'controle-ponto', 'contratacao', 'salarios', 'contra-cheques', 'desempenho', 'ferias']
 
 const TELAS_NOTAS = ['emissao-nf', 'nota-manual', 'apuracao-impostos']
+const TELAS_REQUISICOES = ['separacao', 'requisicoes', 'guardar-mercadorias']
+const TELAS_LOGISTICA = ['entregas', 'totem-retirada']
 
 const REGRAS: Record<string, RegraRecurso> = {
   companies: { modulo: 'cadastros' },
@@ -40,7 +42,9 @@ const REGRAS: Record<string, RegraRecurso> = {
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
   'estrutura-wms': { modulo: 'estoque' },
-  requisicoes: { modulo: 'estoque' },
+  // Quem separa precisa só da tela; o servidor ainda exige ser o responsável pela ordem.
+  requisicoes: { telasGravar: TELAS_REQUISICOES, telasLer: TELAS_REQUISICOES },
+  logistica: { telasGravar: TELAS_LOGISTICA, telasLer: TELAS_LOGISTICA },
   contas: { modulo: 'financeiro' },
   'contas-a-pagar': { modulo: 'financeiro' },
   'contas-a-receber': { modulo: 'financeiro' },
@@ -90,9 +94,9 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
       return perfil.permissoes.includes('vendas:create') ? '' : 'Sem permissão para esta ação (vendas:create).'
     }
     if (recurso === 'pedidos-venda' && segmentos[2] === 'saida-estoque') {
-      return perfil.permissoes.includes('estoque:edit') || perfil.permissoes.includes('vendas:edit')
+      return perfil.permissoes.includes('estoque:edit') || perfil.permissoes.includes('vendas:edit') || temTela(perfil, ['entregas'])
         ? ''
-        : 'Sem permissão para registrar a saída do estoque (estoque:edit).'
+        : 'Sem permissão para registrar a saída do estoque (estoque:edit ou tela Entregas e retiradas).'
     }
   }
   // Recurso sem regra: segue livre para quem está logado.

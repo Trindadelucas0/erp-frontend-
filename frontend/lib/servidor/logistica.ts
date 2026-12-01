@@ -1,0 +1,759 @@
+/**
+ * Logística na API local: requisições (separação com bipagem), distribuição automática
+ * para quem está livre, totem de retirada e lista de entregas. Ver lib/logistica.ts.
+ *
+ * Rotas:
+ *   GET    /requisicoes?fila=minha|todas&tipo=&status=   → { itens, total, resumoPorStatus }
+ *   GET    /requisicoes/:id                               → { requisicao }
+ *   POST   /requisicoes                                   → cria (manual)
+ *   PATCH  /requisicoes/:id                               → atribui / ajusta
+ *   POST   /requisicoes/:id/{iniciar|pausar|retomar|concluir|cancelar|bipar}
+ *   GET    /logistica/entregas | /logistica/balcao | /logistica/colaboradores
+ *   PUT    /logistica/pedidos/:id/agendamento             → { data, hora }
+ *   POST   /logistica/pedidos/:id/separacao               → libera a separação agora
+ *   POST   /logistica/pedidos/:id/entregue                → confirma a entrega
+ *   GET    /logistica/retirada?busca=                     → pedidos para o totem
+ *   POST   /logistica/retirada/:pedidoId                  → cliente pediu a retirada no totem
+ */
+import {
+  confereEndereco,
+  confereProduto,
+  entregaLiberadaParaSeparar,
+  estaNoTurno,
+  etapaDoPedido,
+  hojeLocal,
+  modalidadeDoPedido,
+  prioridadeDaSeparacao,
+  ROTULO_ETAPA,
+  validarAgendamento,
+  type FuncaoLogistica,
+} from '@/lib/logistica'
+import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
+import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+
+export class ErroLogistica extends Error {
+  constructor(mensagem: string, public status = 400) {
+    super(mensagem)
+  }
+}
+
+type Resposta = { corpo: unknown; status?: number }
+
+const ATIVAS = ['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada']
+const OCUPANDO = ['atribuida', 'em_execucao', 'pausada']
+
+const agora = () => new Date().toISOString()
+const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
+
+function proximoNumero(lista: Registro[]) {
+  return lista.reduce((m, r) => Math.max(m, Number(r.numero) || 0), 0) + 1
+}
+
+function evento(req: Registro, acao: string, para: string, usuario: Registro | null, motivo: string | null = null) {
+  const eventos = (req.eventos as Registro[] | undefined) ?? []
+  eventos.push({
+    id: novoId(),
+    acao,
+    deStatus: (req.status as string) ?? null,
+    paraStatus: para,
+    motivo,
+    usuarioId: String(usuario?.id ?? 'sistema'),
+    usuarioNome: String(usuario?.nome ?? 'Sistema'),
+    createdAt: agora(),
+  })
+  req.eventos = eventos
+  req.status = para
+  req.updatedAt = agora()
+}
+
+function produtoDoItem(banco: Banco, item: Record<string, unknown>) {
+  return colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
+}
+
+function enderecoDoProduto(produto: Registro | undefined): string | null {
+  const lista = (produto?.enderecosEstoque as { endereco?: string }[] | undefined) ?? []
+  return lista.find((e) => e.endereco?.trim())?.endereco?.trim() ?? null
+}
+
+function codigoDoEndereco(banco: Banco, id: unknown): string | null {
+  if (!id) return null
+  const e = colecao(banco, 'enderecosWms').find((x) => x.id === id)
+  return (e?.codigoCompleto as string) ?? (e?.codigo as string) ?? null
+}
+
+/** Passos de conferência de uma requisição (o que precisa ser bipado/informado). */
+function passosDa(r: Registro): Array<'origem' | 'produto' | 'quantidade' | 'destino'> {
+  if (r.tipoOperacao === 'separacao') return r.origemCodigo ? ['origem', 'produto', 'quantidade'] : ['produto', 'quantidade']
+  const passos: Array<'origem' | 'produto' | 'quantidade' | 'destino'> = []
+  if (r.origemCodigo) passos.push('origem')
+  if (r.produtoId) passos.push('produto')
+  if (r.quantidade != null) passos.push('quantidade')
+  if (r.destinoCodigo) passos.push('destino')
+  return passos
+}
+
+/** Formato que as telas de requisição esperam (RequisicaoWms). */
+function paraTela(banco: Banco, r: Registro) {
+  const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
+  const embalagens = (produto?.codigosBarrasEmbalagem as unknown[] | undefined) ?? []
+  const separacao = r.tipoOperacao === 'separacao'
+  const passos = passosDa(r)
+  const qtdOk = (Number(r.qtdExecutada) || 0) >= (Number(r.quantidade) || 0) && (Number(r.quantidade) || 0) > 0
+  const outrasOk = passos.every((p) =>
+    p === 'origem' ? !!r.conferidoOrigemEm : p === 'destino' ? !!r.conferidoDestinoEm : p === 'produto' ? !!r.conferidoProdutoEm : r.qtdExecutada != null && Number(r.qtdExecutada) > 0
+  )
+  return {
+    origemEnderecoId: null,
+    destinoEnderecoId: null,
+    destinoCodigo: null,
+    nfeRecebidaId: null,
+    nfeRecebidaChave: null,
+    iniciadoEm: null,
+    pausadoEm: null,
+    concluidoEm: null,
+    conferidoOrigemEm: null,
+    conferidoProdutoEm: null,
+    conferidoDestinoEm: null,
+    conferidoOrigemValor: null,
+    conferidoProdutoValor: null,
+    conferidoDestinoValor: null,
+    observacao: null,
+    responsavelId: null,
+    responsavelNome: null,
+    ...r,
+    produtoNome: r.produtoNome ?? produto?.nomeVenda ?? null,
+    produtoSku: r.produtoSku ?? produto?.sku ?? null,
+    produtoCodigoBarras: (produto?.codigoBarras as string) ?? null,
+    produtoBarrasMaster: embalagens.map((e) => String(typeof e === 'object' && e ? (e as { codigo?: unknown }).codigo ?? '' : e)).filter(Boolean),
+    produtoUnidade: (produto?.unidade as string) ?? 'UN',
+    controlaEstoque: produto ? produto.controlaEstoque !== false : null,
+    qtdDisponivel: produto ? saldosDoProduto(banco, String(produto.id)).qtdDisponivel : null,
+    qtdExecutada: Number(r.qtdExecutada) || 0,
+    passosExigidos: passos,
+    conferenciaOk: separacao ? qtdOk && (!r.origemCodigo || !!r.conferidoOrigemEm) : outrasOk,
+    eventos: r.eventos ?? [],
+  }
+}
+
+// ─── Distribuição automática ────────────────────────────────────────────────
+
+function colaboradoresDaFuncao(banco: Banco, funcao: FuncaoLogistica): Registro[] {
+  const cargos = colecao(banco, 'cargos')
+  const hoje = hojeLocal()
+  return colecao(banco, 'funcionarios').filter((f) => {
+    if (f.ativo === false) return false
+    if (f.dataDesligamento && String(f.dataDesligamento) <= hoje) return false
+    if (!(f.acesso as { habilitado?: boolean } | undefined)?.habilitado) return false
+    const cargo = cargos.find((c) => c.id === f.cargoId)
+    return ((cargo?.funcoes as string[] | undefined) ?? []).includes(funcao)
+  })
+}
+
+/** Situação de cada colaborador da função: no turno (ponto) e com tarefa em aberto. */
+export function situacaoDosColaboradores(banco: Banco, funcao: FuncaoLogistica) {
+  const pessoas = colaboradoresDaFuncao(banco, funcao)
+  const hoje = hojeLocal()
+  const pontos = colecao(banco, 'registrosPonto').filter((r) => r.data === hoje)
+  // Sem nenhuma batida hoje de ninguém da função, o ponto não é usado como filtro.
+  const usaPonto = pessoas.some((p) => pontos.some((r) => r.funcionarioId === p.id))
+  const requisicoes = colecao(banco, 'requisicoes')
+  return pessoas.map((p) => {
+    const batidas = pontos.find((r) => r.funcionarioId === p.id)?.batidas as string[] | undefined
+    // Separação: ordens em aberto com a pessoa. Entrega: pedidos que saíram com ela e não voltaram confirmados.
+    const tarefas =
+      funcao === 'entrega'
+        ? colecao(banco, 'pedidosVenda').filter(
+            (pv) => etapaDoPedido(pv) === 'saiu_para_entrega' && (pv.entrega as { entregadorId?: string } | undefined)?.entregadorId === p.id
+          )
+        : requisicoes.filter((r) => r.responsavelId === p.id && OCUPANDO.includes(String(r.status)))
+    const noTurno = usaPonto ? estaNoTurno(batidas) : true
+    return {
+      id: String(p.id),
+      nome: String(p.nome ?? ''),
+      noTurno,
+      tarefasAbertas: tarefas.length,
+      livre: noTurno && tarefas.length === 0,
+    }
+  })
+}
+
+/**
+ * Entrega as separações sem responsável para quem está livre (uma ordem de pedido inteira
+ * por pessoa, por prioridade e ordem de chegada). Quem termina recebe a próxima.
+ */
+export function distribuirSeparacoes(banco: Banco): number {
+  const requisicoes = colecao(banco, 'requisicoes')
+  const semDono = requisicoes
+    .filter((r) => r.tipoOperacao === 'separacao' && !r.responsavelId && ['pendente', 'disponivel'].includes(String(r.status)))
+    .sort((a, b) => (Number(a.prioridade) || 3) - (Number(b.prioridade) || 3) || String(a.createdAt).localeCompare(String(b.createdAt)))
+  if (!semDono.length) return 0
+  const grupos: Registro[][] = []
+  for (const r of semDono) {
+    const chave = String(r.pedidoVendaId ?? r.id)
+    const grupo = grupos.find((g) => String(g[0].pedidoVendaId ?? g[0].id) === chave)
+    if (grupo) grupo.push(r)
+    else grupos.push([r])
+  }
+  const livres = situacaoDosColaboradores(banco, 'separacao').filter((c) => c.livre)
+  let atribuidas = 0
+  for (const grupo of grupos) {
+    const pessoa = livres.shift()
+    if (!pessoa) break
+    for (const r of grupo) {
+      r.responsavelId = pessoa.id
+      r.responsavelNome = pessoa.nome
+      evento(r, 'atribuir_automatico', 'atribuida', null, `Atribuída a ${pessoa.nome} (livre, função Separação).`)
+      atribuidas++
+    }
+  }
+  return atribuidas
+}
+
+// ─── Separação do pedido ────────────────────────────────────────────────────
+
+function separacoesDoPedido(banco: Banco, pedidoId: string) {
+  return colecao(banco, 'requisicoes').filter((r) => r.tipoOperacao === 'separacao' && r.pedidoVendaId === pedidoId)
+}
+
+/** Cria uma ordem de separação por item do pedido e distribui. Devolve os números criados. */
+export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: Registro | null): number[] {
+  if (separacoesDoPedido(banco, String(pedido.id)).some((r) => ATIVAS.includes(String(r.status)))) {
+    throw new ErroLogistica(`O pedido nº ${pedido.numero} já está em separação.`, 409)
+  }
+  const etapa = etapaDoPedido(pedido)
+  if (etapa === 'aguardando_pagamento') throw new ErroLogistica(`O pedido nº ${pedido.numero} ainda não foi pago.`, 409)
+  if (['separado', 'saiu_para_entrega', 'entregue', 'cancelado'].includes(etapa)) {
+    throw new ErroLogistica(`O pedido nº ${pedido.numero} está "${ROTULO_ETAPA[etapa]}": não há o que separar.`, 409)
+  }
+  const itens = itensQueSaem(banco, pedido)
+  if (!itens.length) throw new ErroLogistica(`O pedido nº ${pedido.numero} não tem itens para separar.`, 409)
+  const faltas = faltaDeEstoque(banco, itens)
+  if (faltas.length) throw new ErroLogistica(`Sem estoque físico para separar: ${faltas.join('; ')}.`, 409)
+
+  const requisicoes = colecao(banco, 'requisicoes')
+  const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
+  const prioridade = prioridadeDaSeparacao(modalidade, (pedido.agendamento as { hora?: string } | undefined)?.hora)
+  const numeros: number[] = []
+  for (const item of itens) {
+    const produto = produtoDoItem(banco, item)
+    const numero = proximoNumero(requisicoes)
+    const req: Registro = {
+      id: novoId(),
+      numero,
+      tipoOperacao: 'separacao',
+      prioridade,
+      status: 'pendente',
+      pedidoVendaId: pedido.id,
+      pedidoVendaNumero: pedido.numero,
+      clienteNome: pedido.clienteNome ?? null,
+      modalidade,
+      origemCodigo: enderecoDoProduto(produto),
+      produtoId: produto?.id ?? null,
+      produtoNome: produto?.nomeVenda ?? item.descricao ?? null,
+      produtoSku: produto?.sku ?? item.codigo ?? null,
+      quantidade: Number(item.quantidade) || 0,
+      qtdExecutada: 0,
+      responsavelId: null,
+      responsavelNome: null,
+      observacao: `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).`,
+      eventos: [],
+      createdAt: agora(),
+      updatedAt: agora(),
+    }
+    evento(req, 'criar', 'disponivel', usuario)
+    requisicoes.push(req)
+    numeros.push(numero)
+  }
+  pedido.status = 'em_separacao'
+  pedido.temSeparacao = true
+  pedido.updatedAt = agora()
+  distribuirSeparacoes(banco)
+  return numeros
+}
+
+/** Libera a separação das entregas agendadas para hoje (ou atrasadas). */
+export function liberarEntregasDoDia(banco: Banco): number {
+  let liberadas = 0
+  for (const pedido of colecao(banco, 'pedidosVenda')) {
+    if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar') continue
+    if (etapaDoPedido(pedido) !== 'aguardando_separacao') continue
+    if (!entregaLiberadaParaSeparar(pedido.agendamento as { data?: string } | undefined)) continue
+    if (separacoesDoPedido(banco, String(pedido.id)).some((r) => ATIVAS.includes(String(r.status)))) continue
+    try {
+      criarSeparacaoDoPedido(banco, pedido, null)
+      liberadas++
+    } catch (e) {
+      // Sem estoque físico: fica na lista de entregas com o aviso.
+      pedido.avisoLogistica = e instanceof Error ? e.message : String(e)
+    }
+  }
+  return liberadas
+}
+
+/**
+ * O pedido entrou na logística (pagamento confirmado): no ato separa já; entrega separa no
+ * dia agendado; retirada/encomenda espera o cliente no totem. Devolve as separações criadas.
+ */
+export function iniciarLogistica(banco: Banco, pedido: Registro, usuario: Registro | null): { separacoes: number[]; aviso: string | null } {
+  pedido.status = 'aguardando_separacao'
+  const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
+  try {
+    if (modalidade === 'no_ato') return { separacoes: criarSeparacaoDoPedido(banco, pedido, usuario), aviso: null }
+    if (modalidade === 'entregar') {
+      const agendamento = pedido.agendamento as { data?: string } | undefined
+      if (entregaLiberadaParaSeparar(agendamento)) return { separacoes: criarSeparacaoDoPedido(banco, pedido, usuario), aviso: null }
+      return { separacoes: [], aviso: agendamento?.data ? null : 'Entrega sem data: agende em Logística › Entregas e retiradas.' }
+    }
+    return { separacoes: [], aviso: 'O cliente pede a retirada no totem quando vier buscar; a separação sai nessa hora.' }
+  } catch (e) {
+    return { separacoes: [], aviso: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** Separação do pedido terminou? (Pedido sem separação nenhuma conta como pronto — vendas antigas.) */
+export function separacaoPendente(banco: Banco, pedido: Registro): string {
+  const lista = separacoesDoPedido(banco, String(pedido.id))
+  const abertas = lista.filter((r) => ATIVAS.includes(String(r.status)))
+  if (abertas.length) return `A separação do pedido nº ${pedido.numero} ainda não terminou (${abertas.length} item(ns) em aberto).`
+  return ''
+}
+
+// ─── Requisições ─────────────────────────────────────────────────────────────
+
+function acharRequisicao(banco: Banco, id: string) {
+  const r = colecao(banco, 'requisicoes').find((x) => x.id === id)
+  if (!r) throw new ErroLogistica('Requisição não encontrada.', 404)
+  return r
+}
+
+function exigirResponsavel(r: Registro, usuario: Registro) {
+  if (r.responsavelId !== usuario.id) {
+    throw new ErroLogistica(`Só o responsável (${r.responsavelNome ?? 'sem responsável'}) pode executar esta requisição.`, 403)
+  }
+}
+
+function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro) {
+  if (!r.pedidoVendaId) return
+  const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === r.pedidoVendaId)
+  if (!pedido) return
+  const lista = separacoesDoPedido(banco, String(pedido.id))
+  if (lista.some((x) => ATIVAS.includes(String(x.status)))) return
+  if (lista.some((x) => x.status === 'concluida')) {
+    pedido.status = 'separado'
+    pedido.separacao = { concluidaEm: agora(), por: String(usuario.nome ?? '') }
+  } else {
+    pedido.status = 'aguardando_separacao'
+  }
+  pedido.updatedAt = agora()
+}
+
+function bipar(banco: Banco, r: Registro, valor: string, usuario: Registro) {
+  exigirResponsavel(r, usuario)
+  if (r.status !== 'em_execucao') throw new ErroLogistica('Inicie (ou retome) a separação antes de bipar.', 409)
+  const quantidade = Number(r.quantidade) || 0
+  const feita = Number(r.qtdExecutada) || 0
+  // 1º endereço: confirma que está no lugar certo.
+  if (r.origemCodigo && !r.conferidoOrigemEm) {
+    if (!confereEndereco(valor, String(r.origemCodigo))) {
+      throw new ErroLogistica(`ENDEREÇO INCORRETO: você bipou "${valor}", o produto fica em ${r.origemCodigo}. Vá até o endereço e bipe a etiqueta dele.`, 409)
+    }
+    r.conferidoOrigemEm = agora()
+    r.conferidoOrigemValor = valor
+    r.updatedAt = agora()
+    return 'endereco'
+  }
+  // 2º produto: cada bipada soma 1.
+  const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
+  if (!confereProduto(valor, produto)) {
+    throw new ErroLogistica(`PRODUTO INCORRETO: o código "${valor}" não é de ${r.produtoNome ?? 'o produto desta ordem'}.`, 409)
+  }
+  if (feita >= quantidade) throw new ErroLogistica('A quantidade desta ordem já está completa. Conclua a separação.', 409)
+  r.qtdExecutada = feita + 1
+  r.conferidoProdutoEm = agora()
+  r.conferidoProdutoValor = valor
+  r.updatedAt = agora()
+  return 'produto'
+}
+
+function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Registro) {
+  let lista = [...colecao(banco, 'requisicoes')]
+  const fila = params.get('fila')
+  const tipo = params.get('tipo') ?? params.get('tipoOperacao')
+  const status = params.get('status')
+  if (fila === 'minha') lista = lista.filter((r) => r.responsavelId === usuario.id)
+  if (tipo) lista = lista.filter((r) => r.tipoOperacao === tipo)
+  if (status) lista = lista.filter((r) => r.status === status)
+  const resumoPorStatus: Record<string, number> = {}
+  for (const r of lista) resumoPorStatus[String(r.status)] = (resumoPorStatus[String(r.status)] ?? 0) + 1
+  // Em aberto primeiro (por prioridade), depois as encerradas mais recentes.
+  const aberta = (r: Registro) => (ATIVAS.includes(String(r.status)) ? 0 : 1)
+  lista.sort(
+    (a, b) =>
+      aberta(a) - aberta(b) ||
+      (aberta(a) === 0 ? (Number(a.prioridade) || 3) - (Number(b.prioridade) || 3) : 0) ||
+      (aberta(a) === 0 ? String(a.createdAt).localeCompare(String(b.createdAt)) : String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  )
+  const total = lista.length
+  const pagina = Number(params.get('pagina') ?? 0)
+  const limite = Number(params.get('limite') ?? 0)
+  if (pagina > 0 && limite > 0) lista = lista.slice((pagina - 1) * limite, pagina * limite)
+  return { itens: lista.map((r) => paraTela(banco, r)), total, resumoPorStatus }
+}
+
+export function tratarRequisicoes(
+  banco: Banco,
+  metodo: string,
+  segmentos: string[],
+  params: URLSearchParams,
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Resposta {
+  const [, id, acao] = segmentos
+  if (metodo === 'GET' && !id) {
+    // Quem abre a fila e está livre já recebe a próxima ordem.
+    liberarEntregasDoDia(banco)
+    distribuirSeparacoes(banco)
+    return { corpo: listarRequisicoes(banco, params, usuario) }
+  }
+  if (metodo === 'GET' && id === 'operadores') {
+    const hoje = hojeLocal()
+    const operadores = colecao(banco, 'funcionarios')
+      .filter((f) => f.ativo !== false && (f.acesso as { habilitado?: boolean } | undefined)?.habilitado && !(f.dataDesligamento && String(f.dataDesligamento) <= hoje))
+      .map((f) => ({ id: String(f.id), name: String(f.nome ?? '') }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    return { corpo: { operadores } }
+  }
+  if (metodo === 'GET') return { corpo: { requisicao: paraTela(banco, acharRequisicao(banco, id)) } }
+
+  if (metodo === 'POST' && !id) {
+    const requisicoes = colecao(banco, 'requisicoes')
+    const tipo = String(corpo.tipoOperacao ?? '')
+    if (!tipo) throw new ErroLogistica('Informe o tipo da requisição.')
+    const responsavel = colecao(banco, 'funcionarios').find((f) => f.id === corpo.responsavelId)
+    const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
+    const req: Registro = {
+      ...corpo,
+      id: novoId(),
+      numero: proximoNumero(requisicoes),
+      tipoOperacao: tipo,
+      prioridade: Number(corpo.prioridade) || 3,
+      produtoNome: produto?.nomeVenda ?? corpo.produtoNome ?? null,
+      produtoSku: produto?.sku ?? null,
+      origemCodigo: codigoDoEndereco(banco, corpo.origemEnderecoId) ?? corpo.origemCodigo ?? enderecoDoProduto(produto),
+      destinoCodigo: codigoDoEndereco(banco, corpo.destinoEnderecoId) ?? corpo.destinoCodigo ?? null,
+      quantidade: corpo.quantidade != null ? Number(corpo.quantidade) : null,
+      qtdExecutada: 0,
+      responsavelId: responsavel?.id ?? null,
+      responsavelNome: responsavel?.nome ?? null,
+      eventos: [],
+      createdAt: agora(),
+      updatedAt: agora(),
+    }
+    evento(req, 'criar', responsavel ? 'atribuida' : 'disponivel', usuario)
+    requisicoes.push(req)
+    return { corpo: { requisicao: paraTela(banco, req) }, status: 201 }
+  }
+
+  const r = acharRequisicao(banco, id)
+  const encerrada = ['concluida', 'cancelada'].includes(String(r.status))
+
+  // "Atribuir" da ficha = PATCH do responsável.
+  if (metodo === 'POST' && acao === 'atribuir') {
+    corpo = { responsavelId: corpo.usuarioId ?? corpo.responsavelId ?? null }
+  }
+  if (((metodo === 'PATCH' || metodo === 'PUT') && !acao) || (metodo === 'POST' && acao === 'atribuir')) {
+    if (encerrada) throw new ErroLogistica('Requisição encerrada não muda.', 409)
+    const emAndamento = ['em_execucao', 'pausada'].includes(String(r.status))
+    if ('responsavelId' in corpo && (corpo.responsavelId ?? null) !== (r.responsavelId ?? null)) {
+      const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === corpo.responsavelId)
+      if (corpo.responsavelId && !pessoa) throw new ErroLogistica('Responsável não encontrado.', 404)
+      if (emAndamento) throw new ErroLogistica('Requisição em execução: pause ou cancele antes de trocar o responsável.', 409)
+      r.responsavelId = pessoa?.id ?? null
+      r.responsavelNome = pessoa?.nome ?? null
+      evento(r, 'atribuir', pessoa ? 'atribuida' : 'disponivel', usuario)
+    }
+    if ('prioridade' in corpo) r.prioridade = Number(corpo.prioridade) || 3
+    if ('observacao' in corpo) r.observacao = corpo.observacao ?? null
+    // Produto, quantidade e endereços: só antes de começar; na separação vêm do pedido e não mudam.
+    if (!emAndamento && r.tipoOperacao !== 'separacao') {
+      if ('produtoId' in corpo) {
+        const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
+        r.produtoId = produto?.id ?? null
+        r.produtoNome = produto?.nomeVenda ?? null
+        r.produtoSku = produto?.sku ?? null
+      }
+      if ('quantidade' in corpo) r.quantidade = corpo.quantidade != null ? Number(corpo.quantidade) : null
+      if ('origemEnderecoId' in corpo) {
+        r.origemEnderecoId = corpo.origemEnderecoId ?? null
+        r.origemCodigo = codigoDoEndereco(banco, corpo.origemEnderecoId)
+      }
+      if ('destinoEnderecoId' in corpo) {
+        r.destinoEnderecoId = corpo.destinoEnderecoId ?? null
+        r.destinoCodigo = codigoDoEndereco(banco, corpo.destinoEnderecoId)
+      }
+    }
+    r.updatedAt = agora()
+    return { corpo: { requisicao: paraTela(banco, r) } }
+  }
+
+  if (metodo !== 'POST') throw new ErroLogistica('Ação não suportada.', 405)
+
+  switch (acao) {
+    case 'iniciar': {
+      if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) throw new ErroLogistica('Esta requisição não pode ser iniciada agora.', 409)
+      if (!r.responsavelId) {
+        r.responsavelId = usuario.id
+        r.responsavelNome = usuario.nome ?? null
+      }
+      exigirResponsavel(r, usuario)
+      r.iniciadoEm = agora()
+      evento(r, 'iniciar', 'em_execucao', usuario)
+      break
+    }
+    case 'pausar':
+      exigirResponsavel(r, usuario)
+      if (r.status !== 'em_execucao') throw new ErroLogistica('Só pausa o que está em execução.', 409)
+      r.pausadoEm = agora()
+      evento(r, 'pausar', 'pausada', usuario)
+      break
+    case 'retomar':
+      exigirResponsavel(r, usuario)
+      if (r.status !== 'pausada') throw new ErroLogistica('Só retoma o que está pausado.', 409)
+      r.pausadoEm = null
+      evento(r, 'retomar', 'em_execucao', usuario)
+      break
+    case 'bipar': {
+      if (r.tipoOperacao !== 'separacao') throw new ErroLogistica('Bipagem é da separação de pedidos.', 400)
+      const valor = String(corpo.valor ?? '').trim()
+      if (!valor) throw new ErroLogistica('Bipe ou digite um código.')
+      const conferiu = bipar(banco, r, valor, usuario)
+      return { corpo: { requisicao: paraTela(banco, r), conferiu } }
+    }
+    case 'concluir': {
+      exigirResponsavel(r, usuario)
+      if (r.status !== 'em_execucao') throw new ErroLogistica('Só conclui o que está em execução.', 409)
+      if (!paraTela(banco, r).conferenciaOk) {
+        throw new ErroLogistica(
+          r.tipoOperacao !== 'separacao'
+            ? 'Faça todas as conferências antes de concluir.'
+            : r.origemCodigo && !r.conferidoOrigemEm
+              ? 'Bipe o endereço e os produtos antes de concluir.'
+              : `Faltam ${(Number(r.quantidade) || 0) - (Number(r.qtdExecutada) || 0)} unidade(s) para bipar.`,
+          409
+        )
+      }
+      r.concluidoEm = agora()
+      evento(r, 'concluir', 'concluida', usuario)
+      if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
+      distribuirSeparacoes(banco)
+      break
+    }
+    case 'conferir': {
+      // Conferência das outras requisições (reposição, movimentação...): etapa a etapa.
+      exigirResponsavel(r, usuario)
+      if (r.status !== 'em_execucao') throw new ErroLogistica('Inicie a requisição antes de conferir.', 409)
+      const etapa = String(corpo.etapa ?? '')
+      const valor = String(corpo.valor ?? '').trim()
+      if (!valor) throw new ErroLogistica('Informe o valor conferido.')
+      if (etapa === 'origem' || etapa === 'destino') {
+        const esperado = String((etapa === 'origem' ? r.origemCodigo : r.destinoCodigo) ?? '')
+        if (!confereEndereco(valor, esperado)) throw new ErroLogistica(`ENDEREÇO INCORRETO: esperado ${esperado || '(sem endereço)'}.`, 409)
+        r[etapa === 'origem' ? 'conferidoOrigemEm' : 'conferidoDestinoEm'] = agora()
+        r[etapa === 'origem' ? 'conferidoOrigemValor' : 'conferidoDestinoValor'] = valor
+      } else if (etapa === 'produto') {
+        const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
+        if (!confereProduto(valor, produto)) throw new ErroLogistica('PRODUTO INCORRETO: o código não é do produto desta requisição.', 409)
+        r.conferidoProdutoEm = agora()
+        r.conferidoProdutoValor = valor
+      } else if (etapa === 'quantidade') {
+        const qtd = Number(valor.replace(',', '.'))
+        if (!Number.isFinite(qtd) || qtd < 0) throw new ErroLogistica('Quantidade inválida.')
+        r.qtdExecutada = qtd
+      } else {
+        throw new ErroLogistica('Etapa de conferência desconhecida.')
+      }
+      r.updatedAt = agora()
+      break
+    }
+    case 'bloquear': {
+      if (encerrada) throw new ErroLogistica('Requisição já encerrada.', 409)
+      const motivo = String(corpo.motivo ?? '').trim()
+      if (!motivo) throw new ErroLogistica('Informe o motivo do bloqueio.')
+      evento(r, 'bloquear', 'bloqueada', usuario, motivo)
+      break
+    }
+    case 'cancelar': {
+      if (encerrada) throw new ErroLogistica('Requisição já encerrada.', 409)
+      const motivo = String(corpo.motivo ?? '').trim()
+      if (!motivo) throw new ErroLogistica('Informe o motivo do cancelamento.')
+      evento(r, 'cancelar', 'cancelada', usuario, motivo)
+      if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
+      distribuirSeparacoes(banco)
+      break
+    }
+    default:
+      throw new ErroLogistica('Ação de requisição não suportada.', 400)
+  }
+  return { corpo: { requisicao: paraTela(banco, r) } }
+}
+
+// ─── Entregas, balcão e totem ────────────────────────────────────────────────
+
+function enderecoTexto(pedido: Registro): string {
+  const e = pedido.endereco as Record<string, unknown> | null | undefined
+  if (!e) return ''
+  return [e.logradouro, e.numero, e.bairro, e.cidade, e.uf].filter(Boolean).join(', ')
+}
+
+function resumoPedido(banco: Banco, p: Registro) {
+  const seps = separacoesDoPedido(banco, String(p.id))
+  const ativas = seps.filter((r) => ATIVAS.includes(String(r.status)))
+  return {
+    id: p.id,
+    numero: String(p.numero),
+    clienteNome: p.clienteNome ?? '',
+    total: Number(p.total) || 0,
+    modalidade: modalidadeDoPedido(p.prazoEntrega),
+    etapa: etapaDoPedido(p),
+    agendamento: (p.agendamento as { data?: string; hora?: string } | undefined) ?? null,
+    endereco: enderecoTexto(p),
+    quantidadeItens: ((p.itens as unknown[] | undefined) ?? []).length,
+    separacao: {
+      total: seps.filter((r) => r.status !== 'cancelada').length,
+      concluidas: seps.filter((r) => r.status === 'concluida').length,
+      responsaveis: [...new Set(ativas.map((r) => String(r.responsavelNome ?? '')).filter(Boolean))],
+      semResponsavel: ativas.filter((r) => !r.responsavelId).length,
+    },
+    entregador: (p.entrega as { entregadorNome?: string } | undefined)?.entregadorNome ?? null,
+    saidaEm: (p.saidaEstoque as { em?: string } | undefined)?.em ?? null,
+    entregueEm: (p.entrega as { entregueEm?: string } | undefined)?.entregueEm ?? null,
+    aviso: (p.avisoLogistica as string) ?? null,
+  }
+}
+
+function acharPedido(banco: Banco, id: string) {
+  const p = colecao(banco, 'pedidosVenda').find((x) => x.id === id)
+  if (!p) throw new ErroLogistica('Pedido de venda não encontrado.', 404)
+  return p
+}
+
+export function tratarLogistica(
+  banco: Banco,
+  metodo: string,
+  segmentos: string[],
+  params: URLSearchParams,
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Resposta {
+  const [, rota, id, acao] = segmentos
+  const hoje = hojeLocal()
+
+  if (metodo === 'GET' && rota === 'entregas') {
+    liberarEntregasDoDia(banco)
+    distribuirSeparacoes(banco)
+    const entregas = colecao(banco, 'pedidosVenda')
+      .filter((p) => modalidadeDoPedido(p.prazoEntrega) === 'entregar')
+      .map((p) => resumoPedido(banco, p))
+      .filter((p) => !['aguardando_pagamento', 'cancelado'].includes(p.etapa) && (p.etapa !== 'entregue' || String(p.entregueEm ?? '').slice(0, 10) === hoje))
+      .sort((a, b) => {
+        const chave = (x: typeof a) => `${x.agendamento?.data ?? '9999-99-99'} ${x.agendamento?.hora ?? '99:99'}`
+        return chave(a).localeCompare(chave(b))
+      })
+    return { corpo: { entregas, entregadores: situacaoDosColaboradores(banco, 'entrega') } }
+  }
+
+  if (metodo === 'GET' && rota === 'balcao') {
+    distribuirSeparacoes(banco)
+    const pedidos = colecao(banco, 'pedidosVenda')
+      .filter((p) => modalidadeDoPedido(p.prazoEntrega) !== 'entregar')
+      .map((p) => resumoPedido(banco, p))
+      .filter((p) => ['em_separacao', 'separado'].includes(p.etapa) || (p.etapa === 'aguardando_separacao' && p.modalidade === 'no_ato'))
+      .sort((a, b) => (a.etapa === 'separado' ? 0 : 1) - (b.etapa === 'separado' ? 0 : 1) || Number(a.numero) - Number(b.numero))
+    return { corpo: { pedidos } }
+  }
+
+  if (metodo === 'GET' && rota === 'colaboradores') {
+    return { corpo: { separacao: situacaoDosColaboradores(banco, 'separacao'), entrega: situacaoDosColaboradores(banco, 'entrega') } }
+  }
+
+  if (rota === 'pedidos' && id) {
+    const pedido = acharPedido(banco, id)
+    if ((metodo === 'PUT' || metodo === 'PATCH') && acao === 'agendamento') {
+      if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar') throw new ErroLogistica('Só pedido com entrega tem agendamento.')
+      if (['saiu_para_entrega', 'entregue', 'cancelado'].includes(etapaDoPedido(pedido))) throw new ErroLogistica('Esta entrega já saiu.', 409)
+      const data = String(corpo.data ?? '')
+      const hora = String(corpo.hora ?? '')
+      const problema = validarAgendamento(data, hora, hoje)
+      if (problema) throw new ErroLogistica(problema)
+      pedido.agendamento = { data, hora: hora || null, por: String(usuario.nome ?? ''), em: agora() }
+      pedido.avisoLogistica = null
+      liberarEntregasDoDia(banco)
+      return { corpo: { pedido: resumoPedido(banco, pedido) } }
+    }
+    if (metodo === 'POST' && acao === 'separacao') {
+      pedido.avisoLogistica = null
+      const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
+      return { corpo: { pedido: resumoPedido(banco, pedido), separacoes: numeros }, status: 201 }
+    }
+    if (metodo === 'POST' && acao === 'entregue') {
+      if (etapaDoPedido(pedido) !== 'saiu_para_entrega') throw new ErroLogistica('Só confirma a entrega de pedido que saiu para entrega.', 409)
+      pedido.status = 'entregue'
+      pedido.entrega = { ...((pedido.entrega as object) ?? {}), entregueEm: agora(), confirmadoPor: String(usuario.nome ?? ''), recebidoPor: String(corpo.recebidoPor ?? '') || null }
+      pedido.updatedAt = agora()
+      return { corpo: { pedido: resumoPedido(banco, pedido) } }
+    }
+  }
+
+  // Totem: o cliente digita o nº do pedido ou o CPF/CNPJ.
+  if (rota === 'retirada') {
+    if (metodo === 'GET' && !id) {
+      const busca = String(params.get('busca') ?? '').trim()
+      const d = digitos(busca)
+      if (!d) throw new ErroLogistica('Digite o número do pedido ou o CPF/CNPJ.')
+      const clientes = colecao(banco, 'clientes').filter((c) => d.length >= 11 && digitos(c.cnpj ?? c.cpf ?? c.documento) === d)
+      const pedidos = colecao(banco, 'pedidosVenda')
+        .filter((p) => ['a_retirar', 'encomenda'].includes(modalidadeDoPedido(p.prazoEntrega)))
+        .filter((p) => String(p.numero) === d || clientes.some((c) => c.id === p.clienteId))
+        .map((p) => resumoPedido(banco, p))
+        .filter((p) => !['entregue', 'cancelado'].includes(p.etapa))
+        .map((p) => ({
+          id: p.id,
+          numero: p.numero,
+          // No totem mostra só o primeiro nome do cliente.
+          cliente: String(p.clienteNome).split(' ')[0],
+          quantidadeItens: p.quantidadeItens,
+          etapa: p.etapa,
+          podeRetirar: p.etapa === 'aguardando_separacao',
+        }))
+      return { corpo: { pedidos } }
+    }
+    if (metodo === 'POST' && id) {
+      const pedido = acharPedido(banco, id)
+      if (!['a_retirar', 'encomenda'].includes(modalidadeDoPedido(pedido.prazoEntrega))) {
+        throw new ErroLogistica('Este pedido não é de retirada. Procure o balcão.', 409)
+      }
+      try {
+        const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
+        pedido.retiradaSolicitadaEm = agora()
+        const responsaveis = [...new Set(separacoesDoPedido(banco, String(pedido.id)).map((r) => r.responsavelNome).filter(Boolean))]
+        return {
+          corpo: {
+            pedido: { id: pedido.id, numero: String(pedido.numero) },
+            separacoes: numeros,
+            mensagem: responsaveis.length
+              ? `Pedido nº ${pedido.numero} em separação com ${responsaveis.join(', ')}. Aguarde ser chamado no balcão.`
+              : `Pedido nº ${pedido.numero} na fila de separação. Aguarde ser chamado no balcão.`,
+          },
+          status: 201,
+        }
+      } catch (e) {
+        if (e instanceof ErroLogistica && e.message.startsWith('Sem estoque')) {
+          throw new ErroLogistica('A mercadoria deste pedido ainda não está disponível. Procure o balcão.', 409)
+        }
+        throw e
+      }
+    }
+  }
+
+  throw new ErroLogistica('Rota de logística não encontrada.', 404)
+}
