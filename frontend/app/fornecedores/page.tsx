@@ -563,7 +563,8 @@ function gerarPendenciasDaAba(abaId: string, form: FormFornecedor): string[] {
 function calcularStatusCadastro(f: Fornecedor): { completo: boolean; pendencias: string[] } {
   const erros: string[] = []
   if (!f.nome || f.nome.trim().length < 2) erros.push('Nome obrigatório')
-  if (!f.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) erros.push('E-mail obrigatório')
+  // E-mail opcional: só pesa no status quando preenchido errado.
+  if (f.email && !RE_EMAIL.test(f.email.trim())) erros.push('E-mail inválido')
   if (!f.telefone) erros.push('Telefone obrigatório')
   if (!f.cep || f.cep.replace(/\D/g, '').length < 8) erros.push('CEP obrigatório')
   if (!f.logradouro) erros.push('Logradouro obrigatório')

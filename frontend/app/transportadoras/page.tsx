@@ -299,6 +299,10 @@ function erroDadosBancariosTransp(dados: DadosBancarioForm[]): string | undefine
   return undefined
 }
 
+function emailValido(valor: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor.trim())
+}
+
 function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
   const erros: ErrosDoForm = {}
 
@@ -316,13 +320,14 @@ function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
   if (form.codigoIbge && !/^\d{7}$/.test(form.codigoIbge.replace(/\D/g, '')))
     erros.codigoIbge = 'Código IBGE deve ter 7 dígitos'
 
-  const temEmailSimples = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+  // E-mail é opcional: só é validado quando preenchido.
+  const emailSimplesInvalido = !!form.email.trim() && !emailValido(form.email)
   const temTelefoneSimples =
     form.telefone.replace(/\D/g, '').length >= 10 ||
     form.celular.replace(/\D/g, '').length >= 10
 
-  const temEmailArray = form.contatos.some(
-    (c) => c.tipo === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.valor.trim())
+  const emailArrayInvalido = form.contatos.some(
+    (c) => c.tipo === 'email' && !!c.valor.trim() && !emailValido(c.valor)
   )
   const temTelefoneArray = form.contatos.some(
     (c) => c.tipo === 'telefone' && c.valor.replace(/\D/g, '').length >= 10
@@ -331,11 +336,10 @@ function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
   const modoArray = form.contatos.length > 0
 
   if (modoArray) {
-    if (!temEmailArray && !temTelefoneArray) erros.contatos = 'informe ao menos um e-mail válido e um telefone ou celular'
-    else if (!temEmailArray) erros.contatos = 'informe ao menos um e-mail válido'
-    else if (!temTelefoneArray) erros.contatos = 'informe ao menos um telefone ou celular'
+    if (!temTelefoneArray) erros.contatos = 'informe ao menos um telefone ou celular'
+    else if (emailArrayInvalido) erros.contatos = 'há um e-mail inválido — corrija ou deixe em branco'
   } else {
-    if (!temEmailSimples) erros.email = 'e-mail obrigatório e deve ser válido'
+    if (emailSimplesInvalido) erros.email = 'e-mail inválido — corrija ou deixe em branco'
     if (!temTelefoneSimples) erros.telefone = 'informe telefone fixo ou celular'
   }
 
@@ -369,7 +373,7 @@ function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
 function calcularStatusCadastro(t: Transportadora): { completo: boolean; pendencias: string[] } {
   const erros: string[] = []
   if (!t.nome || t.nome.trim().length < 2) erros.push('Nome obrigatório')
-  if (!t.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t.email)) erros.push('E-mail obrigatório')
+  if (t.email && !emailValido(t.email)) erros.push('E-mail inválido')
   if (!t.telefone && !t.celular) erros.push('Telefone ou celular obrigatório')
   if (!t.cep || t.cep.replace(/\D/g, '').length < 8) erros.push('CEP obrigatório')
   if (!t.logradouro) erros.push('Logradouro obrigatório')
@@ -492,12 +496,13 @@ function ConteudoDaPaginaDeTransportadoras() {
       id: 'contato',
       validar: () => {
         const f = formRef.current
+        // E-mail opcional: a aba só exige telefone; e-mail preenchido precisa ser válido.
         if (f.contatos.length > 0) {
-          const temEmail = f.contatos.some((c) => c.tipo === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.valor.trim()))
+          const emailInvalido = f.contatos.some((c) => c.tipo === 'email' && !!c.valor.trim() && !emailValido(c.valor))
           const temTel = f.contatos.some((c) => c.tipo === 'telefone' && c.valor.replace(/\D/g, '').length >= 10)
-          return temEmail && temTel
+          return temTel && !emailInvalido
         }
-        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())
+        const emailOk = !f.email.trim() || emailValido(f.email)
         const telOk = f.telefone.replace(/\D/g, '').length >= 10 || f.celular.replace(/\D/g, '').length >= 10
         return emailOk && telOk
       },
