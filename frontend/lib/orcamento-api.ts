@@ -7,6 +7,7 @@ import {
   type ItemOrcamentoLayout,
   type OrcamentoLayout,
 } from './orcamento-layout'
+import type { CalculoFreteSalvo } from './frete'
 
 export type EnderecoOrcamento = {
   cep: string
@@ -15,6 +16,11 @@ export type EnderecoOrcamento = {
   bairro: string
   cidade: string
   uf: string
+  /** Ponto marcado no mapa — referência para o motorista. */
+  latitude?: number | null
+  longitude?: number | null
+  /** Ponto de referência escrito (ex.: "portão azul, ao lado da padaria"). */
+  referencia?: string
 }
 
 export type ItemOrcamentoApi = {
@@ -59,6 +65,7 @@ export type OrcamentoApi = {
   valorFrete: number
   outrasDespesas: number
   converterEmPedido: boolean
+  calculoFrete?: CalculoFreteSalvo | null
   endereco: EnderecoOrcamento
   complementares: string
   observacoes: string
@@ -126,6 +133,7 @@ export function orcamentoEmBranco(opcoes?: {
     valorFrete: 0,
     outrasDespesas: 0,
     converterEmPedido: false,
+    calculoFrete: null,
     pedidoVenda: null,
     historico: [],
     itens: [],
@@ -172,6 +180,7 @@ export function montarCorpoOrcamento(
     valorFrete: semFrete ? 0 : orcamento.valorFrete,
     outrasDespesas: orcamento.outrasDespesas,
     converterEmPedido: orcamento.converterEmPedido,
+    calculoFrete: semFrete ? null : orcamento.calculoFrete ?? null,
     endereco: enderecoGravar,
     complementares,
     observacoes,
@@ -222,6 +231,7 @@ export function deOrcamentoApi(api: OrcamentoApi): {
       valorFrete: api.valorFrete,
       outrasDespesas: api.outrasDespesas,
       converterEmPedido: api.converterEmPedido,
+      calculoFrete: api.calculoFrete ?? null,
       pedidoVenda: api.pedidoVenda ?? null,
       historico: api.historico ?? [],
       itens,

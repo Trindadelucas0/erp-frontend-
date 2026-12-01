@@ -113,6 +113,8 @@ export type OrcamentoLayout = {
   valorFrete: number
   outrasDespesas: number
   converterEmPedido: boolean
+  /** Último cálculo de frete pela rota (veículo, distância, tempo e valor). */
+  calculoFrete?: import('./frete').CalculoFreteSalvo | null
   pedidoVenda: { id: string; numero: string } | null
   historico: Array<{
     id: string

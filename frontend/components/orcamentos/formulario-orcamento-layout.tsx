@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ArrowLeft, Copy, Eraser, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
+import { EntregaMapaOrcamento } from '@/components/orcamentos/entrega-mapa-orcamento'
 import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-receber'
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -1206,6 +1207,18 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               onChange={(evento) => setEndereco((atual) => ({ ...atual, uf: evento.target.value }))}
             />
             </div>
+            <EntregaMapaOrcamento
+              endereco={endereco}
+              aoMudarEndereco={setEndereco}
+              calculo={orcamento.calculoFrete}
+              aoMudarCalculo={(c) => atualizar('calculoFrete', c)}
+              valorFreteAtual={orcamento.valorFrete}
+              aoUsarValorFrete={(valor) => {
+                atualizar('valorFrete', valor)
+                mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)
+              }}
+              bloqueado={bloqueado}
+            />
           </div>
         ) : null}
 

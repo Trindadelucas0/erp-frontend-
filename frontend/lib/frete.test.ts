@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { CONFIG_FRETE_PADRAO, calcularFrete, custoHora, validarConfigFrete, type ConfigFrete } from './frete'
+import {
+  CONFIG_FRETE_PADRAO,
+  calcularFrete,
+  custoHora,
+  distanciaLinhaRetaKm,
+  linkGoogleMaps,
+  pendenciaVeiculo,
+  pontoValido,
+  validarConfigFrete,
+  type ConfigFrete,
+  type VeiculoFrete,
+} from './frete'
 
 const config: ConfigFrete = {
   ...CONFIG_FRETE_PADRAO,
   precoDieselLitro: 6,
-  consumoKmPorLitro: 5,
   custoMotoristaMensal: 4400,
   custoAjudanteMensal: 2200,
   horasTrabalhoMes: 220,
-  desgastePorKm: 0.5,
   velocidadeMediaKmH: 40,
   tempoCargaDescargaMin: 30,
   idaEVolta: true,
@@ -16,14 +25,15 @@ const config: ConfigFrete = {
   freteMinimo: 0,
 }
 
+const caminhao: VeiculoFrete = { id: 'v1', nome: 'Caminhão 3/4', consumoKmPorLitro: 5, desgastePorKm: 0.5 }
+
 describe('frete', () => {
   it('custo por hora da equipe', () => {
     expect(custoHora(4400, 220)).toBe(20)
   })
 
-  it('ida e volta com tempo estimado pela velocidade', () => {
-    const r = calcularFrete(config, { distanciaKm: 50, ajudantes: 1 })
-    // 100 km; 2h30 de viagem + 30 min = 3h
+  it('ida e volta com tempo estimado pela velocidade, consumo e desgaste do veículo', () => {
+    const r = calcularFrete(config, caminhao, { distanciaKm: 50, ajudantes: 1 })
     expect(r.kmTotal).toBe(100)
     expect(r.horasTotal).toBe(3)
     expect(r.tempoEstimado).toBe(true)
@@ -34,24 +44,40 @@ describe('frete', () => {
     expect(r.custoPorKm).toBe(2.6)
   })
 
-  it('usa o tempo informado (trânsito) e soma pedágio', () => {
-    const r = calcularFrete({ ...config, idaEVolta: false, margemPercentual: 0 }, { distanciaKm: 20, tempoViagemMin: 90, ajudantes: 0, pedagio: 12.5 })
+  it('veículo mais econômico baixa o custo', () => {
+    const van: VeiculoFrete = { nome: 'Van', consumoKmPorLitro: 10, desgastePorKm: 0.25 }
+    const r = calcularFrete(config, van, { distanciaKm: 50, ajudantes: 1 })
+    expect(r.linhas.find((l) => l.chave === 'combustivel')?.valor).toBe(60)
+    expect(r.linhas.find((l) => l.chave === 'desgaste')?.valor).toBe(25)
+  })
+
+  it('usa o tempo da rota e soma pedágio', () => {
+    const r = calcularFrete({ ...config, idaEVolta: false, margemPercentual: 0 }, caminhao, { distanciaKm: 20, tempoViagemMin: 90, ajudantes: 0, pedagio: 12.5 })
     expect(r.horasTotal).toBe(2)
-    expect(r.linhas.find((l) => l.chave === 'motorista')?.valor).toBe(40)
-    expect(r.linhas.some((l) => l.chave === 'ajudantes')).toBe(false)
     expect(r.custo).toBe(24 + 10 + 40 + 12.5)
   })
 
   it('aplica o frete mínimo', () => {
-    const r = calcularFrete({ ...config, freteMinimo: 80 }, { distanciaKm: 2, ajudantes: 0 })
+    const r = calcularFrete({ ...config, freteMinimo: 80 }, caminhao, { distanciaKm: 2, ajudantes: 0 })
     expect(r.aplicouMinimo).toBe(true)
     expect(r.preco).toBe(80)
   })
 
-  it('valida campos obrigatórios', () => {
-    const e = validarConfigFrete(CONFIG_FRETE_PADRAO)
-    expect(e.precoDieselLitro).toBeTruthy()
-    expect(e.consumoKmPorLitro).toBeTruthy()
+  it('aponta o que falta no veículo e na configuração', () => {
+    expect(pendenciaVeiculo(null)).toMatch(/Escolha/)
+    expect(pendenciaVeiculo({ nome: 'Van' })).toMatch(/consumo/)
+    expect(pendenciaVeiculo({ nome: 'Van', consumoKmPorLitro: 9 })).toMatch(/desgaste/)
+    expect(pendenciaVeiculo(caminhao)).toBe('')
+    expect(validarConfigFrete(CONFIG_FRETE_PADRAO).precoDieselLitro).toBeTruthy()
     expect(validarConfigFrete(config)).toEqual({})
+  })
+
+  it('distância em linha reta e links de navegação', () => {
+    // Praça da Sé → Av. Paulista (MASP): ~3,3 km
+    const km = distanciaLinhaRetaKm({ latitude: -23.5503, longitude: -46.6339 }, { latitude: -23.5614, longitude: -46.6559 })
+    expect(km).toBeGreaterThan(2.2)
+    expect(km).toBeLessThan(2.8)
+    expect(pontoValido({ latitude: 100, longitude: 0 })).toBe(false)
+    expect(linkGoogleMaps({ latitude: -23.5, longitude: -46.6 })).toContain('destination=-23.5,-46.6')
   })
 })

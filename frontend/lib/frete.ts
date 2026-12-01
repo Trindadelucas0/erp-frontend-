@@ -1,41 +1,52 @@
 /**
  * Cálculo do frete por distância e tempo (custo real da viagem + margem).
  *
+ * Consumo (km/L) e desgaste por km são do veículo (Configurações › Logística ›
+ * Tipos de Veículos); o resto vem de Configurações › Logística › Frete.
+ *
  *   km da viagem   = distância × 2 (ida e volta) ou × 1
- *   horas          = tempo de viagem (informado ou km ÷ velocidade média) + carga/descarga
- *   combustível    = km ÷ consumo (km/L) × preço do diesel
- *   desgaste       = km × desgaste por km
+ *   horas          = tempo de viagem (rota ou km ÷ velocidade média) + carga/descarga
+ *   combustível    = km ÷ consumo do veículo × preço do diesel
+ *   desgaste       = km × desgaste por km do veículo
  *   equipe         = horas × (custo/hora do motorista + ajudantes × custo/hora do ajudante)
  *   custo          = combustível + desgaste + equipe + pedágio
  *   preço do frete = máximo(frete mínimo, custo × (1 + margem%))
  */
 
+export type PontoMapa = { latitude: number; longitude: number }
+
 export type ConfigFrete = {
   precoDieselLitro: number
-  consumoKmPorLitro: number
   custoMotoristaMensal: number
   custoAjudanteMensal: number
   horasTrabalhoMes: number
-  desgastePorKm: number
   velocidadeMediaKmH: number
   tempoCargaDescargaMin: number
   idaEVolta: boolean
   margemPercentual: number
   freteMinimo: number
+  /** De onde os veículos saem (loja/depósito). */
+  origem: (PontoMapa & { descricao: string }) | null
 }
 
 export const CONFIG_FRETE_PADRAO: ConfigFrete = {
   precoDieselLitro: 0,
-  consumoKmPorLitro: 0,
   custoMotoristaMensal: 0,
   custoAjudanteMensal: 0,
   horasTrabalhoMes: 220,
-  desgastePorKm: 0,
   velocidadeMediaKmH: 40,
   tempoCargaDescargaMin: 30,
   idaEVolta: true,
   margemPercentual: 0,
   freteMinimo: 0,
+  origem: null,
+}
+
+export type VeiculoFrete = {
+  id?: string
+  nome: string
+  consumoKmPorLitro?: number | null
+  desgastePorKm?: number | null
 }
 
 export type EntradaFrete = {
@@ -62,6 +73,18 @@ export type ResultadoFrete = {
   custoPorKm: number
 }
 
+/** Registro do cálculo salvo no orçamento (e levado ao pedido). */
+export type CalculoFreteSalvo = {
+  tipoVeiculoId: string
+  tipoVeiculoNome: string
+  ajudantes: number
+  distanciaKm: number
+  tempoViagemMin: number
+  fonteRota: 'rota' | 'linha_reta'
+  valorCalculado: number
+  calculadoEm: string
+}
+
 const arred = (v: number) => Math.round(v * 100) / 100
 
 export function custoHora(mensal: number, horasMes: number): number {
@@ -84,22 +107,32 @@ export function validarConfigFrete(c: ConfigFrete): Record<string, string> {
   const positivo = (v: number) => Number.isFinite(v) && v > 0
   const naoNegativo = (v: number) => Number.isFinite(v) && v >= 0
   if (!positivo(c.precoDieselLitro)) e.precoDieselLitro = 'Informe o preço do diesel por litro.'
-  if (!positivo(c.consumoKmPorLitro)) e.consumoKmPorLitro = 'Informe quantos km o veículo faz por litro.'
-  else if (c.consumoKmPorLitro > 50) e.consumoKmPorLitro = 'Consumo acima de 50 km/L — confira.'
   if (!naoNegativo(c.custoMotoristaMensal)) e.custoMotoristaMensal = 'Valor inválido.'
   if (!naoNegativo(c.custoAjudanteMensal)) e.custoAjudanteMensal = 'Valor inválido.'
   if (!positivo(c.horasTrabalhoMes)) e.horasTrabalhoMes = 'Informe as horas de trabalho no mês.'
-  if (!naoNegativo(c.desgastePorKm)) e.desgastePorKm = 'Valor inválido.'
   if (!positivo(c.velocidadeMediaKmH)) e.velocidadeMediaKmH = 'Informe a velocidade média.'
   if (!naoNegativo(c.tempoCargaDescargaMin)) e.tempoCargaDescargaMin = 'Valor inválido.'
   if (!Number.isFinite(c.margemPercentual) || c.margemPercentual < 0 || c.margemPercentual > 500) {
     e.margemPercentual = 'Margem entre 0% e 500%.'
   }
   if (!naoNegativo(c.freteMinimo)) e.freteMinimo = 'Valor inválido.'
+  if (c.origem && !pontoValido(c.origem)) e.origem = 'Ponto de saída inválido.'
   return e
 }
 
-export function calcularFrete(c: ConfigFrete, entrada: EntradaFrete): ResultadoFrete {
+/** O que falta no veículo para calcular o frete. */
+export function pendenciaVeiculo(v: VeiculoFrete | null | undefined): string {
+  if (!v) return 'Escolha o veículo da entrega.'
+  if (!(Number(v.consumoKmPorLitro) > 0)) return `Cadastre o consumo (km/L) do veículo ${v.nome} em Configurações › Logística › Tipos de Veículos.`
+  if (v.desgastePorKm == null || !(Number(v.desgastePorKm) >= 0)) {
+    return `Cadastre o desgaste por km do veículo ${v.nome} em Configurações › Logística › Tipos de Veículos.`
+  }
+  return ''
+}
+
+export function calcularFrete(c: ConfigFrete, veiculo: VeiculoFrete, entrada: EntradaFrete): ResultadoFrete {
+  const consumo = Number(veiculo.consumoKmPorLitro) || 0
+  const desgastePorKm = Number(veiculo.desgastePorKm) || 0
   const vezes = c.idaEVolta ? 2 : 1
   const kmTotal = Math.max(0, entrada.distanciaKm) * vezes
   const tempoInformado = entrada.tempoViagemMin != null && entrada.tempoViagemMin > 0
@@ -111,22 +144,23 @@ export function calcularFrete(c: ConfigFrete, entrada: EntradaFrete): ResultadoF
   const horasTotal = horasViagem + Math.max(0, c.tempoCargaDescargaMin) / 60
   const ajudantes = Math.max(0, Math.floor(entrada.ajudantes))
 
-  const litros = c.consumoKmPorLitro > 0 ? kmTotal / c.consumoKmPorLitro : 0
+  const litros = consumo > 0 ? kmTotal / consumo : 0
   const horaMotorista = custoHora(c.custoMotoristaMensal, c.horasTrabalhoMes)
   const horaAjudante = custoHora(c.custoAjudanteMensal, c.horasTrabalhoMes)
+  const km = kmTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 
   const linhas: LinhaFrete[] = [
     {
       chave: 'combustivel',
       descricao: 'Combustível',
-      detalhe: `${kmTotal.toLocaleString('pt-BR')} km ÷ ${c.consumoKmPorLitro.toLocaleString('pt-BR')} km/L = ${litros.toFixed(1).replace('.', ',')} L × ${moeda(c.precoDieselLitro)}`,
+      detalhe: `${km} km ÷ ${consumo.toLocaleString('pt-BR')} km/L = ${litros.toFixed(1).replace('.', ',')} L × ${moeda(c.precoDieselLitro)}`,
       valor: arred(litros * c.precoDieselLitro),
     },
     {
       chave: 'desgaste',
-      descricao: 'Desgaste do veículo',
-      detalhe: `${kmTotal.toLocaleString('pt-BR')} km × ${moeda(c.desgastePorKm)}`,
-      valor: arred(kmTotal * c.desgastePorKm),
+      descricao: `Desgaste do veículo (${veiculo.nome})`,
+      detalhe: `${km} km × ${moeda(desgastePorKm)}`,
+      valor: arred(kmTotal * desgastePorKm),
     },
     {
       chave: 'motorista',
@@ -163,4 +197,37 @@ export function calcularFrete(c: ConfigFrete, entrada: EntradaFrete): ResultadoF
     preco: aplicouMinimo ? c.freteMinimo : precoCalculado,
     custoPorKm: kmTotal > 0 ? arred(custo / kmTotal) : 0,
   }
+}
+
+// ─── Geografia ───────────────────────────────────────────────────────────────
+
+export function pontoValido(p: Partial<PontoMapa> | null | undefined): p is PontoMapa {
+  return (
+    !!p &&
+    Number.isFinite(p.latitude) &&
+    Number.isFinite(p.longitude) &&
+    Math.abs(p.latitude as number) <= 90 &&
+    Math.abs(p.longitude as number) <= 180
+  )
+}
+
+/** Distância em linha reta (km) entre dois pontos. */
+export function distanciaLinhaRetaKm(a: PontoMapa, b: PontoMapa): number {
+  const raio = 6371
+  const rad = (g: number) => (g * Math.PI) / 180
+  const dLat = rad(b.latitude - a.latitude)
+  const dLng = rad(b.longitude - a.longitude)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2
+  return 2 * raio * Math.asin(Math.sqrt(h))
+}
+
+/** Estrada costuma ser ~30% mais longa que a linha reta (usado quando a rota não responde). */
+export const FATOR_ESTRADA = 1.3
+
+export function linkGoogleMaps(p: PontoMapa): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}`
+}
+
+export function linkWaze(p: PontoMapa): string {
+  return `https://waze.com/ul?ll=${p.latitude},${p.longitude}&navigate=yes`
 }

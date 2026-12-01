@@ -26,7 +26,8 @@ import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
-import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete } from '@/lib/frete'
+import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
+import { ErroMapa, buscarEndereco, calcularRota } from '@/lib/servidor/mapas'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -109,8 +110,10 @@ function camelCase(texto: string): string {
   return texto.replace(/[-_.](\w)/g, (_, letra: string) => letra.toUpperCase())
 }
 
+/** Data de hoje no fuso do computador (UTC viraria o dia às 21h no Brasil). */
 function hojeIso(): string {
-  return new Date().toISOString().slice(0, 10)
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 async function lerCorpo(req: NextRequest): Promise<Record<string, unknown>> {
@@ -240,6 +243,12 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     parcelasPagamento: null,
     total: Number(orcamento.total) || 0,
     totalSt: itens.reduce((soma, item) => soma + item.valorSt, 0),
+    // Entrega: endereço com o ponto marcado no mapa, para o motorista usar de referência.
+    prazoEntrega: orcamento.prazoEntrega ?? null,
+    endereco: orcamento.endereco ?? null,
+    calculoFrete: orcamento.calculoFrete ?? null,
+    valorFrete: Number(orcamento.valorFrete) || 0,
+    observacoes: orcamento.observacoes ?? '',
     quantidadeItens: itens.length,
     itens,
     createdAt: new Date().toISOString(),
@@ -565,6 +574,22 @@ async function rotaEspecial(
       }
     }
     return null
+  }
+
+  // Mapa do frete: busca de endereço e rota (distância/tempo) a partir do ponto de saída.
+  if ((caminho === 'frete/buscar-endereco' || caminho === 'frete/rota') && metodo === 'POST') {
+    try {
+      if (caminho === 'frete/buscar-endereco') {
+        return json({ resultados: await buscarEndereco(String(corpo.texto ?? '')) })
+      }
+      const banco = await lerBanco()
+      const config = { ...CONFIG_FRETE_PADRAO, ...((banco.configFrete as Partial<ConfigFrete>) ?? {}) }
+      if (!config.origem) return erro('Defina o ponto de saída dos veículos em Configurações › Logística › Frete.', 400)
+      return json(await calcularRota(config.origem, corpo.destino as PontoMapa, config.velocidadeMediaKmH))
+    } catch (falha) {
+      if (falha instanceof ErroMapa) return erro(falha.message, falha.status)
+      throw falha
+    }
   }
 
   // Configurações › Logística › Frete: parâmetros de custo do frete (um único registro).
