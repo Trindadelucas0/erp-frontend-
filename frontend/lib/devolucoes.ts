@@ -56,6 +56,10 @@ export type DevolucaoVenda = {
   notaFiscal?: { id: string; numero: number } | null
   /** Motivo de a nota de entrada não ter sido gerada. */
   avisoNota?: string | null
+  /** Quanto foi abatido das parcelas em aberto do pedido. */
+  abatidoNoFinanceiro?: number
+  /** Conta a pagar de reembolso ao cliente (quando a venda já estava paga). */
+  reembolso?: { id: string; codigo: unknown; valor: unknown } | null
   createdAt?: string
 }
 

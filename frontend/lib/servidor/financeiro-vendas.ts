@@ -1,0 +1,201 @@
+/**
+ * Financeiro da venda na API local.
+ *
+ *  - Pago no caixa → conta a receber já paga (fica no histórico e no fluxo de caixa).
+ *  - Fechado a prazo → uma conta a receber por parcela (boleto: prazos em dias;
+ *    sem prazos → vence hoje).
+ *  - Devolução → abate das parcelas em aberto (da última para a primeira); o que
+ *    sobrar (venda já paga) vira conta a pagar de reembolso ao cliente.
+ */
+import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+
+const arred = (v: number) => Math.round(v * 100) / 100
+
+function hojeLocal(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function somarDias(iso: string, dias: number): string {
+  const [a, m, d] = iso.split('-').map(Number)
+  const data = new Date(a, m - 1, d + dias)
+  return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
+}
+
+function proximoCodigo(lista: Registro[], prefixo: string): string {
+  const maior = lista.reduce((m, c) => Math.max(m, Number(String(c.codigo ?? '').replace(/\D/g, '')) || 0), 0)
+  return `${prefixo}${String(maior + 1).padStart(5, '0')}`
+}
+
+function pessoaDoCliente(banco: Banco, pedido: Registro) {
+  const c = colecao(banco, 'clientes').find((x) => x.id === pedido.clienteId)
+  return {
+    id: (pedido.clienteId as string) ?? null,
+    nome: String(c?.nome ?? pedido.clienteNome ?? ''),
+    nomeFantasia: (c?.nomeFantasia as string) ?? null,
+    documento: (c?.cnpj ?? c?.cpf ?? null) as string | null,
+  }
+}
+
+function plano(banco: Banco, nomeParecido: RegExp, prefixoCodigo: string) {
+  const p = colecao(banco, 'planosFinanceiros').find((x) => nomeParecido.test(String(x.nome ?? '')) || String(x.codigo ?? '').startsWith(prefixoCodigo))
+  return p ? { id: p.id, codigo: p.codigo, nome: p.nome } : null
+}
+
+function novaConta(base: {
+  codigo: string
+  pessoa: ReturnType<typeof pessoaDoCliente>
+  plano: ReturnType<typeof plano>
+  numeroDocumento: string
+  vencimento: string
+  valor: number
+  pago: boolean
+  observacao: string
+  origem: string
+  origemId: string
+}): Registro {
+  const hoje = hojeLocal()
+  return {
+    id: novoId(),
+    codigo: base.codigo,
+    codigoExibicao: base.codigo,
+    tipo: 'duplicata',
+    pessoaId: base.pessoa.id,
+    pessoa: base.pessoa,
+    planoFinanceiroId: base.plano?.id ?? null,
+    planoFinanceiro: base.plano,
+    origem: base.origem,
+    origemId: base.origemId,
+    numeroDocumento: base.numeroDocumento,
+    dataEmissao: hoje,
+    dataCadastro: hoje,
+    vencimento: base.vencimento,
+    status: base.pago ? 'pago' : 'aberto',
+    valorTotal: base.valor,
+    valorDesconto: 0,
+    valorJuros: 0,
+    valorMulta: 0,
+    valorLiquido: base.valor,
+    saldoDevedor: base.pago ? 0 : base.valor,
+    valorPagoPrincipal: base.pago ? base.valor : 0,
+    totalJurosBaixas: 0,
+    totalMultaBaixas: 0,
+    parcelaId: null,
+    observacao: base.observacao,
+    parcelas: [],
+    baixas: base.pago ? [{ id: novoId(), data: hoje, valor: base.valor, forma: 'caixa', observacao: 'Recebido no caixa' }] : [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+/** Gera as contas a receber de um pedido de venda (uma vez por pedido). */
+export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pago: boolean; forma?: string }): Registro[] {
+  const contas = colecao(banco, 'contasAReceber')
+  if (contas.some((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id)) return []
+  const total = arred(Number(pedido.total) || 0)
+  if (total <= 0) return []
+  const pessoa = pessoaDoCliente(banco, pedido)
+  const planoVenda = plano(banco, /venda de mercadoria/i, '1.1')
+  const hoje = hojeLocal()
+  const criadas: Registro[] = []
+
+  if (opcoes.pago) {
+    const conta = novaConta({
+      codigo: proximoCodigo(contas, 'CR'),
+      pessoa,
+      plano: planoVenda,
+      numeroDocumento: `PV ${pedido.numero}`,
+      vencimento: hoje,
+      valor: total,
+      pago: true,
+      observacao: `Venda paga no caixa${opcoes.forma ? ` (${opcoes.forma})` : ''}.`,
+      origem: 'pedido_venda',
+      origemId: String(pedido.id),
+    })
+    contas.push(conta)
+    return [conta]
+  }
+
+  const prazos = ((pedido.prazosBoleto as number[] | undefined) ?? []).filter((d) => Number(d) >= 0)
+  const vencimentos = prazos.length ? prazos.map((d) => somarDias(String(pedido.data ?? hoje), Number(d))) : [hoje]
+  const parcela = arred(total / vencimentos.length)
+  vencimentos.forEach((vencimento, i) => {
+    // A última parcela leva a diferença de centavos.
+    const valor = i === vencimentos.length - 1 ? arred(total - parcela * (vencimentos.length - 1)) : parcela
+    const conta = novaConta({
+      codigo: proximoCodigo(contas, 'CR'),
+      pessoa,
+      plano: planoVenda,
+      numeroDocumento: vencimentos.length > 1 ? `PV ${pedido.numero} ${i + 1}/${vencimentos.length}` : `PV ${pedido.numero}`,
+      vencimento,
+      valor,
+      pago: false,
+      observacao: `Pedido de venda nº ${pedido.numero}.`,
+      origem: 'pedido_venda',
+      origemId: String(pedido.id),
+    })
+    contas.push(conta)
+    criadas.push(conta)
+  })
+  pedido.parcelasPagamento = criadas.map((c, i) => ({
+    numero: i + 1,
+    dias: prazos[i] ?? 0,
+    valor: c.valorTotal,
+    vencimento: c.vencimento,
+  }))
+  return criadas
+}
+
+/** Abate a devolução nas parcelas em aberto; o excedente vira reembolso (conta a pagar). */
+export function lancarDevolucaoNoFinanceiro(
+  banco: Banco,
+  devolucao: { id: string; numero: string; pedidoId: string; total: number },
+  pedido: Registro
+): { abatido: number; reembolso: Registro | null } {
+  let restante = arred(devolucao.total)
+  let abatido = 0
+  const abertas = colecao(banco, 'contasAReceber')
+    .filter((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id && (c.status === 'aberto' || c.status === 'parcial'))
+    .sort((a, b) => String(b.vencimento).localeCompare(String(a.vencimento)))
+  for (const conta of abertas) {
+    if (restante <= 0) break
+    const saldo = Number(conta.saldoDevedor) || 0
+    const abate = Math.min(saldo, restante)
+    conta.valorDesconto = arred((Number(conta.valorDesconto) || 0) + abate)
+    conta.valorLiquido = arred((Number(conta.valorLiquido) || 0) - abate)
+    const novoSaldo = arred(saldo - abate)
+    conta.saldoDevedor = novoSaldo
+    if (novoSaldo <= 0) conta.status = (Number(conta.valorPagoPrincipal) || 0) > 0 ? 'pago' : 'cancelado'
+    conta.observacao = `${conta.observacao ?? ''} Abatido ${abate.toFixed(2).replace('.', ',')} pela devolução nº ${devolucao.numero}.`.trim()
+    conta.updatedAt = new Date().toISOString()
+    restante = arred(restante - abate)
+    abatido = arred(abatido + abate)
+  }
+  let reembolso: Registro | null = null
+  if (restante > 0) {
+    const contasPagar = colecao(banco, 'contasAPagar')
+    const pessoa = pessoaDoCliente(banco, pedido)
+    reembolso = {
+      ...novaConta({
+        codigo: proximoCodigo(contasPagar, 'CP'),
+        pessoa,
+        plano: plano(banco, /devolu|reembolso/i, '2.9'),
+        numeroDocumento: `DEV ${devolucao.numero}`,
+        vencimento: hojeLocal(),
+        valor: restante,
+        pago: false,
+        observacao: `Reembolso ao cliente da devolução nº ${devolucao.numero} (pedido nº ${pedido.numero}).`,
+        origem: 'devolucao_venda',
+        origemId: devolucao.id,
+      }),
+      numeroNota: null,
+      valorImpostoRetido: 0,
+      tipoTributo: null,
+      codigoReceita: null,
+      numeroReferencia: null,
+    }
+    contasPagar.push(reembolso)
+  }
+  return { abatido, reembolso }
+}

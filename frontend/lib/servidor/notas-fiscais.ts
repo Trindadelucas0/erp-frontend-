@@ -26,6 +26,7 @@ import {
   type ParticipanteNota,
 } from '@/lib/notas-fiscais'
 import type { DevolucaoVenda } from '@/lib/devolucoes'
+import { itensQueSaem } from '@/lib/servidor/estoque'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -128,7 +129,8 @@ export function gerarNotaDoPedido(
   const cliente = colecao(banco, 'clientes').find((c) => c.id === pedido.clienteId)
   if (!cliente) return { aviso: `O pedido nº ${pedido.numero} não tem cliente cadastrado (${pedido.clienteNome}). Use “Gerar nota manual”.` }
   const produtos = colecao(banco, 'produtos')
-  const itens: ItemEntradaNota[] = ((pedido.itens as Record<string, unknown>[] | undefined) ?? []).map((i) => {
+  // Só o que sai: devolução feita antes da saída não entra na nota.
+  const itens: ItemEntradaNota[] = itensQueSaem(banco, pedido).map((i) => {
     const produto = produtos.find((p) => p.sku === i.codigo || p.id === i.produtoId)
     return {
       produtoId: (produto?.id as string) ?? null,
