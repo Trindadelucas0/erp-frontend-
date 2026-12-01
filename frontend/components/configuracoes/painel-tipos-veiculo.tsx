@@ -14,6 +14,7 @@ import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { IconeTipoVeiculo, OPCOES_ICONE_TIPO_VEICULO } from '@/lib/icones-tipo-veiculo'
 import { cn } from '@/lib/utils'
 import { formatarMoeda, formatarValor, interpretarValor } from '@/lib/rh/folha'
+import { ordenarVeiculosPorPeso } from '@/lib/frete'
 
 export type TipoVeiculoLista = {
   id: string
@@ -84,7 +85,7 @@ export function PainelTiposVeiculo({ podeAlterar }: Props) {
           },
         }
       )
-      setLista(data.tiposVeiculo ?? [])
+      setLista(ordenarVeiculosPorPeso(data.tiposVeiculo ?? []))
     } catch (err) {
       setErro(extrairMensagemApi(err, 'Não foi possível carregar os tipos de veículo'))
       setLista([])

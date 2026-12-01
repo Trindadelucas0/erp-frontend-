@@ -17,6 +17,7 @@ import {
   AJUDANTES_PADRAO,
   CONFIG_FRETE_PADRAO,
   calcularFrete,
+  ordenarVeiculosPorPeso,
   custoHora,
   formatarHoras,
   pendenciaVeiculo,
@@ -81,7 +82,7 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
     ])
       .then(([c, v]) => {
         setForm(paraForm(c.data.config))
-        const ativos = (v.data.tiposVeiculo ?? []).filter((x) => x.ativo !== false)
+        const ativos = ordenarVeiculosPorPeso((v.data.tiposVeiculo ?? []).filter((x) => x.ativo !== false))
         setVeiculos(ativos)
         setSim((s) => ({ ...s, veiculoId: s.veiculoId || ativos[0]?.id || '' }))
       })

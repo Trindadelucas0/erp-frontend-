@@ -45,6 +45,7 @@ export const CONFIG_FRETE_PADRAO: ConfigFrete = {
 export type VeiculoFrete = {
   id?: string
   nome: string
+  pesoMaximoKg?: number | null
   consumoKmPorLitro?: number | null
   desgastePorKm?: number | null
 }
@@ -121,6 +122,12 @@ export function validarConfigFrete(c: ConfigFrete): Record<string, string> {
   if (!naoNegativo(c.freteMinimo)) e.freteMinimo = 'Valor inválido.'
   if (c.origem && !pontoValido(c.origem)) e.origem = 'Ponto de saída inválido.'
   return e
+}
+
+/** Veículos do mais leve ao mais pesado (peso máximo); empate pelo nome. */
+export function ordenarVeiculosPorPeso<T extends { nome: string; pesoMaximoKg?: number | null }>(lista: T[]): T[] {
+  const peso = (v: T) => (Number.isFinite(Number(v.pesoMaximoKg)) ? Number(v.pesoMaximoKg) : Infinity)
+  return [...lista].sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome, 'pt-BR'))
 }
 
 /** O que falta no veículo para calcular o frete. */

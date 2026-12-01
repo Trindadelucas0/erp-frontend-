@@ -5,6 +5,7 @@ import {
   custoHora,
   distanciaLinhaRetaKm,
   interpretarCoordenadas,
+  ordenarVeiculosPorPeso,
   linkGoogleMaps,
   pendenciaVeiculo,
   pontoValido,
@@ -71,6 +72,23 @@ describe('frete', () => {
     expect(pendenciaVeiculo(caminhao)).toBe('')
     expect(validarConfigFrete(CONFIG_FRETE_PADRAO).precoDieselLitro).toBeTruthy()
     expect(validarConfigFrete(config)).toEqual({})
+  })
+
+  it('ordena veículos do mais leve ao mais pesado', () => {
+    const lista = [
+      { nome: 'Truck', pesoMaximoKg: 14000 },
+      { nome: 'Caminhão Leve', pesoMaximoKg: 1500 },
+      { nome: 'Sem peso' },
+      { nome: 'Caminhão Toco', pesoMaximoKg: 7000 },
+      { nome: 'Caminhão 3/4', pesoMaximoKg: 4000 },
+    ]
+    expect(ordenarVeiculosPorPeso(lista).map((v) => v.nome)).toEqual([
+      'Caminhão Leve',
+      'Caminhão 3/4',
+      'Caminhão Toco',
+      'Truck',
+      'Sem peso',
+    ])
   })
 
   it('lê coordenadas coladas do Google Maps', () => {

@@ -19,6 +19,7 @@ import {
   CONFIG_FRETE_PADRAO,
   AJUDANTES_PADRAO,
   calcularFrete,
+  ordenarVeiculosPorPeso,
   pendenciaVeiculo,
   pontoValido,
   validarConfigFrete,
@@ -72,7 +73,7 @@ export function EntregaMapaOrcamento({
     ])
       .then(([c, v]) => {
         setConfig(c.data.config)
-        const ativos = (v.data.tiposVeiculo ?? []).filter((x) => x.ativo !== false)
+        const ativos = ordenarVeiculosPorPeso((v.data.tiposVeiculo ?? []).filter((x) => x.ativo !== false))
         setVeiculos(ativos)
         setVeiculoId((atual) => atual || ativos[0]?.id || '')
       })
