@@ -30,6 +30,8 @@ import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, movimentar, saldosDoProduto } from '@/lib/servidor/estoque'
 import { gerarContasDaVenda, lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
+import { tratarIntegracoes } from '@/lib/servidor/integracoes'
+import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -1103,6 +1105,11 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
 
   const pessoas = await tratarPessoas(req.method, segmentos, corpo)
   if (pessoas) return json(pessoas.corpo, pessoas.status)
+
+  const integracao = await tratarIntegracoes(req.method, segmentos)
+  if (integracao) return json(integracao.corpo, integracao.status)
+  const focus = await tratarFocusNfe(req.method, segmentos, corpo)
+  if (focus) return json(focus.corpo, focus.status)
 
   const baixas = await tratarBaixas(req.method, segmentos, corpo, usuario)
   if (baixas) return json(baixas.corpo, baixas.status)

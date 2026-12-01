@@ -48,6 +48,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   cfops: { modulo: 'financeiro' },
   'recorrencias-financeiras': { modulo: 'financeiro' },
   configuracoes: { modulo: 'configuracoes' },
+  'focus-nfe': { modulo: 'configuracoes' },
   // Pessoas
   funcionarios: { modulo: 'funcionarios', telasLer: PESSOAS_LEITURA },
   cargos: { telasGravar: ['cargos'] },
