@@ -29,6 +29,7 @@ import { gerarNotaDeDevolucao, gerarNotaDoPedido, tratarNotasFiscais } from '@/l
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, movimentar, saldosDoProduto } from '@/lib/servidor/estoque'
 import { gerarContasDaVenda, lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
+import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -1102,6 +1103,11 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
 
   const pessoas = await tratarPessoas(req.method, segmentos, corpo)
   if (pessoas) return json(pessoas.corpo, pessoas.status)
+
+  const baixas = await tratarBaixas(req.method, segmentos, corpo, usuario)
+  if (baixas) return json(baixas.corpo, baixas.status)
+  const consultaFinanceira = await tratarConsultasFinanceiras(req.method, caminho, req.nextUrl.searchParams)
+  if (consultaFinanceira) return json(consultaFinanceira.corpo, consultaFinanceira.status)
 
   const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
