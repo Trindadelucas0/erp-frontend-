@@ -55,6 +55,7 @@ import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
+import { montarDashboard } from '@/lib/servidor/dashboard'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -1268,6 +1269,11 @@ async function rotear(
 
   const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
+
+  // Relatórios › Dashboard (só leitura).
+  if (caminho === 'relatorios/dashboard' && req.method === 'GET') {
+    return json(montarDashboard(await lerBanco()))
+  }
 
   // Configurações › Compras: limite e metas de compras.
   if (segmentos[0] === 'configuracoes-compras') {

@@ -14,6 +14,7 @@ import {
   Banknote,
   HandCoins,
   Landmark,
+  LayoutDashboard,
   Lightbulb,
   Bell,
   Building2,
@@ -106,6 +107,11 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
     ],
   },
   {
+    id: 'relatorios',
+    rotulo: 'Relatórios',
+    chaves: ['dashboard'],
+  },
+  {
     id: 'pessoas',
     rotulo: 'Pessoas',
     chaves: [
@@ -144,6 +150,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'receber-pagamento': HandCoins,
   'pedidos-compra': ShoppingCart,
   'sugestao-compras': Lightbulb,
+  dashboard: LayoutDashboard,
   'entrada-notas': FileInput,
   contagens: ClipboardCheck,
   'auditoria-entradas': SearchCheck,

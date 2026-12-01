@@ -37,6 +37,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/pessoas/ferias': 'Férias',
   '/produtos': 'Produtos',
   '/sugestao-compras': 'Sugestão de compras',
+  '/dashboard': 'Dashboard',
   '/pedidos-compra': 'Pedidos de compra',
   '/pedidos-compra/novo': 'Novo pedido de compra',
   '/entrada-notas': 'Entrada de Notas',
