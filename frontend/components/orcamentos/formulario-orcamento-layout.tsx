@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { ArrowLeft, Copy, Eraser, MessageCircle, Percent, Plus, Printer, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, Eraser, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
+import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
 import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-receber'
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -193,6 +194,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [modalFinalizadoAberto, setModalFinalizadoAberto] = useState(false)
   const [modalDescontoAberto, setModalDescontoAberto] = useState(false)
   const [modalCopiarAberto, setModalCopiarAberto] = useState(false)
+  const [modalIaAberto, setModalIaAberto] = useState(false)
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([])
   const bloqueado = orcamento.status === 'expirado' || orcamento.status === 'convertido'
   const semFrete = entregaSemFrete(orcamento.prazoEntrega)
@@ -452,6 +454,44 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
   }
 
+  /** Monta a linha do orçamento a partir do cadastro do produto e do saldo em estoque. */
+  async function montarLinhaProduto(idProduto: string, quantidade?: number): Promise<ItemOrcamentoLayout> {
+    const [{ data }, estoqueResposta] = await Promise.all([
+      clienteHttp.get<{ produto: Record<string, unknown> }>(`/produtos/${idProduto}`),
+      clienteHttp
+        .get<{ qtdDisponivel?: number }>(`/estoque/${idProduto}/saldos`)
+        .catch(() => ({ data: {} as { qtdDisponivel?: number } })),
+    ])
+    const produto = data.produto
+    const estoque = estoqueResposta.data
+    const base = itemOrcamentoVazio(`linha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
+    return {
+      ...base,
+      produtoId: idProduto,
+      codigo: String(produto.sku ?? ''),
+      descricao: String(produto.nomeVenda ?? ''),
+      marca: String(produto.marca ?? ''),
+      ncm: String(produto.ncm ?? ''),
+      unidade: String(produto.unidade ?? 'UN'),
+      multiploVenda: Number(produto.multiploVenda ?? 1),
+      permiteVendaFracionada: Boolean(produto.permiteVendaFracionada),
+      miniatura: typeof produto.urlFotoMiniatura === 'string' ? produto.urlFotoMiniatura : null,
+      precoUnitario:
+        produto.precoVenda != null && Number.isFinite(Number(produto.precoVenda))
+          ? Number(produto.precoVenda)
+          : 0,
+      estoque: Number(estoque.qtdDisponivel ?? 0),
+      quantidade: quantidade && quantidade > 0 ? quantidade : base.quantidade,
+    }
+  }
+
+  /** Itens confirmados na importação por IA entram no fim do orçamento, na ordem do pedido. */
+  async function adicionarItensImportados(itens: { produtoId: string; quantidade: number }[]) {
+    const linhas = await Promise.all(itens.map((i) => montarLinhaProduto(i.produtoId, i.quantidade)))
+    setOrcamento((atual) => ({ ...atual, itens: [...atual.itens, ...linhas] }))
+    mostrarAviso(`${linhas.length} ${linhas.length === 1 ? 'item adicionado' : 'itens adicionados'} pela importação com IA. Confira preços e quantidades.`)
+  }
+
   async function adicionarProdutoSelecionado() {
     if (!produtoId) {
       mostrarAviso('Selecione um produto na busca antes de adicionar.', true)
@@ -459,31 +499,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
     setOcupado(true)
     try {
-      const [{ data }, estoqueResposta] = await Promise.all([
-        clienteHttp.get<{ produto: Record<string, unknown> }>(`/produtos/${produtoId}`),
-        clienteHttp
-          .get<{ qtdDisponivel?: number }>(`/estoque/${produtoId}/saldos`)
-          .catch(() => ({ data: {} as { qtdDisponivel?: number } })),
-      ])
-      const produto = data.produto
-      const estoque = estoqueResposta.data
-      const novaLinha: ItemOrcamentoLayout = {
-        ...itemOrcamentoVazio(`linha-${Date.now()}`),
-        produtoId,
-        codigo: String(produto.sku ?? ''),
-        descricao: String(produto.nomeVenda ?? ''),
-        marca: String(produto.marca ?? ''),
-        ncm: String(produto.ncm ?? ''),
-        unidade: String(produto.unidade ?? 'UN'),
-        multiploVenda: Number(produto.multiploVenda ?? 1),
-        permiteVendaFracionada: Boolean(produto.permiteVendaFracionada),
-        miniatura: typeof produto.urlFotoMiniatura === 'string' ? produto.urlFotoMiniatura : null,
-        precoUnitario:
-          produto.precoVenda != null && Number.isFinite(Number(produto.precoVenda))
-            ? Number(produto.precoVenda)
-            : 0,
-        estoque: Number(estoque.qtdDisponivel ?? 0),
-      }
+      const novaLinha = await montarLinhaProduto(produtoId)
       setOrcamento((atual) => ({ ...atual, itens: [...atual.itens, novaLinha] }))
       setProdutoId('')
       setProdutosBusca([])
@@ -903,6 +919,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               <Plus className="size-4" />
               Adicionar itens
             </Button>
+            <Button type="button" variant="outline" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
+              <Sparkles className="size-4" />
+              Importar pedido com IA
+            </Button>
             <Button type="button" variant="outline" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
               <Percent className="size-4" />
               Aplicar descontos
@@ -1305,6 +1325,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           </div>
         </div>
       ) : null}
+      <ModalImportarPedidoIa
+        aberto={modalIaAberto}
+        aoFechar={() => setModalIaAberto(false)}
+        aoAdicionar={adicionarItensImportados}
+      />
       <ModalDescontoOrcamento
         aberto={modalDescontoAberto}
         itens={orcamento.itens}

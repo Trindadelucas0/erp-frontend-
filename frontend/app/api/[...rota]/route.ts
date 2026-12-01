@@ -25,6 +25,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
+import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -758,6 +759,16 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
       return erro('Rota WMS não encontrada.', 404)
     } catch (falha) {
       if (falha instanceof ErroWms) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  if (caminho === 'ia/orcamento' && req.method === 'POST') {
+    try {
+      const anexos = Array.isArray(corpo.anexos) ? (corpo.anexos as AnexoPedido[]) : []
+      return json(await interpretarPedido(String(corpo.texto ?? ''), anexos))
+    } catch (falha) {
+      if (falha instanceof ErroIa) return erro(falha.message, falha.status)
       throw falha
     }
   }
