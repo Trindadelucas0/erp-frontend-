@@ -329,7 +329,8 @@ function calcularPendencias(banco: Banco) {
     descricao: string
     href: string
   }> = []
-  const em7Dias = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  const daqui7 = new Date(Date.now() + 7 * 86400000)
+  const em7Dias = `${daqui7.getFullYear()}-${String(daqui7.getMonth() + 1).padStart(2, '0')}-${String(daqui7.getDate()).padStart(2, '0')}`
   const blocos: Array<[string, string, string]> = [
     ['contasAPagar', 'conta_pagar', '/contas-a-pagar'],
     ['contasAReceber', 'conta_receber', '/contas-a-receber'],
@@ -857,6 +858,8 @@ async function crud(
       return json({ [recurso.plural]: limpar(lista), total })
     }
     const item = itens.find((i) => i.id === id)
+    // Sub-rota de consulta ainda não implementada (ex.: /pedidos-compra/fornecedor/:id/contexto): vazio, não erro.
+    if (!item && acao) return json(vazio(resto))
     if (!item) return erro('Registro não encontrado', 404)
     if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(item) })
     return json({ [recurso.singular]: limpar(item) })

@@ -274,6 +274,8 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
 export function listarComoUsuarios(banco: Banco) {
   const cargos = colecao(banco, 'cargos')
   const empresas = colecao(banco, 'empresas')
+  const d = new Date()
+  const hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return colecao(banco, 'funcionarios')
     .filter((f) => (f.acesso as AcessoPessoa | undefined)?.habilitado)
     .map((f) => {
@@ -283,7 +285,7 @@ export function listarComoUsuarios(banco: Banco) {
         name: f.nome,
         email: f.email ?? '',
         cargo: cargo?.nome ?? f.cargo ?? null,
-        active: f.ativo !== false && !(f.dataDesligamento && String(f.dataDesligamento) <= new Date().toISOString().slice(0, 10)),
+        active: f.ativo !== false && !(f.dataDesligamento && String(f.dataDesligamento) <= hoje),
         roles: cargo ? [{ role: { id: cargo.id, name: cargo.nome } }] : [],
         companies: ((f.empresaIds as string[] | undefined) ?? []).map((id) => ({
           company: { id, name: empresas.find((e) => e.id === id)?.name ?? id },
