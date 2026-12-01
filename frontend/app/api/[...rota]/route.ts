@@ -54,6 +54,7 @@ import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/serv
 import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
+import { ErroCompras, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -627,6 +628,36 @@ async function rotaEspecial(
     } catch (falha) {
       if (falha instanceof ErroDevolucao) return erro(falha.message, falha.status)
       throw falha
+    }
+  }
+
+  // Pedido de compra: a aprovação confere o limite de compras do mês e a alçada.
+  if (segmentos[0] === 'pedidos-compra' && segmentos[1] && !['pendencias-fornecedor', 'creditos-fornecedor'].includes(segmentos[1])) {
+    const aprovar = metodo === 'POST' && segmentos[2] === 'aprovar'
+    const mudaStatus = (metodo === 'PUT' || metodo === 'PATCH') && !segmentos[2] && typeof corpo.status === 'string'
+    if (aprovar || mudaStatus) {
+      const resultado = await alterarBanco((banco) => {
+        const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === segmentos[1])
+        if (!pedido) return { erro: 'Pedido de compra não encontrado.', status: 404 }
+        const comprometia = ['aprovado', 'enviado', 'parcial', 'recebido'].includes(String(pedido.status))
+        const passaAComprometer = aprovar || ['aprovado', 'enviado', 'parcial', 'recebido'].includes(String(corpo.status))
+        if (comprometia || !passaAComprometer) return { seguir: true }
+        if (aprovar && ['cancelado', 'recebido'].includes(String(pedido.status))) return { erro: `Pedido nº ${pedido.numero} está ${pedido.status}.`, status: 409 }
+        // Confere com o valor que vai ficar (no PUT, o corpo pode trazer itens/totais novos).
+        const conferencia = conferirAprovacaoPedido(banco, aprovar ? pedido : { ...pedido, ...corpo }, montarPerfilPessoa(banco, usuario).ehAdmin)
+        if (conferencia.erro) return { erro: conferencia.erro, status: conferencia.status ?? 409 }
+        if (!aprovar) {
+          corpo.aprovadoEm = new Date().toISOString()
+          return { seguir: true }
+        }
+        pedido.status = 'aprovado'
+        pedido.aprovadoEm = new Date().toISOString()
+        pedido.aprovadoPor = String(usuario.nome ?? '')
+        pedido.updatedAt = pedido.aprovadoEm
+        return { pedido: limpar(pedido), avisoLimite: conferencia.aviso ?? null }
+      })
+      if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+      if ('pedido' in resultado) return json({ ...resultado.pedido, pedido: resultado.pedido, avisoLimite: resultado.avisoLimite, ok: true })
     }
   }
 
@@ -1237,6 +1268,21 @@ async function rotear(
 
   const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
+
+  // Configurações › Compras: limite e metas de compras.
+  if (segmentos[0] === 'configuracoes-compras') {
+    try {
+      const params = req.nextUrl.searchParams
+      const resposta =
+        req.method === 'GET'
+          ? tratarConfigCompras(await lerBanco(), req.method, segmentos, params, corpo)
+          : await alterarBanco((b) => tratarConfigCompras(b, req.method, segmentos, params, corpo))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroCompras) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
 
   // Sugestão de compras: calcula (só leitura) e gera o pedido de compra em rascunho.
   if (segmentos[0] === 'sugestao-compras') {

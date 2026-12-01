@@ -40,6 +40,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   'notas-fiscais': { telasGravar: TELAS_NOTAS, telasLer: TELAS_NOTAS },
   'pedidos-compra': { modulo: 'compras' },
   'sugestao-compras': { telasGravar: ['sugestao-compras'], telasLer: ['sugestao-compras'] },
+  // Ler (limite e acompanhamento) é livre para quem está logado; gravar é de configurações.
+  'configuracoes-compras': { modulo: 'configuracoes' },
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
   'estrutura-wms': { modulo: 'estoque' },

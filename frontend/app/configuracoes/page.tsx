@@ -17,6 +17,7 @@ import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
 import { PainelNcm } from '@/components/configuracoes/painel-ncm'
+import { PainelCompras, type SecaoCompras } from '@/components/configuracoes/painel-compras'
 import { PainelTiposVeiculo } from '@/components/configuracoes/painel-tipos-veiculo'
 import { PainelFrete } from '@/components/configuracoes/painel-frete'
 import { ConteudoDaPaginaCfops } from '@/app/cfops/conteudo-pagina-cfops'
@@ -47,7 +48,7 @@ import {
 } from '@/lib/atalhos/interpretar-tecla'
 import type { AtalhoConfigurado, ChaveDaAcao } from '@/lib/atalhos/tipos'
 
-type AbaConfig = 'geral' | 'vendas' | 'logistica' | 'financeiro' | 'fiscal' | 'integracoes'
+type AbaConfig = 'geral' | 'vendas' | 'compras' | 'logistica' | 'financeiro' | 'fiscal' | 'integracoes'
 type SecaoGeral = 'atalhos'
 type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
@@ -67,6 +68,11 @@ const ABAS_FISCAL = [
   { id: 'cfop', rotulo: 'CFOP' },
   { id: 'regras', rotulo: 'Regras Fiscais' },
   { id: 'ncm', rotulo: 'NCM' },
+]
+
+const ABAS_COMPRAS = [
+  { id: 'limites', rotulo: 'Limite de compras' },
+  { id: 'metas', rotulo: 'Metas de compras' },
 ]
 
 const ABAS_FINANCEIRO = [
@@ -432,6 +438,8 @@ function ConteudoDaPaginaDeConfiguracoes() {
     temAcessoConfiguracoes &&
     (ehAdmin || podeFinanceiro) && usuarioTemAbaConfig(perfil, 'financeiro:boleto')
   const podeIntegracoes = podeAssinatura || podeBuscadorNf || podeBoleto
+  // Compras (limite e metas): vê quem acessa configurações; altera quem pode editar configurações.
+  const podeCompras = temAcessoConfiguracoes && usuarioTemAbaConfig(perfil, 'compras:limites')
   const podeVendasParam =
     temAcessoConfiguracoes &&
     ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:parametrizacao')
@@ -444,6 +452,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
     if (podeVendasParam) {
       lista.push({ id: 'vendas', rotulo: 'Vendas' })
     }
+    if (podeCompras) lista.push({ id: 'compras', rotulo: 'Compras' })
     if (podeLogistica) lista.push({ id: 'logistica', rotulo: 'Logística' })
     if (podeFinanceiroAba) lista.push({ id: 'financeiro', rotulo: 'Financeiro' })
     if (podeFiscal) lista.push({ id: 'fiscal', rotulo: 'Fiscal' })
@@ -454,6 +463,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
     podeIntegracoes,
     podeAtalhos,
     podeVendasParam,
+    podeCompras,
     podeLogistica,
     podeFinanceiroAba,
     podeFiscal,
@@ -572,6 +582,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
     params.set('aba', id)
     if (id === 'geral' && secaoGeral) params.set('secao', secaoGeral)
     if (id === 'fiscal' && secaoFiscal) params.set('secao', secaoFiscal)
+    if (id === 'compras') params.set('secao', secaoCompras)
     if (id === 'integracoes') params.set('secao', secaoIntegracoes)
     if (id === 'financeiro') params.set('secao', secaoFinanceiro)
     if (id === 'logistica' && secaoLogistica) params.set('secao', secaoLogistica)
@@ -585,6 +596,8 @@ function ConteudoDaPaginaDeConfiguracoes() {
   function mudarSecaoFiscal(id: string) {
     router.replace(`/configuracoes?aba=fiscal&secao=${id}`)
   }
+
+  const secaoCompras: SecaoCompras = abaAtiva === 'compras' && secaoParam === 'metas' ? 'metas' : 'limites'
 
   function mudarSecaoFinanceiro(id: string) {
     router.replace(`/configuracoes?aba=financeiro&secao=${id}`)
@@ -651,6 +664,13 @@ function ConteudoDaPaginaDeConfiguracoes() {
           {secaoFinanceiro === 'adquirentes' && <PainelAdquirentes />}
           {secaoFinanceiro === 'cartoes' && <PainelCartoesPagamento />}
           {secaoFinanceiro === 'contas' && podeContas && <ConteudoContas />}
+        </div>
+      )}
+
+      {abaAtiva === 'compras' && podeCompras && (
+        <div className="space-y-4">
+          <Abas abas={ABAS_COMPRAS} abaAtiva={secaoCompras} aoMudar={(id) => router.replace(`/configuracoes?aba=compras&secao=${id}`)} />
+          <PainelCompras key={secaoCompras} secao={secaoCompras} podeAlterar={ehAdmin || podeEditarConfiguracoes} />
         </div>
       )}
 

@@ -5,7 +5,7 @@
  * cada produto, conforme os filtros. Do resultado, gera o pedido de compra em rascunho.
  * Regras do cálculo em lib/sugestao-compras.ts.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Abas } from '@/components/ui/abas'
@@ -175,6 +175,14 @@ function Conteudo() {
   const [gerando, setGerando] = useState(false)
   const [pedidoGerado, setPedidoGerado] = useState<{ id: string; numero: number; itens: number; total: number; fornecedor: string } | null>(null)
   const [erroPedido, setErroPedido] = useState('')
+  // Saldo do limite de compras do mês (Configurações › Compras).
+  const [limiteMes, setLimiteMes] = useState<{ limite: number | null; comprometido: number; saldo: number | null } | null>(null)
+  useEffect(() => {
+    clienteHttp
+      .get<{ geral: { limite: number | null; comprometido: number; saldo: number | null } }>('/configuracoes-compras/acompanhamento')
+      .then(({ data }) => setLimiteMes(data.geral))
+      .catch(() => setLimiteMes(null))
+  }, [pedidoGerado])
 
   const hoje = useMemo(() => new Date(), [])
   const dias = useMemo(() => diasUteisDoMes(hoje), [hoje])
@@ -575,6 +583,15 @@ function Conteudo() {
                 </BotaoPrimario>
               </div>
               {!podeGerarPedido && <p className="text-sm text-destructive">Sem permissão para criar pedido de compra (Compras: criar).</p>}
+              {limiteMes && limiteMes.limite != null && (
+                <p className={cn('text-sm', totalSelecionado > (limiteMes.saldo ?? 0) ? 'font-semibold text-destructive' : 'text-muted-foreground')}>
+                  Limite de compras do mês: {formatarMoeda(limiteMes.limite)} · já comprometido {formatarMoeda(limiteMes.comprometido)} · saldo{' '}
+                  {formatarMoeda(limiteMes.saldo ?? 0)}
+                  {totalSelecionado > (limiteMes.saldo ?? 0)
+                    ? ` — a seleção (${formatarMoeda(totalSelecionado)}) passa do saldo; a aprovação do pedido vai conferir.`
+                    : ''}
+                </p>
+              )}
               {deOutroFornecedor.length > 0 && (
                 <p className="text-sm text-amber-700">
                   Atenção: {deOutroFornecedor.length} item(ns) marcado(s) têm outro fornecedor principal no cadastro ({deOutroFornecedor.map((i) => i.nome).slice(0, 3).join(', ')}
