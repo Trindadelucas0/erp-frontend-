@@ -11,7 +11,8 @@
  *     (pedidos de compra enviados/aprovados/parciais ainda não recebidos).
  *  6. Alvo conforme o "tipo de sugestão" (média, mínimo, máximo…); sugestão = alvo − projetado
  *     (nunca negativa), arredondada para cima no múltiplo de compra.
- * Também calcula cobertura em dias, curva ABC (faturamento do período) e risco de ruptura.
+ * Também calcula cobertura em dias, curva ABCD (faturamento do período; D = não vendeu) e
+ * risco de ruptura.
  */
 
 export const TIPOS_SUGESTAO = [
@@ -25,6 +26,45 @@ export const TIPOS_SUGESTAO = [
 ] as const
 
 export type TipoSugestao = (typeof TIPOS_SUGESTAO)[number]['valor']
+
+/** Ordem dos itens no resultado (dentro de cada grupo do agrupador). */
+export const ORDENACOES_SUGESTAO = [
+  { valor: 'nome', rotulo: 'Nome do produto' },
+  { valor: 'curva', rotulo: 'Curva ABCD' },
+  { valor: 'valor', rotulo: 'Valor da sugestão' },
+  { valor: 'codigo_original', rotulo: 'Código original' },
+  { valor: 'codigo_produto', rotulo: 'Código do produto' },
+] as const
+
+export type OrdenacaoSugestao = (typeof ORDENACOES_SUGESTAO)[number]['valor']
+
+export type CurvaAbcd = 'A' | 'B' | 'C' | 'D'
+
+type ItemOrdenavel = { grupo: string; nome: string; sku: string; codigoOriginal: string; curva: CurvaAbcd; ruptura: boolean; valorSugestao: number }
+
+const PESO_CURVA: Record<CurvaAbcd, number> = { A: 0, B: 1, C: 2, D: 3 }
+const textoCompara = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true })
+
+/** Ordena o resultado: primeiro pelo grupo, depois pela ordenação escolhida (desempate pelo nome). */
+export function ordenarItens<T extends ItemOrdenavel>(itens: T[], ordenacao: OrdenacaoSugestao): T[] {
+  const criterio = (a: T, b: T): number => {
+    switch (ordenacao) {
+      case 'nome':
+        return 0
+      case 'valor':
+        return b.valorSugestao - a.valorSugestao
+      case 'codigo_original':
+        // Sem código original vai para o fim.
+        return (a.codigoOriginal ? 0 : 1) - (b.codigoOriginal ? 0 : 1) || textoCompara(a.codigoOriginal, b.codigoOriginal)
+      case 'codigo_produto':
+        return textoCompara(a.sku, b.sku)
+      case 'curva':
+      default:
+        return PESO_CURVA[a.curva] - PESO_CURVA[b.curva] || Number(b.ruptura) - Number(a.ruptura) || b.valorSugestao - a.valorSugestao
+    }
+  }
+  return [...itens].sort((a, b) => textoCompara(a.grupo, b.grupo) || criterio(a, b) || textoCompara(a.nome, b.nome))
+}
 
 /** Tipos que dependem de estoque mínimo/máximo no cadastro do produto. */
 export const TIPOS_COM_MINIMO = new Set<TipoSugestao>(['media_ou_minimo_maior', 'minimo', 'maximo_se_abaixo_minimo'])
@@ -48,6 +88,7 @@ export type FiltrosSugestao = {
   somenteComVendas: boolean
   somenteComMinimo: boolean
   agrupador: 'nenhum' | 'marca' | 'fornecedor'
+  ordenacao: OrdenacaoSugestao
   selecaoMeses: 'sequenciais' | 'manuais'
   /** Meses sequenciais: quantos meses fechados entram na média (o mês atual não entra). */
   quantidadeMeses: number
@@ -72,6 +113,7 @@ export const FILTROS_PADRAO: FiltrosSugestao = {
   somenteComVendas: false,
   somenteComMinimo: false,
   agrupador: 'marca',
+  ordenacao: 'curva',
   selecaoMeses: 'sequenciais',
   quantidadeMeses: 3,
   mesesManuais: [],
@@ -223,15 +265,18 @@ export function calcularProduto(
   }
 }
 
-/** Curva ABC pelo faturamento: A até 80% acumulado, B até 95%, C o resto. */
-export function curvaAbc(faturamentoPorId: Record<string, number>): Record<string, 'A' | 'B' | 'C'> {
+/**
+ * Curva ABCD pelo faturamento do período: A até 80% acumulado, B até 95%, C o resto que
+ * vendeu; D = não vendeu no período (produto parado).
+ */
+export function curvaAbc(faturamentoPorId: Record<string, number>): Record<string, CurvaAbcd> {
   const ordenados = Object.entries(faturamentoPorId).sort((a, b) => b[1] - a[1])
-  const total = ordenados.reduce((s, [, v]) => s + v, 0)
-  const curva: Record<string, 'A' | 'B' | 'C'> = {}
+  const total = ordenados.reduce((s, [, v]) => s + Math.max(0, v), 0)
+  const curva: Record<string, CurvaAbcd> = {}
   let acumulado = 0
   for (const [id, valor] of ordenados) {
     if (total <= 0 || valor <= 0) {
-      curva[id] = 'C'
+      curva[id] = 'D'
       continue
     }
     const antes = acumulado / total

@@ -21,6 +21,7 @@ import { formatarMoeda } from '@/lib/rh/folha'
 import { cn } from '@/lib/utils'
 import {
   FILTROS_PADRAO,
+  ORDENACOES_SUGESTAO,
   TIPOS_COM_MAXIMO,
   TIPOS_COM_MINIMO,
   TIPOS_SUGESTAO,
@@ -28,7 +29,9 @@ import {
   rotuloMes,
   ultimosMesesFechados,
   validarFiltros,
+  type CurvaAbcd,
   type FiltrosSugestao,
+  type OrdenacaoSugestao,
   type TipoSugestao,
 } from '@/lib/sugestao-compras'
 
@@ -43,7 +46,8 @@ type Linha = {
   unidade: string
   fornecedorId: string | null
   fornecedorNome: string
-  curva: 'A' | 'B' | 'C'
+  codigoOriginal: string
+  curva: CurvaAbcd
   vendasPorMes: Record<string, number>
   vendidoMesAtual: number
   mediaMensal: number
@@ -247,9 +251,9 @@ function Conteudo() {
   function exportarCsv() {
     if (!resultado) return
     const meses = resultado.meses
-    const cabecalho = ['SKU', 'Produto', 'Marca', 'Fornecedor', 'Curva', ...meses.map(rotuloMes), 'Média/mês', 'Disponível', 'A receber', 'Mínimo', 'Máximo', 'Prazo (dias)', 'Cobertura (dias)', 'Sugerido', 'Comprar', 'Custo', 'Valor']
+    const cabecalho = ['SKU', 'Código original', 'Produto', 'Marca', 'Fornecedor', 'Curva', ...meses.map(rotuloMes), 'Média/mês', 'Disponível', 'A receber', 'Mínimo', 'Máximo', 'Prazo (dias)', 'Cobertura (dias)', 'Sugerido', 'Comprar', 'Custo', 'Valor']
     const linhas = itens.map((i) => [
-      i.sku, i.nome, i.marca, i.fornecedorNome, i.curva, ...meses.map((m) => i.vendasPorMes[m] ?? 0), i.mediaMensal, i.disponivel, i.aReceber,
+      i.sku, i.codigoOriginal, i.nome, i.marca, i.fornecedorNome, i.curva, ...meses.map((m) => i.vendasPorMes[m] ?? 0), i.mediaMensal, i.disponivel, i.aReceber,
       i.estoqueMinimo ?? '', i.estoqueMaximo ?? '', i.diasEntrega, i.coberturaDias ?? '', i.sugestao, qtdDe(i.produtoId), i.custo, Math.round(qtdDe(i.produtoId) * i.custo * 100) / 100,
     ])
     const csv = [cabecalho, ...linhas].map((l) => l.map((c) => `"${String(c).replace(/"/g, '""').replace('.', ',')}"`).join(';')).join('\r\n')
@@ -342,6 +346,19 @@ function Conteudo() {
                   <option value="marca">Marca</option>
                   <option value="fornecedor">Fornecedor principal</option>
                 </select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="ordenacao" className="text-sm font-medium">
+                  Ordenação
+                </label>
+                <select id="ordenacao" name="ordenacao" value={filtros.ordenacao} onChange={(e) => mudar({ ordenacao: e.target.value as OrdenacaoSugestao })} className={classesCampo}>
+                  {ORDENACOES_SUGESTAO.map((o) => (
+                    <option key={o.valor} value={o.valor}>
+                      {o.rotulo}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">Dentro de cada grupo do agrupador. Curva D = não vendeu no período.</p>
               </div>
               <div className="space-y-1.5">
                 <p className="text-sm font-medium">Empresa</p>
@@ -621,6 +638,7 @@ function GrupoLinhas({
             <span className="font-medium">{i.nome}</span>
             <span className="block text-xs text-muted-foreground">
               {i.sku} · {i.marca || 'sem marca'} · {i.fornecedorNome || 'sem fornecedor'}
+              {i.codigoOriginal ? ` · cód. original ${i.codigoOriginal}` : ''}
             </span>
             {i.ruptura && <span className="block text-xs font-semibold text-destructive">RUPTURA: sem estoque disponível</span>}
             <span className="block text-xs text-muted-foreground">{i.motivo}</span>

@@ -5,6 +5,7 @@ import {
   calcularProduto,
   curvaAbc,
   diasUteisDoMes,
+  ordenarItens,
   ultimosMesesFechados,
   validarFiltros,
   type EntradaProduto,
@@ -92,10 +93,20 @@ describe('arredondamento e curva', () => {
     expect(arredondarCompra(2.25, 0.5, true)).toBe(2.5)
     expect(arredondarCompra(-3, 1, false)).toBe(0)
   })
-  it('curva ABC pelo faturamento (o item que cruza 80% ainda é A)', () => {
+  it('curva ABCD pelo faturamento (o item que cruza 80% ainda é A; D = não vendeu)', () => {
     // acumulado antes de cada um: a 0%, b 70%, c 90%, d 96%
-    const c = curvaAbc({ a: 700, b: 200, c: 60, d: 40, e: 0 })
-    expect(c).toEqual({ a: 'A', b: 'A', c: 'B', d: 'C', e: 'C' })
+    const c = curvaAbc({ a: 700, b: 200, c: 60, d: 40, e: 0, f: -5 })
+    expect(c).toEqual({ a: 'A', b: 'A', c: 'B', d: 'C', e: 'D', f: 'D' })
+  })
+  it('ordenação dentro do grupo', () => {
+    const item = (nome: string, sku: string, codigoOriginal: string, curva: 'A' | 'B' | 'C' | 'D', valorSugestao: number, grupo = 'G') => ({ nome, sku, codigoOriginal, curva, valorSugestao, grupo, ruptura: false })
+    const itens = [item('Martelo', '000003', 'F-300', 'C', 50), item('Alicate', '000010', '', 'A', 10), item('Broca', '000002', 'F-100', 'D', 90), item('Zarcão', '000001', 'F-200', 'B', 0, 'A-grupo')]
+    const nomes = (o: Parameters<typeof ordenarItens>[1]) => ordenarItens(itens, o).map((i) => i.nome)
+    expect(nomes('nome')).toEqual(['Zarcão', 'Alicate', 'Broca', 'Martelo'])
+    expect(nomes('curva')).toEqual(['Zarcão', 'Alicate', 'Martelo', 'Broca'])
+    expect(nomes('valor')).toEqual(['Zarcão', 'Broca', 'Martelo', 'Alicate'])
+    expect(nomes('codigo_original')).toEqual(['Zarcão', 'Broca', 'Martelo', 'Alicate'])
+    expect(nomes('codigo_produto')).toEqual(['Zarcão', 'Broca', 'Martelo', 'Alicate'])
   })
   it('valida os filtros', () => {
     expect(validarFiltros({ ...FILTROS_PADRAO, diasCicloCompra: 0 })).toMatch(/ciclo/)

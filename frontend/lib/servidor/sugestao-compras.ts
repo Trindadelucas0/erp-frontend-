@@ -11,9 +11,12 @@ import {
   curvaAbc,
   diasUteisDoMes,
   mesAtual,
+  ordenarItens,
   ultimosMesesFechados,
   validarFiltros,
+  ORDENACOES_SUGESTAO,
   type CalculoProduto,
+  type CurvaAbcd,
   type FiltrosSugestao,
 } from '@/lib/sugestao-compras'
 import { produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -41,7 +44,9 @@ export type LinhaSugestao = CalculoProduto & {
   unidade: string
   fornecedorId: string | null
   fornecedorNome: string
-  curva: 'A' | 'B' | 'C'
+  /** Código do produto no fornecedor principal. */
+  codigoOriginal: string
+  curva: CurvaAbcd
   vendasPorMes: Record<string, number>
   vendidoMesAtual: number
   disponivel: number
@@ -67,6 +72,7 @@ function normalizarFiltros(corpo: Record<string, unknown>): FiltrosSugestao {
     quantidadeMeses: Math.round(num(f.quantidadeMeses)),
     produtoIds: Array.isArray(f.produtoIds) ? f.produtoIds.map(String) : [],
     marcas: Array.isArray(f.marcas) ? f.marcas.map(String) : [],
+    ordenacao: ORDENACOES_SUGESTAO.some((o) => o.valor === f.ordenacao) ? f.ordenacao : FILTROS_PADRAO.ordenacao,
     mesesManuais: Array.isArray(f.mesesManuais) ? f.mesesManuais.map(String).filter((m) => /^\d{4}-\d{2}$/.test(m)) : [],
   }
 }
@@ -201,7 +207,8 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
       unidade: String(p.unidade ?? 'UN'),
       fornecedorId: principal ? String(principal.fornecedorPessoaId) : null,
       fornecedorNome,
-      curva: curva[id] ?? 'C',
+      codigoOriginal: String(principal?.codigoFornecedor ?? ''),
+      curva: curva[id] ?? 'D',
       vendasPorMes: Object.fromEntries(meses.map((m) => [m, Math.round((vendasPorMes[m] ?? 0) * 1000) / 1000])),
       vendidoMesAtual: vendasPorMes[mesAtual(hoje)] ?? 0,
       disponivel,
@@ -216,19 +223,11 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
       grupo: filtros.agrupador === 'marca' ? marca || 'Sem marca' : filtros.agrupador === 'fornecedor' ? fornecedorNome || 'Sem fornecedor' : '',
     })
   }
-  // Ordem: grupo, curva (A primeiro), ruptura primeiro, maior valor sugerido.
-  const pesoCurva = { A: 0, B: 1, C: 2 }
-  itens.sort(
-    (a, b) =>
-      a.grupo.localeCompare(b.grupo, 'pt-BR') ||
-      pesoCurva[a.curva] - pesoCurva[b.curva] ||
-      Number(b.ruptura) - Number(a.ruptura) ||
-      b.valorSugestao - a.valorSugestao ||
-      a.nome.localeCompare(b.nome, 'pt-BR')
-  )
-  const comSugestao = itens.filter((i) => i.sugestao > 0)
+  // Ordem: grupo do agrupador e, dentro dele, a ordenação escolhida.
+  const ordenados = ordenarItens(itens, filtros.ordenacao)
+  const comSugestao = ordenados.filter((i) => i.sugestao > 0)
   return {
-    itens,
+    itens: ordenados,
     meses,
     mesCorrente,
     diasUteis,
