@@ -63,7 +63,7 @@ function ConteudoLista() {
   }, [carregar])
 
   async function guardar(item: RequisicaoWms) {
-    if (!podeIniciarGuardar(item)) return
+    if (!podeIniciarGuardar(item) || item.bloqueadoParaId === perfil?.usuario.id) return
     setOcupadoId(item.id)
     setErro('')
     try {
@@ -157,7 +157,8 @@ function ConteudoLista() {
               ) : (
                 itens.map((item) => {
                   const status = statusUiArmazenagem(item)
-                  const pode = podeIniciarGuardar(item)
+                  const bloqueado = !!item.bloqueadoParaId && item.bloqueadoParaId === perfil?.usuario.id
+                  const pode = podeIniciarGuardar(item) && !bloqueado
                   const nf = rotuloNfDaRequisicao(item.nfeRecebidaChave)
                   return (
                     <tr key={item.id} className="border-b border-border">
@@ -166,7 +167,11 @@ function ConteudoLista() {
                         <p className="text-xs text-muted-foreground">
                           {item.produtoSku || '—'}
                           {nf ? ` · ${nf}` : ''}
+                          {item.devolucaoNumero ? ` · Devolução nº ${item.devolucaoNumero}` : ''}
                         </p>
+                        {bloqueado && (
+                          <p className="text-xs text-destructive">Você deu a baixa desta devolução: outra pessoa precisa guardar.</p>
+                        )}
                       </td>
                         <td className="px-2 py-2">
                           {item.quantidade ?? '—'} {item.produtoUnidade ?? ''}

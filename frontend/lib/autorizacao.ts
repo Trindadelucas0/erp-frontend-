@@ -93,6 +93,10 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
     if (recurso === 'receber-pagamento') {
       return perfil.permissoes.includes('vendas:create') ? '' : 'Sem permissão para esta ação (vendas:create).'
     }
+    // Conferência e baixa da devolução são da logística (tela Confirmar devolução).
+    if (recurso === 'devolucoes-venda' && ['bipar', 'qualidade', 'receber'].includes(segmentos[2] ?? '')) {
+      return temTela(perfil, ['confirmar-devolucao']) ? '' : 'Sem acesso à tela Confirmar devolução.'
+    }
     if (recurso === 'pedidos-venda' && segmentos[2] === 'saida-estoque') {
       return perfil.permissoes.includes('estoque:edit') || perfil.permissoes.includes('vendas:edit') || temTela(perfil, ['entregas'])
         ? ''
@@ -120,13 +124,15 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
 
 /**
  * Ações que pedem a senha de quem faz (cabeçalho X-Confirmacao-Senha), até para o Administrador:
- * cancelar nota fiscal, registrar devolução, estornar baixa e excluir conta a pagar/receber.
+ * cancelar nota fiscal, registrar devolução, dar baixa na devolução (logística), estornar baixa
+ * e excluir conta a pagar/receber.
  * Devolve a descrição da ação, ou '' quando não precisa.
  */
 export function exigeConfirmacaoSenha(metodo: string, segmentos: string[]): string {
   const [recurso, id, acao, extra] = segmentos
   if (metodo === 'POST' && recurso === 'notas-fiscais' && id && acao === 'cancelar' && !extra) return 'cancelar a nota fiscal'
   if (metodo === 'POST' && recurso === 'devolucoes-venda' && !id) return 'registrar a devolução'
+  if (metodo === 'POST' && recurso === 'devolucoes-venda' && id && acao === 'receber' && !extra) return 'dar baixa na devolução'
   if (
     metodo === 'POST' &&
     (recurso === 'contas-a-pagar' || recurso === 'contas-a-receber') &&

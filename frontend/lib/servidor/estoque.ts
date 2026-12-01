@@ -125,7 +125,7 @@ export function movimentar(
 export function itensQueSaem(banco: Banco, pedido: Registro): Record<string, unknown>[] {
   const devolvido = new Map<string, number>()
   for (const d of colecao(banco, 'devolucoesVenda')) {
-    if (d.pedidoId !== pedido.id) continue
+    if (d.pedidoId !== pedido.id || d.status === 'cancelada') continue
     for (const i of (d.itens as { itemId: string; quantidade: number }[] | undefined) ?? []) {
       devolvido.set(i.itemId, (devolvido.get(i.itemId) ?? 0) + (Number(i.quantidade) || 0))
     }

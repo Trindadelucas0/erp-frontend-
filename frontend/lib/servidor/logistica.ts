@@ -29,6 +29,8 @@ import {
   type FuncaoLogistica,
 } from '@/lib/logistica'
 import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
+import { aoGuardarDevolucao } from '@/lib/servidor/devolucoes'
+import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export class ErroLogistica extends Error {
@@ -132,6 +134,8 @@ function paraTela(banco: Banco, r: Registro) {
     passosExigidos: passos,
     conferenciaOk: separacao ? qtdOk && (!r.origemCodigo || !!r.conferidoOrigemEm) : outrasOk,
     eventos: r.eventos ?? [],
+    // A foto da conferência de qualidade não vai nas listas (pesa); só a marca de que existe.
+    qualidade: r.qualidade ? { ...(r.qualidade as object), foto: undefined, temFoto: !!(r.qualidade as { foto?: string }).foto } : null,
   }
 }
 
@@ -326,6 +330,13 @@ function acharRequisicao(banco: Banco, id: string) {
   return r
 }
 
+/** Guardar de devolução: quem deu a baixa não pode ser quem guarda. */
+function exigirNaoBloqueado(r: Registro, pessoaId: unknown) {
+  if (r.bloqueadoParaId && pessoaId && r.bloqueadoParaId === pessoaId) {
+    throw new ErroLogistica(`${r.bloqueadoParaNome ?? 'Esta pessoa'} deu a baixa desta devolução e não pode guardar a mesma mercadoria. Outra pessoa precisa guardar.`, 403)
+  }
+}
+
 function exigirResponsavel(r: Registro, usuario: Registro) {
   if (r.responsavelId !== usuario.id) {
     throw new ErroLogistica(`Só o responsável (${r.responsavelNome ?? 'sem responsável'}) pode executar esta requisição.`, 403)
@@ -380,7 +391,14 @@ function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Regis
   const fila = params.get('fila')
   const tipo = params.get('tipo') ?? params.get('tipoOperacao')
   const status = params.get('status')
-  if (fila === 'minha') lista = lista.filter((r) => r.responsavelId === usuario.id)
+  // Minha fila: as minhas e, fora da separação (que é distribuída), as disponíveis sem dono que posso pegar.
+  if (fila === 'minha') {
+    lista = lista.filter(
+      (r) =>
+        r.responsavelId === usuario.id ||
+        (!r.responsavelId && r.tipoOperacao !== 'separacao' && ATIVAS.includes(String(r.status)) && r.bloqueadoParaId !== usuario.id)
+    )
+  }
   if (tipo) lista = lista.filter((r) => r.tipoOperacao === tipo)
   if (status) lista = lista.filter((r) => r.status === status)
   const resumoPorStatus: Record<string, number> = {}
@@ -467,6 +485,7 @@ export function tratarRequisicoes(
     if ('responsavelId' in corpo && (corpo.responsavelId ?? null) !== (r.responsavelId ?? null)) {
       const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === corpo.responsavelId)
       if (corpo.responsavelId && !pessoa) throw new ErroLogistica('Responsável não encontrado.', 404)
+      exigirNaoBloqueado(r, pessoa?.id)
       if (emAndamento) throw new ErroLogistica('Requisição em execução: pause ou cancele antes de trocar o responsável.', 409)
       r.responsavelId = pessoa?.id ?? null
       r.responsavelNome = pessoa?.nome ?? null
@@ -501,6 +520,7 @@ export function tratarRequisicoes(
   switch (acao) {
     case 'iniciar': {
       if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) throw new ErroLogistica('Esta requisição não pode ser iniciada agora.', 409)
+      exigirNaoBloqueado(r, usuario.id)
       if (!r.responsavelId) {
         r.responsavelId = usuario.id
         r.responsavelNome = usuario.nome ?? null
@@ -532,6 +552,9 @@ export function tratarRequisicoes(
     case 'concluir': {
       exigirResponsavel(r, usuario)
       if (r.status !== 'em_execucao') throw new ErroLogistica('Só conclui o que está em execução.', 409)
+      if (r.devolucaoId && !r.qualidade) {
+        throw new ErroLogistica('Mercadoria de devolução: registre a conferência de qualidade (condição e foto) antes de concluir.', 409)
+      }
       if (!paraTela(banco, r).conferenciaOk) {
         throw new ErroLogistica(
           r.tipoOperacao !== 'separacao'
@@ -545,6 +568,7 @@ export function tratarRequisicoes(
       r.concluidoEm = agora()
       evento(r, 'concluir', 'concluida', usuario)
       if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
+      if (r.devolucaoId) aoGuardarDevolucao(banco, r, usuario)
       distribuirSeparacoes(banco)
       break
     }
@@ -571,6 +595,24 @@ export function tratarRequisicoes(
         r.qtdExecutada = qtd
       } else {
         throw new ErroLogistica('Etapa de conferência desconhecida.')
+      }
+      r.updatedAt = agora()
+      break
+    }
+    case 'qualidade': {
+      // Guardar de devolução: quem guarda também confere a condição, com foto.
+      if (!r.devolucaoId) throw new ErroLogistica('Conferência de qualidade é do guardar de devolução.', 400)
+      exigirResponsavel(r, usuario)
+      if (r.status !== 'em_execucao') throw new ErroLogistica('Inicie a requisição antes de conferir a qualidade.', 409)
+      const problema = validarQualidade(corpo)
+      if (problema) throw new ErroLogistica(problema)
+      r.qualidade = {
+        condicao: corpo.condicao,
+        observacao: String(corpo.observacao ?? '').trim(),
+        foto: String(corpo.foto),
+        pessoaId: String(usuario.id),
+        pessoaNome: String(usuario.nome ?? ''),
+        em: agora(),
       }
       r.updatedAt = agora()
       break

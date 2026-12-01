@@ -11,6 +11,7 @@ export const paginasPermitidas = [
   { chave: 'orcamentos', caminho: '/orcamentos', rotulo: 'Orçamentos' },
   { chave: 'pedidos-venda', caminho: '/pedidos-venda', rotulo: 'Pedidos de venda' },
   { chave: 'devolucoes-venda', caminho: '/devolucoes-venda', rotulo: 'Devolução de vendas' },
+  { chave: 'confirmar-devolucao', caminho: '/confirmar-devolucao', rotulo: 'Confirmar devolução' },
   { chave: 'emissao-nf', caminho: '/notas-fiscais/emissao', rotulo: 'Emissão de nota fiscal' },
   { chave: 'nota-manual', caminho: '/notas-fiscais/manual', rotulo: 'Gerar nota manual' },
   { chave: 'apuracao-impostos', caminho: '/notas-fiscais/apuracao', rotulo: 'Apuração de impostos' },

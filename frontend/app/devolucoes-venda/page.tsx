@@ -1,9 +1,10 @@
 'use client'
 
 /**
- * Vendas › Devolução de vendas — busca o pedido pelo cliente, escolhe o que volta e
- * registra. Cada devolução consome o saldo dos itens do pedido (vendeu 3, devolveu 1 →
+ * Vendas › Devolução de vendas — o vendedor busca o pedido pelo cliente, escolhe o que volta e
+ * solicita. Cada devolução consome o saldo dos itens do pedido (vendeu 3, devolveu 1 →
  * sobram 2 para devolver). Frete só volta se marcado (padrão: não devolver).
+ * A logística confere e dá a baixa em Vendas › Confirmar devolução.
  */
 import { FormEvent, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -23,7 +24,9 @@ import {
   freteDisponivel,
   montarDevolucao,
   pedidoTotalmenteDevolvido,
+  ROTULO_STATUS_DEVOLUCAO,
   saldoDosItens,
+  statusDaDevolucao,
   valorUnitarioLiquido,
   type DevolucaoVenda,
   type PedidoParaDevolucao,
@@ -57,6 +60,9 @@ function ConteudoDevolucoes() {
   const [mensagem, setMensagem] = useState('')
   const [avisoNota, setAvisoNota] = useState('')
   const [pedindoSenha, setPedindoSenha] = useState(false)
+  const [cancelando, setCancelando] = useState<DevolucaoVenda | null>(null)
+  const [motivoCancel, setMotivoCancel] = useState('')
+  const [erroCancel, setErroCancel] = useState('')
 
   const documentoDoCliente = useMemo(() => {
     const mapa = new Map<string, string>()
@@ -132,8 +138,10 @@ function ConteudoDevolucoes() {
       setPedindoSenha(false)
       const d = data.devolucao
       setMensagem(
-        `Devolução nº ${d.numero} registrada: ${formatarMoeda(d.total)} do pedido nº ${d.pedidoNumero} (${d.clienteNome}).` +
-          (d.notaFiscal ? ` Nota de entrada nº ${d.notaFiscal.numero} gerada.` : '')
+        statusDaDevolucao(d) === 'solicitada'
+          ? `Solicitação de devolução nº ${d.numero} registrada (${formatarMoeda(d.total)}, pedido nº ${d.pedidoNumero}). O cliente entrega a mercadoria na logística, que confere e dá a baixa em Vendas › Confirmar devolução; a nota de entrada sai na baixa.`
+          : `Devolução nº ${d.numero} registrada: ${formatarMoeda(d.total)} do pedido nº ${d.pedidoNumero} (${d.clienteNome}). O pedido ainda não tinha saído do estoque, então vale na hora.` +
+              (d.notaFiscal ? ` Nota de entrada nº ${d.notaFiscal.numero} gerada.` : '')
       )
       setAvisoNota(d.avisoNota ?? '')
       setPedidoId(null)
@@ -144,6 +152,28 @@ function ConteudoDevolucoes() {
       await devolucoes.recarregar()
     } catch (err) {
       throw new Error(mensagemDeErroApi(err, 'Não foi possível registrar a devolução.'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  function abrirCancelamento(d: DevolucaoVenda) {
+    setCancelando(d)
+    setMotivoCancel('')
+    setErroCancel('')
+  }
+
+  async function confirmarCancelamento() {
+    if (!cancelando) return
+    if (!motivoCancel.trim()) return setErroCancel('Informe o motivo do cancelamento.')
+    setSalvando(true)
+    try {
+      await clienteHttp.post(`/devolucoes-venda/${cancelando.id}/cancelar`, { motivo: motivoCancel.trim() })
+      setMensagem(`Solicitação de devolução nº ${cancelando.numero} cancelada.`)
+      setCancelando(null)
+      await devolucoes.recarregar()
+    } catch (err) {
+      setErroCancel(mensagemDeErroApi(err, 'Não foi possível cancelar.'))
     } finally {
       setSalvando(false)
     }
@@ -169,7 +199,7 @@ function ConteudoDevolucoes() {
         largura="lg"
       >
         <ConfirmacaoComSenha
-          mensagem="A devolução não se desfaz: gera a nota de entrada, volta o estoque e mexe no financeiro. Digite sua senha para confirmar."
+          mensagem="Registra a solicitação de devolução em seu nome. Se a mercadoria já saiu, o cliente entrega na logística, que confere e dá a baixa (é aí que saem a nota, o estoque e o financeiro). Se o pedido ainda não saiu, a devolução vale na hora. Digite sua senha para confirmar."
           onConfirmar={registrarComSenha}
           onCancelar={() => setPedindoSenha(false)}
           carregandoExterno={salvando}
@@ -395,6 +425,43 @@ function ConteudoDevolucoes() {
         </CardPadrao>
       )}
 
+      <Modal
+        aberto={!!cancelando}
+        aoFechar={() => !salvando && setCancelando(null)}
+        titulo={cancelando ? `Cancelar a solicitação nº ${cancelando.numero}` : 'Cancelar solicitação'}
+        descricao="Só dá para cancelar antes de a logística dar a baixa. O saldo do pedido volta."
+        largura="md"
+        rodape={
+          <>
+            <Button type="button" variant="outline" onClick={() => setCancelando(null)} disabled={salvando}>
+              Voltar
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void confirmarCancelamento()} disabled={salvando}>
+              Cancelar solicitação
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-1.5">
+          {erroCancel && (
+            <p className="text-sm text-destructive" role="alert">
+              {erroCancel}
+            </p>
+          )}
+          <label htmlFor="motivo-cancelar-devolucao" className="text-sm font-medium">
+            Motivo do cancelamento
+          </label>
+          <textarea
+            id="motivo-cancelar-devolucao"
+            name="motivo-cancelar-devolucao"
+            rows={2}
+            value={motivoCancel}
+            onChange={(e) => setMotivoCancel(e.target.value)}
+            className={classesCampo + ' h-auto py-2'}
+          />
+        </div>
+      </Modal>
+
       <CardPadrao titulo="Devoluções registradas">
         {devolucoes.erro && <Aviso tipo="erro" className="mb-3">{devolucoes.erro}</Aviso>}
         <div className="overflow-x-auto rounded-md border border-border">
@@ -409,12 +476,13 @@ function ConteudoDevolucoes() {
                 <Th>Itens devolvidos</Th>
                 <Th className="text-right">Frete</Th>
                 <Th className="text-right">Total</Th>
+                <Th>Situação</Th>
                 <Th>Nota de entrada</Th>
               </tr>
             </thead>
             <tbody>
-              {devolucoes.carregando && <LinhasCarregando colunas={8} />}
-              {!devolucoes.carregando && ordenadas.length === 0 && <LinhaVazia colunas={8}>Nenhuma devolução registrada.</LinhaVazia>}
+              {devolucoes.carregando && <LinhasCarregando colunas={9} />}
+              {!devolucoes.carregando && ordenadas.length === 0 && <LinhaVazia colunas={9}>Nenhuma devolução registrada.</LinhaVazia>}
               {ordenadas.map((d) => (
                 <tr key={d.id} className="border-b border-border align-top last:border-0">
                   <td className="px-2 py-2 font-medium">{d.numero}</td>
@@ -428,8 +496,22 @@ function ConteudoDevolucoes() {
                   <td className="px-2 py-2 text-right tabular-nums">{d.devolveuFrete ? formatarMoeda(d.valorFrete) : '—'}</td>
                   <td className="px-2 py-2 text-right font-medium tabular-nums">{formatarMoeda(d.total)}</td>
                   <td className="px-2 py-2">
+                    <span className={statusDaDevolucao(d) === 'solicitada' ? 'text-amber-700' : statusDaDevolucao(d) === 'cancelada' ? 'text-muted-foreground' : ''}>
+                      {ROTULO_STATUS_DEVOLUCAO[statusDaDevolucao(d)]}
+                    </span>
+                    {d.recebimento && <span className="block text-xs text-muted-foreground">Baixa: {d.recebimento.pessoaNome}</span>}
+                    {d.motivoCancelamento && <span className="block text-xs text-muted-foreground">Motivo: {d.motivoCancelamento}</span>}
+                    {statusDaDevolucao(d) === 'solicitada' && podeRegistrar && (
+                      <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => abrirCancelamento(d)} aria-label={`Cancelar solicitação da devolução ${d.numero}`}>
+                        Cancelar solicitação
+                      </Button>
+                    )}
+                  </td>
+                  <td className="px-2 py-2">
                     {d.notaFiscal ? (
                       <span>nº {d.notaFiscal.numero}</span>
+                    ) : statusDaDevolucao(d) === 'solicitada' ? (
+                      <span className="text-xs text-muted-foreground">Sai na baixa da logística</span>
                     ) : (
                       <span className="text-xs text-amber-700">{d.avisoNota ? 'Não gerada — ' + d.avisoNota.replace(/^Nota de entrada não gerada: /, '') : '—'}</span>
                     )}

@@ -12,6 +12,7 @@ import {
   BadgeStatusRequisicao,
 } from '@/components/requisicoes-wms/badges-requisicao'
 import { TelaExecucaoRequisicao } from '@/components/requisicoes-wms/tela-execucao-requisicao'
+import { ConferenciaQualidadeForm, RegistroQualidade, type DadosQualidade } from '@/components/compartilhado/conferencia-qualidade'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import {
@@ -71,6 +72,15 @@ function ConteudoExecutar() {
       setErro(extrairMensagemApi(e, 'Conferência recusada.'))
     } finally {
       setOcupado(null)
+    }
+  }
+
+  async function registrarQualidade(dados: DadosQualidade) {
+    try {
+      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(`/requisicoes/${id}/qualidade`, dados)
+      setItem(data.requisicao)
+    } catch (e) {
+      throw new Error(extrairMensagemApi(e, 'Não foi possível registrar a conferência.'))
     }
   }
 
@@ -135,16 +145,36 @@ function ConteudoExecutar() {
           </Link>
         </p>
       ) : (
-        <TelaExecucaoRequisicao
-          item={item}
-          usuarioId={perfil?.usuario.id ?? ''}
-          ocupado={ocupado}
-          erro={erro}
-          onConferir={conferir}
-          onPausar={() => void acao('pausar')}
-          onRetomar={() => void acao('retomar')}
-          onConcluir={() => void acao('concluir')}
-        />
+        <>
+          {item.devolucaoId && (
+            <section className="space-y-2 rounded-lg border-2 border-amber-500/60 bg-card p-4" aria-label="Conferência de qualidade da devolução">
+              <h2 className="font-semibold">Mercadoria de devolução nº {item.devolucaoNumero}</h2>
+              <p className="text-sm text-muted-foreground">
+                Antes de concluir, confira a condição da mercadoria e tire a foto. {item.bloqueadoParaNome ? `Quem deu a baixa (${item.bloqueadoParaNome}) não pode guardar.` : ''}
+              </p>
+              {item.qualidade ? (
+                <RegistroQualidade registro={item.qualidade} />
+              ) : (
+                <ConferenciaQualidadeForm
+                  idBase={`qualidade-req-${item.id}`}
+                  descricao={item.produtoNome ?? 'mercadoria'}
+                  desabilitado={item.status !== 'em_execucao' || item.responsavelId !== perfil?.usuario.id}
+                  aoRegistrar={registrarQualidade}
+                />
+              )}
+            </section>
+          )}
+          <TelaExecucaoRequisicao
+            item={item}
+            usuarioId={perfil?.usuario.id ?? ''}
+            ocupado={ocupado}
+            erro={erro}
+            onConferir={conferir}
+            onPausar={() => void acao('pausar')}
+            onRetomar={() => void acao('retomar')}
+            onConcluir={() => void acao('concluir')}
+          />
+        </>
       )}
     </div>
   )

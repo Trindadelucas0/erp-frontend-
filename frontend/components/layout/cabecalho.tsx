@@ -23,6 +23,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/transportadoras': 'Transportadoras',
   '/funcionarios': 'Funcionários',
   '/devolucoes-venda': 'Devolução de vendas',
+  '/confirmar-devolucao': 'Confirmar devolução',
   '/notas-fiscais/emissao': 'Emissão de nota fiscal',
   '/notas-fiscais/manual': 'Gerar nota manual',
   '/notas-fiscais/apuracao': 'Apuração de impostos',

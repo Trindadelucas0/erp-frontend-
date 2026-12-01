@@ -90,6 +90,12 @@ describe('exigeConfirmacaoSenha', () => {
     expect(exigeConfirmacaoSenha('POST', ['contas-a-receber', 'baixas', 'b1', 'cancelar'])).not.toBe('')
     expect(exigeConfirmacaoSenha('DELETE', ['contas-a-pagar', 'c1'])).not.toBe('')
     expect(exigeConfirmacaoSenha('DELETE', ['contas-a-receber', 'c1'])).not.toBe('')
+    expect(exigeConfirmacaoSenha('POST', ['devolucoes-venda', 'd1', 'receber'])).not.toBe('')
+  })
+
+  it('conferência da devolução é da tela Confirmar devolução', () => {
+    expect(autorizarRota(vendedor, 'POST', ['devolucoes-venda', 'd1', 'bipar'])).not.toBe('')
+    expect(autorizarRota({ ...vendedor, paginas: ['confirmar-devolucao'] }, 'POST', ['devolucoes-venda', 'd1', 'receber'])).toBe('')
   })
 
   it('não pede no resto', () => {

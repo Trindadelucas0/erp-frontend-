@@ -27,10 +27,10 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
-import { gerarNotaDeDevolucao, gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
+import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
-import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, movimentar, saldosDoProduto } from '@/lib/servidor/estoque'
-import { gerarContasDaVenda, lancarDevolucaoNoFinanceiro, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
+import { gerarContasDaVenda, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
@@ -51,7 +51,7 @@ import {
 import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha } from '@/lib/autorizacao'
 import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/servidor/confirmacao-senha'
 import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
-import { montarDevolucao, type DevolucaoVenda, type PedidoParaDevolucao } from '@/lib/devolucoes'
+import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -614,66 +614,18 @@ async function rotaEspecial(
     if (cnpj && mudou(cnpj, existente?.cnpj) && !validarCnpj(cnpj)) return erro('CNPJ inválido: confira os dígitos.', 400)
   }
 
-  // Devolução de vendas: confere o saldo do pedido no servidor; registrada não se altera.
-  if (segmentos[0] === 'devolucoes-venda' && metodo !== 'GET') {
-    if (metodo !== 'POST' || segmentos.length > 1) return erro('Devolução registrada não pode ser alterada nem excluída.', 405)
-    const pedidoId = String(corpo.pedidoId ?? '')
-    const resultado = await alterarBanco((banco) => {
-      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId) as unknown as PedidoParaDevolucao | undefined
-      if (!pedido) return { erro: 'Pedido de venda não encontrado.', status: 404 }
-      const devolucoes = colecao(banco, 'devolucoesVenda') as unknown as DevolucaoVenda[]
-      const calculo = montarDevolucao(pedido, devolucoes, {
-        itens: Array.isArray(corpo.itens) ? (corpo.itens as { itemId: string; quantidade: number }[]) : [],
-        devolverFrete: corpo.devolverFrete === true,
-      })
-      if (calculo.erros.length) return { erro: calculo.erros[0], status: 400 }
-      const agora = new Date().toISOString()
-      const nova: DevolucaoVenda = {
-        id: novoId(),
-        numero: String(proximoNumero(devolucoes as unknown as Registro[])),
-        data: hojeIso(),
-        pedidoId: pedido.id,
-        pedidoNumero: String(pedido.numero),
-        clienteId: pedido.clienteId ?? null,
-        clienteNome: pedido.clienteNome,
-        itens: calculo.itens,
-        devolveuFrete: calculo.valorFrete > 0,
-        valorFrete: calculo.valorFrete,
-        totalItens: calculo.totalItens,
-        total: calculo.total,
-        motivo: String(corpo.motivo ?? '').trim(),
-        registradoPor: String(usuario.nome ?? usuario.name ?? ''),
-        createdAt: agora,
-      }
-      devolucoes.push(nova)
-      // Nota de entrada da devolução (crédito na apuração); se faltar dado, a devolução vale e fica o aviso.
-      const nota = gerarNotaDeDevolucao(banco, nova, nova.registradoPor ?? '')
-      if ('nota' in nota) nova.notaFiscal = { id: nota.nota.id, numero: nota.nota.numero }
-      else nova.avisoNota = nota.aviso
-      const registroPedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedido.id)!
-      // Estoque: só volta o que já tinha saído (antes da saída, a devolução só reduz o que vai sair).
-      if (registroPedido.estoqueBaixado) {
-        for (const item of nova.itens) {
-          movimentar(banco, {
-            item: { codigo: item.codigo },
-            quantidade: item.quantidade,
-            tipoMovimento: 'devolucao_venda',
-            origem: `Devolução nº ${nova.numero} (pedido nº ${nova.pedidoNumero})`,
-            origemId: nova.id,
-            parceiro: { nome: nova.clienteNome, id: nova.clienteId },
-            motivo: nova.motivo || null,
-            usuario,
-          })
-        }
-      }
-      // Financeiro: abate das parcelas em aberto; o excedente vira reembolso a pagar.
-      const fin = lancarDevolucaoNoFinanceiro(banco, nova, registroPedido)
-      nova.abatidoNoFinanceiro = fin.abatido
-      nova.reembolso = fin.reembolso ? { id: fin.reembolso.id, codigo: fin.reembolso.codigo, valor: fin.reembolso.valorTotal } : null
-      return { devolucao: nova }
-    })
-    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
-    return json({ devolucao: resultado.devolucao }, 201)
+  // Devolução de vendas: solicitação (vendedor), conferência e baixa (logística). Ver lib/servidor/devolucoes.ts.
+  if (segmentos[0] === 'devolucoes-venda') {
+    try {
+      const resposta =
+        metodo === 'GET'
+          ? tratarDevolucoes(await lerBanco(), metodo, segmentos, corpo, usuario)
+          : await alterarBanco((banco) => tratarDevolucoes(banco, metodo, segmentos, corpo, usuario))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroDevolucao) return erro(falha.message, falha.status)
+      throw falha
+    }
   }
 
   // Cargos fixos (Administrador e Vendedor): não se excluem nem se renomeiam.

@@ -126,6 +126,12 @@ export type RequisicaoWms = {
   pedidoVendaId?: string | null
   pedidoVendaNumero?: string | null
   clienteNome?: string | null
+  /** Guardar de devolução: de qual devolução, quem não pode guardar e a conferência de qualidade. */
+  devolucaoId?: string | null
+  devolucaoNumero?: string | null
+  bloqueadoParaId?: string | null
+  bloqueadoParaNome?: string | null
+  qualidade?: import('@/lib/devolucoes').ConferenciaQualidade | null
 }
 
 /** Na separação, o que bipar agora: primeiro o endereço, depois o produto. */

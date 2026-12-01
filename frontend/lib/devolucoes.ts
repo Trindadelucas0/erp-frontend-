@@ -37,10 +37,93 @@ export type ItemDevolvido = {
   total: number
 }
 
+/**
+ * Etapas da devolução:
+ *  - solicitada: o vendedor pediu; o cliente leva a mercadoria à logística.
+ *  - recebida: a logística conferiu (código de barras + qualidade com foto) e deu baixa —
+ *    aqui saem a nota de entrada, a volta ao estoque e o financeiro; gera o "guardar".
+ *  - concluida: mercadoria guardada (ou devolução de pedido que ainda não tinha saído).
+ *  - cancelada: a solicitação foi cancelada antes da baixa.
+ * Devoluções antigas, sem status, contam como concluídas.
+ */
+export type StatusDevolucao = 'solicitada' | 'recebida' | 'concluida' | 'cancelada'
+
+export const ROTULO_STATUS_DEVOLUCAO: Record<StatusDevolucao, string> = {
+  solicitada: 'Aguardando a mercadoria',
+  recebida: 'Recebida — guardando',
+  concluida: 'Concluída',
+  cancelada: 'Cancelada',
+}
+
+export function statusDaDevolucao(d: { status?: string | null }): StatusDevolucao {
+  return d.status === 'solicitada' || d.status === 'recebida' || d.status === 'cancelada' ? d.status : 'concluida'
+}
+
+/** Condição da mercadoria na conferência de qualidade. */
+export const CONDICOES_MERCADORIA = [
+  { valor: 'perfeita', rotulo: 'Perfeita (pode voltar à venda)' },
+  { valor: 'embalagem_danificada', rotulo: 'Embalagem danificada' },
+  { valor: 'incompleta', rotulo: 'Faltando peças ou acessórios' },
+  { valor: 'avariada', rotulo: 'Avariada / com defeito' },
+] as const
+
+export type CondicaoMercadoria = (typeof CONDICOES_MERCADORIA)[number]['valor']
+
+export function rotuloCondicao(valor: string | null | undefined): string {
+  return CONDICOES_MERCADORIA.find((c) => c.valor === valor)?.rotulo ?? '—'
+}
+
+/** Registro de uma conferência de qualidade (quem, quando, condição e foto). */
+export type ConferenciaQualidade = {
+  condicao: CondicaoMercadoria
+  observacao: string
+  /** Foto em baixa resolução (data URL JPEG). Nas listas vem só `temFoto`. */
+  foto?: string
+  temFoto?: boolean
+  pessoaId: string
+  pessoaNome: string
+  em: string
+}
+
+/** Tamanho máximo da foto guardada (data URL), ~150 KB. */
+export const TAMANHO_MAXIMO_FOTO = 200_000
+
+/** A foto serve? Devolve o erro em texto ou ''. */
+export function validarFoto(foto: unknown): string {
+  if (typeof foto !== 'string' || !foto) return 'Tire a foto da mercadoria.'
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(foto)) return 'Foto em formato inválido.'
+  if (foto.length > TAMANHO_MAXIMO_FOTO) return 'Foto grande demais. Tire de novo (a tela reduz a resolução sozinha).'
+  return ''
+}
+
+export function validarQualidade(dados: { condicao?: unknown; foto?: unknown; observacao?: unknown }): string {
+  if (!CONDICOES_MERCADORIA.some((c) => c.valor === dados.condicao)) return 'Escolha a condição da mercadoria.'
+  if (dados.condicao !== 'perfeita' && !String(dados.observacao ?? '').trim()) return 'Descreva o problema encontrado na mercadoria.'
+  return validarFoto(dados.foto)
+}
+
+/** Conferência de um item na baixa: quantos já foram bipados e a qualidade registrada. */
+export type ConferenciaItemDevolucao = {
+  conferida: number
+  qualidade: ConferenciaQualidade | null
+}
+
+export type EventoDevolucao = { em: string; pessoaNome: string; acao: string; detalhe: string }
+
 export type DevolucaoVenda = {
   id: string
   numero: string
   data: string
+  status?: StatusDevolucao
+  /** Conferência na logística, por item (chave = itemId). */
+  conferencia?: Record<string, ConferenciaItemDevolucao>
+  /** Quem deu a baixa (não pode ser quem guarda). */
+  recebimento?: { pessoaId: string; pessoaNome: string; em: string } | null
+  /** Requisições de guardar geradas na baixa. */
+  requisicoesGuardar?: number[]
+  motivoCancelamento?: string | null
+  /** Histórico: solicitação, bipagens, conferências, baixa, guarda. */
+  log?: EventoDevolucao[]
   pedidoId: string
   pedidoNumero: string
   clienteId: string | null
@@ -84,8 +167,9 @@ export function valorUnitarioLiquido(item: ItemPedidoParaDevolucao): number {
   return preco * (1 - desconto / 100)
 }
 
+/** Devoluções que contam no saldo do pedido (solicitação cancelada não conta). */
 function devolucoesDoPedido(pedidoId: string, devolucoes: DevolucaoVenda[]) {
-  return devolucoes.filter((d) => d.pedidoId === pedidoId)
+  return devolucoes.filter((d) => d.pedidoId === pedidoId && statusDaDevolucao(d) !== 'cancelada')
 }
 
 /** Saldo de cada item do pedido (vendido − já devolvido). */
