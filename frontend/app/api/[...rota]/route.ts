@@ -52,6 +52,7 @@ const RECURSOS: Record<string, Recurso> = {
   roles: { colecao: 'papeis', plural: 'papeis', singular: 'papel' },
   permissions: { colecao: 'permissoes', plural: 'permissoes', singular: 'permissao' },
   requisicoes: { colecao: 'requisicoes', plural: 'requisicoes', singular: 'requisicao' },
+  funcionarios: { colecao: 'funcionarios', plural: 'funcionarios', singular: 'funcionario' },
   'recorrencias-financeiras': {
     colecao: 'recorrenciasFinanceiras',
     plural: 'recorrencias',
@@ -386,6 +387,61 @@ function calcularPendencias(banco: Banco) {
   return itens.sort((a, b) => ordem[a.urgencia] - ordem[b.urgencia])
 }
 
+// ─── Cadastro compartilhado de pessoas (CPF/CNPJ) ───────────────────────────
+
+/**
+ * Entidades que compartilham a mesma pessoa. Ao digitar um CPF/CNPJ que já
+ * existe em outra entidade, a tela importa os dados em vez de duplicar.
+ */
+const ENTIDADES_PESSOA = [
+  { rota: 'clientes', colecao: 'clientes', papel: 'cliente', flag: 'temPapelCliente' },
+  { rota: 'fornecedores', colecao: 'fornecedores', papel: 'fornecedor', flag: 'temPapelFornecedor' },
+  { rota: 'transportadoras', colecao: 'transportadoras', papel: 'transportadora', flag: 'temPapelTransportadora' },
+  { rota: 'funcionarios', colecao: 'funcionarios', papel: 'funcionário', flag: 'temPapelFuncionario' },
+] as const
+
+function somenteDocumento(valor: unknown): string {
+  return String(valor ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
+}
+
+function documentoDoRegistro(r: Registro): string {
+  return somenteDocumento(r.cpf) || somenteDocumento(r.cnpj)
+}
+
+/** GET /<entidade>/por-documento/:doc — mesma resposta que o backend original. */
+function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: string) {
+  const doc = somenteDocumento(documento)
+  const resposta: Record<string, unknown> = { encontrado: false, pessoa: null, papeis: [] }
+  if (!doc) return resposta
+  const papeis: string[] = []
+  let pessoa: Registro | undefined
+  let pessoaDaPropriaEntidade: Registro | undefined
+  for (const entidade of ENTIDADES_PESSOA) {
+    const achado = colecao(banco, entidade.colecao).find((r) => documentoDoRegistro(r) === doc)
+    resposta[entidade.flag] = Boolean(achado)
+    if (!achado) continue
+    papeis.push(entidade.papel)
+    pessoa ??= achado
+    if (entidade.rota === rotaAtual) pessoaDaPropriaEntidade = achado
+  }
+  if (!pessoa) return resposta
+  return {
+    ...resposta,
+    encontrado: true,
+    papeis,
+    // Já cadastrado nesta entidade → devolve o próprio registro (aviso de duplicidade).
+    pessoa: limpar(pessoaDaPropriaEntidade ?? pessoa),
+  }
+}
+
+/** Impede dois funcionários com o mesmo CPF. */
+function cpfDeFuncionarioDuplicado(banco: Banco, cpf: unknown, ignorarId?: string): boolean {
+  const doc = somenteDocumento(cpf)
+  return Boolean(
+    doc && colecao(banco, 'funcionarios').some((f) => f.id !== ignorarId && documentoDoRegistro(f) === doc)
+  )
+}
+
 // ─── Rotas especiais ─────────────────────────────────────────────────────────
 
 async function rotaEspecial(
@@ -474,6 +530,28 @@ async function rotaEspecial(
       boletos: [{ id: 'boleto-padrao', nome: 'Boleto bancário (teste)' }],
       parcelasCredito: [1, 2, 3, 4, 5, 6, 10, 12],
     })
+  }
+
+  if (
+    metodo === 'GET' &&
+    segmentos.length === 3 &&
+    segmentos[1] === 'por-documento' &&
+    ENTIDADES_PESSOA.some((e) => e.rota === segmentos[0])
+  ) {
+    const banco = await lerBanco()
+    return json(consultarPorDocumento(banco, segmentos[0], segmentos[2]))
+  }
+
+  // Funcionário: um CPF só pode ter um cadastro de funcionário.
+  if (segmentos[0] === 'funcionarios' && (metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH')) {
+    const ignorarId = segmentos.length >= 2 ? segmentos[1] : undefined
+    if (corpo.cpf !== undefined) {
+      const banco = await lerBanco()
+      if (cpfDeFuncionarioDuplicado(banco, corpo.cpf, ignorarId)) {
+        return erro('CPF já cadastrado como funcionário.', 409)
+      }
+    }
+    return null
   }
 
   // Agenda do mês: a tela espera um objeto (não lista). Sem lançamentos previstos no banco local.

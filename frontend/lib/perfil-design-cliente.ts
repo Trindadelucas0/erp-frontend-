@@ -6,6 +6,7 @@ export const paginasPermitidas = [
   { chave: 'clientes-aprovacao', caminho: '/clientes/aprovacao', rotulo: 'Aprovação de clientes' },
   { chave: 'fornecedores', caminho: '/fornecedores', rotulo: 'Fornecedores' },
   { chave: 'transportadoras', caminho: '/transportadoras', rotulo: 'Transportadoras' },
+  { chave: 'funcionarios', caminho: '/funcionarios', rotulo: 'Funcionários' },
   { chave: 'produtos', caminho: '/produtos', rotulo: 'Produtos' },
   { chave: 'orcamentos', caminho: '/orcamentos', rotulo: 'Orçamentos' },
   { chave: 'pedidos-venda', caminho: '/pedidos-venda', rotulo: 'Pedidos de venda' },

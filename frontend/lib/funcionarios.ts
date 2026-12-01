@@ -1,0 +1,211 @@
+/**
+ * Regras do cadastro de funcionários (puras, usadas pela tela e testadas).
+ * O funcionário é uma pessoa física: o CPF é compartilhado com clientes,
+ * fornecedores e transportadoras (ver /funcionarios/por-documento).
+ */
+import { mascaraCpf, normalizarCpf, validarCpf } from './documentos'
+
+export type TipoDesligamento = 'indenizado' | 'trabalhado'
+
+export const TIPOS_DESLIGAMENTO: readonly { valor: TipoDesligamento; rotulo: string; dica: string }[] = [
+  { valor: 'indenizado', rotulo: 'Indenizado', dica: 'Aviso prévio pago, sem cumprir os dias' },
+  { valor: 'trabalhado', rotulo: 'Trabalhado', dica: 'Aviso prévio cumprido trabalhando' },
+]
+
+/** Modelos comuns de contrato de experiência (máximo legal: 90 dias, uma prorrogação). */
+export const CONTRATOS_EXPERIENCIA_SUGERIDOS = ['30/60', '45/45', '90'] as const
+
+/** Escalas de trabalho mais usadas, oferecidas como sugestão no campo. */
+export const ESCALAS_SUGERIDAS = ['5x2', '6x1', '12x36', '4x3'] as const
+
+export const LIMITE_EXPERIENCIA_DIAS = 90
+
+export type Funcionario = {
+  id: string
+  tipo?: 'PF'
+  cpf: string
+  nome: string
+  cargo: string
+  empresaIds: string[]
+  dataAdmissao: string
+  contratoExperiencia: string | null
+  salario: number | null
+  escalaTrabalho: string | null
+  dataDesligamento: string | null
+  tipoDesligamento: TipoDesligamento | null
+  ativo?: boolean
+}
+
+export type FormFuncionario = {
+  cpf: string
+  nome: string
+  cargo: string
+  empresaIds: string[]
+  dataAdmissao: string
+  contratoExperiencia: string
+  salario: string
+  escalaTrabalho: string
+  dataDesligamento: string
+  tipoDesligamento: TipoDesligamento | ''
+}
+
+export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
+  cpf: '',
+  nome: '',
+  cargo: '',
+  empresaIds: [],
+  dataAdmissao: '',
+  contratoExperiencia: '',
+  salario: '',
+  escalaTrabalho: '',
+  dataDesligamento: '',
+  tipoDesligamento: '',
+}
+
+export type ErrosFuncionario = Partial<Record<keyof FormFuncionario, string>>
+
+// ─── Contrato de experiência ────────────────────────────────────────────────
+
+/** "30/60" → [30, 60]; aceita também "45+45", "45 45" ou só "90". */
+export function interpretarContratoExperiencia(texto: string): {
+  periodos: number[]
+  total: number
+  erro: string
+} {
+  const limpo = texto.trim()
+  if (!limpo) return { periodos: [], total: 0, erro: '' }
+  const partes = limpo.split(/\s*[/+x\s]\s*/i).filter(Boolean)
+  if (partes.some((p) => !/^\d+$/.test(p))) {
+    return { periodos: [], total: 0, erro: 'Use dias separados por barra, ex.: 30/60 ou 45/45.' }
+  }
+  const periodos = partes.map(Number)
+  if (periodos.some((p) => p <= 0)) {
+    return { periodos, total: 0, erro: 'Cada período precisa ter pelo menos 1 dia.' }
+  }
+  if (periodos.length > 2) {
+    return { periodos, total: 0, erro: 'O contrato de experiência tem no máximo 2 períodos (uma prorrogação).' }
+  }
+  const total = periodos.reduce((s, p) => s + p, 0)
+  if (total > LIMITE_EXPERIENCIA_DIAS) {
+    return { periodos, total, erro: `A experiência soma ${total} dias; o máximo é ${LIMITE_EXPERIENCIA_DIAS}.` }
+  }
+  return { periodos, total, erro: '' }
+}
+
+export function normalizarContratoExperiencia(texto: string): string {
+  const { periodos, erro } = interpretarContratoExperiencia(texto)
+  return erro || !periodos.length ? texto.trim() : periodos.join('/')
+}
+
+// ─── Salário ─────────────────────────────────────────────────────────────────
+
+/** "2.500,50" / "2500,5" / "R$ 2.500" → 2500.5; vazio → null; inválido → NaN. */
+export function interpretarSalario(texto: string): number | null {
+  const limpo = texto.replace(/R\$\s*/i, '').replace(/\s/g, '')
+  if (!limpo) return null
+  if (!/^\d{1,3}(\.\d{3})*(,\d{1,2})?$|^\d+(,\d{1,2})?$/.test(limpo)) return NaN
+  return Number(limpo.replace(/\./g, '').replace(',', '.'))
+}
+
+export function formatarSalario(valor: number | null | undefined): string {
+  if (valor == null || Number.isNaN(valor)) return ''
+  return valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+// ─── Datas e situação ────────────────────────────────────────────────────────
+
+function somarDias(dataIso: string, dias: number): string {
+  const [a, m, d] = dataIso.split('-').map(Number)
+  const data = new Date(Date.UTC(a, m - 1, d + dias))
+  return data.toISOString().slice(0, 10)
+}
+
+/** Último dia da experiência (admissão conta como dia 1). */
+export function fimDaExperiencia(dataAdmissao: string, contrato: string | null | undefined): string | null {
+  if (!dataAdmissao || !contrato) return null
+  const { total, erro } = interpretarContratoExperiencia(contrato)
+  if (erro || !total) return null
+  return somarDias(dataAdmissao, total - 1)
+}
+
+export type SituacaoFuncionario = 'ativo' | 'experiencia' | 'desligado'
+
+export function situacaoFuncionario(
+  f: Pick<Funcionario, 'dataAdmissao' | 'contratoExperiencia' | 'dataDesligamento'>,
+  hojeIso: string
+): SituacaoFuncionario {
+  if (f.dataDesligamento && f.dataDesligamento <= hojeIso) return 'desligado'
+  const fim = fimDaExperiencia(f.dataAdmissao, f.contratoExperiencia)
+  if (fim && hojeIso <= fim) return 'experiencia'
+  return 'ativo'
+}
+
+export const ROTULOS_SITUACAO: Record<SituacaoFuncionario, string> = {
+  ativo: 'Ativo',
+  experiencia: 'Em experiência',
+  desligado: 'Desligado',
+}
+
+// ─── Validação e conversão ───────────────────────────────────────────────────
+
+export function validarFormFuncionario(form: FormFuncionario): ErrosFuncionario {
+  const erros: ErrosFuncionario = {}
+  const cpf = normalizarCpf(form.cpf)
+  if (!cpf) erros.cpf = 'Informe o CPF.'
+  else if (cpf.length !== 11 || !validarCpf(cpf)) erros.cpf = 'CPF inválido — verifique os dígitos.'
+  if (!form.nome.trim()) erros.nome = 'Informe o nome.'
+  if (!form.cargo.trim()) erros.cargo = 'Informe o cargo.'
+  if (!form.empresaIds.length) erros.empresaIds = 'Selecione pelo menos uma empresa.'
+  if (!form.dataAdmissao) erros.dataAdmissao = 'Informe a data de admissão.'
+
+  const contrato = interpretarContratoExperiencia(form.contratoExperiencia)
+  if (contrato.erro) erros.contratoExperiencia = contrato.erro
+
+  const salario = interpretarSalario(form.salario)
+  if (salario !== null && (Number.isNaN(salario) || salario < 0)) {
+    erros.salario = 'Valor inválido. Ex.: 2.500,00'
+  }
+
+  if (form.dataDesligamento) {
+    if (form.dataAdmissao && form.dataDesligamento < form.dataAdmissao) {
+      erros.dataDesligamento = 'O desligamento não pode ser antes da admissão.'
+    }
+    if (!form.tipoDesligamento) erros.tipoDesligamento = 'Escolha o tipo do desligamento.'
+  } else if (form.tipoDesligamento) {
+    erros.dataDesligamento = 'Informe a data do desligamento.'
+  }
+  return erros
+}
+
+export function funcionarioParaForm(f: Partial<Funcionario>): FormFuncionario {
+  return {
+    cpf: f.cpf ? mascaraCpf(f.cpf) : '',
+    nome: f.nome ?? '',
+    cargo: f.cargo ?? '',
+    empresaIds: Array.isArray(f.empresaIds) ? [...f.empresaIds] : [],
+    dataAdmissao: f.dataAdmissao ?? '',
+    contratoExperiencia: f.contratoExperiencia ?? '',
+    salario: formatarSalario(f.salario),
+    escalaTrabalho: f.escalaTrabalho ?? '',
+    dataDesligamento: f.dataDesligamento ?? '',
+    tipoDesligamento: f.tipoDesligamento ?? '',
+  }
+}
+
+/** Corpo enviado à API (CPF só com dígitos, salário em número). */
+export function formParaCorpoFuncionario(form: FormFuncionario) {
+  const salario = interpretarSalario(form.salario)
+  return {
+    tipo: 'PF' as const,
+    cpf: normalizarCpf(form.cpf),
+    nome: form.nome.trim(),
+    cargo: form.cargo.trim(),
+    empresaIds: form.empresaIds,
+    dataAdmissao: form.dataAdmissao,
+    contratoExperiencia: normalizarContratoExperiencia(form.contratoExperiencia) || null,
+    salario: salario === null || Number.isNaN(salario) ? null : salario,
+    escalaTrabalho: form.escalaTrabalho.trim() || null,
+    dataDesligamento: form.dataDesligamento || null,
+    tipoDesligamento: form.dataDesligamento && form.tipoDesligamento ? form.tipoDesligamento : null,
+  }
+}

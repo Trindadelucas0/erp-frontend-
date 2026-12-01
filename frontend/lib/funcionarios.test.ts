@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import {
+  FORM_FUNCIONARIO_VAZIO,
+  fimDaExperiencia,
+  formParaCorpoFuncionario,
+  funcionarioParaForm,
+  interpretarContratoExperiencia,
+  interpretarSalario,
+  situacaoFuncionario,
+  validarFormFuncionario,
+  type FormFuncionario,
+} from './funcionarios'
+
+const formValido: FormFuncionario = {
+  ...FORM_FUNCIONARIO_VAZIO,
+  cpf: '123.456.789-09',
+  nome: 'João Pereira da Silva',
+  cargo: 'Conferente',
+  empresaIds: ['emp-1'],
+  dataAdmissao: '2026-11-02',
+  contratoExperiencia: '45/45',
+  salario: '2.500,00',
+  escalaTrabalho: '6x1',
+}
+
+describe('interpretarContratoExperiencia', () => {
+  it('aceita 30/60, 45/45 e 90', () => {
+    expect(interpretarContratoExperiencia('30/60')).toEqual({ periodos: [30, 60], total: 90, erro: '' })
+    expect(interpretarContratoExperiencia('45 / 45').total).toBe(90)
+    expect(interpretarContratoExperiencia('90').periodos).toEqual([90])
+    expect(interpretarContratoExperiencia('').erro).toBe('')
+  })
+
+  it('recusa mais de 90 dias, mais de 2 períodos e texto', () => {
+    expect(interpretarContratoExperiencia('60/60').erro).toMatch(/120 dias/)
+    expect(interpretarContratoExperiencia('30/30/30').erro).toMatch(/2 períodos/)
+    expect(interpretarContratoExperiencia('trinta').erro).toMatch(/barra/)
+  })
+})
+
+describe('interpretarSalario', () => {
+  it('lê formatos brasileiros', () => {
+    expect(interpretarSalario('2.500,50')).toBe(2500.5)
+    expect(interpretarSalario('R$ 1.412')).toBe(1412)
+    expect(interpretarSalario('1800')).toBe(1800)
+    expect(interpretarSalario('')).toBeNull()
+    expect(interpretarSalario('dois mil')).toBeNaN()
+  })
+})
+
+describe('situacaoFuncionario', () => {
+  const base = { dataAdmissao: '2026-11-02', contratoExperiencia: '45/45', dataDesligamento: null }
+  it('fica em experiência até o último dia do contrato', () => {
+    expect(fimDaExperiencia('2026-11-02', '45/45')).toBe('2027-01-30')
+    expect(situacaoFuncionario(base, '2027-01-30')).toBe('experiencia')
+    expect(situacaoFuncionario(base, '2027-01-31')).toBe('ativo')
+  })
+  it('desligado a partir da data de desligamento', () => {
+    expect(situacaoFuncionario({ ...base, dataDesligamento: '2026-12-10' }, '2026-12-09')).toBe('experiencia')
+    expect(situacaoFuncionario({ ...base, dataDesligamento: '2026-12-10' }, '2026-12-10')).toBe('desligado')
+  })
+})
+
+describe('validarFormFuncionario', () => {
+  it('formulário completo não tem erros', () => {
+    expect(validarFormFuncionario(formValido)).toEqual({})
+  })
+
+  it('exige CPF válido, nome, cargo, empresa e admissão', () => {
+    const erros = validarFormFuncionario({ ...FORM_FUNCIONARIO_VAZIO, cpf: '111.111.111-11' })
+    expect(Object.keys(erros).sort()).toEqual(['cargo', 'cpf', 'dataAdmissao', 'empresaIds', 'nome'])
+  })
+
+  it('desligamento exige data e tipo juntos, e não antes da admissão', () => {
+    expect(validarFormFuncionario({ ...formValido, dataDesligamento: '2026-12-01' }).tipoDesligamento).toBeTruthy()
+    expect(validarFormFuncionario({ ...formValido, tipoDesligamento: 'indenizado' }).dataDesligamento).toBeTruthy()
+    expect(
+      validarFormFuncionario({ ...formValido, dataDesligamento: '2026-10-01', tipoDesligamento: 'trabalhado' })
+        .dataDesligamento
+    ).toMatch(/antes da admissão/)
+  })
+})
+
+describe('conversão form ↔ API', () => {
+  it('ida e volta preserva os dados', () => {
+    const corpo = formParaCorpoFuncionario({ ...formValido, contratoExperiencia: '45 + 45' })
+    expect(corpo).toMatchObject({ cpf: '12345678909', salario: 2500, contratoExperiencia: '45/45', tipoDesligamento: null })
+    const volta = funcionarioParaForm({ id: 'f1', ...corpo })
+    expect(volta.cpf).toBe('123.456.789-09')
+    expect(volta.salario).toBe('2.500,00')
+  })
+})
