@@ -81,6 +81,32 @@ describe('validarFormFuncionario', () => {
   })
 })
 
+describe('acesso ao sistema e externos', () => {
+  it('acesso exige senha quando ainda não há senha gravada', () => {
+    expect(validarFormFuncionario({ ...formValido, acessoHabilitado: true }).senhaNova).toMatch(/senha/)
+    expect(validarFormFuncionario({ ...formValido, acessoHabilitado: true, temSenha: true })).toEqual({})
+    expect(validarFormFuncionario({ ...formValido, acessoHabilitado: true, senhaNova: '123' }).senhaNova).toMatch(/6 caracteres/)
+    expect(validarFormFuncionario({ ...formValido, acessoHabilitado: true, senhaNova: 'segura1' })).toEqual({})
+  })
+
+  it('externo não precisa de cargo, admissão nem contrato', () => {
+    const externo = { ...FORM_FUNCIONARIO_VAZIO, externo: true, cpf: '529.982.247-25', nome: 'Contador', empresaIds: ['emp-1'] }
+    expect(validarFormFuncionario(externo)).toEqual({})
+    expect(validarFormFuncionario({ ...externo, acessoHabilitado: true, temSenha: true }).paginasExtras).toBeTruthy()
+    expect(validarFormFuncionario({ ...externo, acessoHabilitado: true, temSenha: true, paginasExtras: ['contas-a-pagar'] })).toEqual({})
+    const corpo = formParaCorpoFuncionario({ ...externo, dataAdmissao: '2026-01-01', salario: '1.000,00' })
+    expect(corpo).toMatchObject({ externo: true, dataAdmissao: '', salario: null, jornadaId: null })
+  })
+
+  it('senha só vai no corpo quando digitada', () => {
+    expect('senhaNova' in formParaCorpoFuncionario(formValido)).toBe(false)
+    expect(formParaCorpoFuncionario({ ...formValido, acessoHabilitado: true, senhaNova: 'segura1' })).toMatchObject({
+      senhaNova: 'segura1',
+      acesso: { habilitado: true },
+    })
+  })
+})
+
 describe('conversão form ↔ API', () => {
   it('ida e volta preserva os dados', () => {
     const corpo = formParaCorpoFuncionario(

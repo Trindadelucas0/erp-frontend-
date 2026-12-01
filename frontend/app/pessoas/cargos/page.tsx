@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * Pessoas › Cargos — cargos da empresa e as métricas de desempenho de cada um.
- * As métricas (com meta) alimentam a tela Desempenho.
+ * Pessoas › Cargos — cargos da empresa: acesso ao sistema (o antigo "papel"),
+ * métricas de desempenho (alimentam a tela Desempenho) e regra de salário.
  */
 import { FormEvent, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -20,10 +20,21 @@ import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, Th, mensagemDeErroApi, 
 import { FONTES_METRICA, validarCargo, type Cargo, type FonteMetrica, type MetricaCargo } from '@/lib/rh/desempenho'
 import type { Funcionario } from '@/lib/funcionarios'
 import type { RegraSalario } from '@/lib/rh/folha'
+import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
+import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
+import { Abas } from '@/components/ui/abas'
 
-type FormCargo = Omit<Cargo, 'id'>
+type FormCargo = Omit<Cargo, 'id' | 'acesso'> & { acesso: AcessoCargo }
+type AbaCargo = 'dados' | 'acesso'
 const ID_FORM = 'form-cargo'
-const CARGO_VAZIO: FormCargo = { nome: '', setor: '', descricao: '', metricas: [] }
+const CARGO_VAZIO: FormCargo = { nome: '', setor: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO } }
+
+function resumoAcesso(a: AcessoCargo | undefined): string {
+  if (!a) return 'Sem acesso'
+  if (a.administrador) return 'Administrador (tudo)'
+  if (!a.paginas.length && !a.permissoes.length) return 'Sem acesso'
+  return `${a.paginas.length} tela(s) · ${a.permissoes.length} permissão(ões)`
+}
 
 function novaMetrica(fonte: FonteMetrica = 'manual'): MetricaCargo {
   const f = FONTES_METRICA.find((x) => x.valor === fonte)!
@@ -44,6 +55,7 @@ function ConteudoCargos() {
   const [modalAberto, setModalAberto] = useState(false)
   const [idEdicao, setIdEdicao] = useState<string | null>(null)
   const [form, setForm] = useState<FormCargo>(CARGO_VAZIO)
+  const [aba, setAba] = useState<AbaCargo>('dados')
   const [tentou, setTentou] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [erroSalvar, setErroSalvar] = useState('')
@@ -54,7 +66,18 @@ function ConteudoCargos() {
 
   function abrir(c?: Cargo) {
     setIdEdicao(c?.id ?? null)
-    setForm(c ? { nome: c.nome, setor: c.setor ?? '', descricao: c.descricao ?? '', metricas: (c.metricas ?? []).map((m) => ({ ...m })) } : { ...CARGO_VAZIO, metricas: [novaMetrica('assiduidade')] })
+    setForm(
+      c
+        ? {
+            nome: c.nome,
+            setor: c.setor ?? '',
+            descricao: c.descricao ?? '',
+            metricas: (c.metricas ?? []).map((m) => ({ ...m })),
+            acesso: { ...ACESSO_CARGO_VAZIO, ...(c.acesso ?? {}) },
+          }
+        : { ...CARGO_VAZIO, acesso: { ...ACESSO_CARGO_VAZIO }, metricas: [novaMetrica('assiduidade')] }
+    )
+    setAba('dados')
     setTentou(false)
     setErroSalvar('')
     setModalAberto(true)
@@ -136,6 +159,49 @@ function ConteudoCargos() {
       >
         <form id={ID_FORM} onSubmit={salvar} noValidate className="space-y-5">
           {erroSalvar && <Aviso tipo="erro">{erroSalvar}</Aviso>}
+          <Abas
+            abaAtiva={aba}
+            aoMudar={(id) => setAba(id as AbaCargo)}
+            abas={[
+              { id: 'dados', rotulo: 'Dados e desempenho' },
+              { id: 'acesso', rotulo: `Acesso ao sistema (${resumoAcesso(form.acesso)})` },
+            ]}
+          />
+          {aba === 'acesso' && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Quem ocupa este cargo entra no sistema com estas telas e permissões. Exceções de uma pessoa
+                se marcam no cadastro dela, em Funcionários › Acesso ao sistema.
+              </p>
+              <label htmlFor="cargo-administrador" className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-3 text-sm">
+                <input
+                  id="cargo-administrador"
+                  name="administrador"
+                  type="checkbox"
+                  className="mt-0.5 size-4"
+                  checked={form.acesso.administrador}
+                  onChange={(e) => setForm((f) => ({ ...f, acesso: { ...f.acesso, administrador: e.target.checked } }))}
+                />
+                <span>
+                  <strong>Administrador</strong> — acesso total a todas as telas e permissões, inclusive cadastrar
+                  funcionários, cargos e acessos.
+                </span>
+              </label>
+              {form.acesso.administrador ? (
+                <Aviso>Com “Administrador” marcado, não é preciso escolher telas: o cargo acessa tudo.</Aviso>
+              ) : (
+                <SeletorAcessos
+                  nome="cargo"
+                  paginas={form.acesso.paginas}
+                  permissoes={form.acesso.permissoes}
+                  aoMudarPaginas={(paginas) => setForm((f) => ({ ...f, acesso: { ...f.acesso, paginas } }))}
+                  aoMudarPermissoes={(permissoes) => setForm((f) => ({ ...f, acesso: { ...f.acesso, permissoes } }))}
+                />
+              )}
+            </div>
+          )}
+          {aba === 'dados' && (
+          <>
           <div className="grid gap-3 sm:grid-cols-2">
             <InputPadrao
               rotulo="Nome do cargo"
@@ -245,12 +311,14 @@ function ConteudoCargos() {
             </div>
             {tentou && erros.metricas && <p className="text-sm text-destructive">{erros.metricas}</p>}
           </fieldset>
+          </>
+          )}
         </form>
       </Modal>
 
       <CardPadrao
         titulo="Cargos"
-        descricao="Cargos usados no cadastro de funcionários, nas regras de salário e no desempenho."
+        descricao="Cada cargo define o que a pessoa acessa no sistema, a regra de salário e as metas de desempenho."
         acoes={
           <BotaoPrimario type="button" onClick={() => abrir()}>
             + Novo cargo
@@ -266,13 +334,14 @@ function ConteudoCargos() {
                 <Th>Setor</Th>
                 <Th>Métricas de desempenho</Th>
                 <Th>Regra de salário</Th>
+                <Th>Acesso ao sistema</Th>
                 <Th>Funcionários</Th>
               </tr>
             </thead>
             <tbody>
-              {cargos.carregando && <LinhasCarregando colunas={5} />}
+              {cargos.carregando && <LinhasCarregando colunas={6} />}
               {!cargos.carregando && ordenados.length === 0 && (
-                <LinhaVazia colunas={5}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
+                <LinhaVazia colunas={6}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
               )}
               {!cargos.carregando &&
                 ordenados.map((c) => {
@@ -287,6 +356,9 @@ function ConteudoCargos() {
                           : '—'}
                       </td>
                       <td className="px-2 py-2 text-muted-foreground">{regra?.nome ?? 'Sem regra'}</td>
+                      <td className="px-2 py-2">
+                        {c.acesso?.administrador ? <BadgeStatus variante="info">Administrador</BadgeStatus> : <span className="text-muted-foreground">{resumoAcesso(c.acesso)}</span>}
+                      </td>
                       <td className="px-2 py-2">
                         <BadgeStatus variante={qtdFuncionarios(c.id) ? 'ativo' : 'inativo'}>{qtdFuncionarios(c.id)}</BadgeStatus>
                       </td>

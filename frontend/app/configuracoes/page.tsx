@@ -25,8 +25,6 @@ import { PainelRecorrenciasFinanceiras } from '@/components/recorrencias-finance
 import { PainelAdquirentes } from '@/components/adquirentes/painel-adquirentes'
 import { PainelCartoesPagamento } from '@/components/cartoes-pagamento/painel-cartoes-pagamento'
 import { PainelParametrosBoleto } from '@/components/parametros-boleto/painel-parametros-boleto'
-import { ConteudoDaPaginaDeUsuarios } from '@/app/users/conteudo-pagina-usuarios'
-import { ConteudoDaPaginaDePapeis } from '@/app/papeis/conteudo-pagina-papeis'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Abas } from '@/components/ui/abas'
@@ -49,17 +47,15 @@ import {
 import type { AtalhoConfigurado, ChaveDaAcao } from '@/lib/atalhos/tipos'
 
 type AbaConfig = 'geral' | 'vendas' | 'logistica' | 'financeiro' | 'fiscal' | 'integracoes'
-type SecaoGeral = 'usuarios' | 'papeis' | 'atalhos'
+type SecaoGeral = 'atalhos'
 type SecaoFiscal = 'cfop' | 'regras'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
 
-const ABAS_GERAL = [
-  { id: 'usuarios', rotulo: 'Usuários' },
-  { id: 'papeis', rotulo: 'Papéis' },
-  { id: 'atalhos', rotulo: 'Atalhos' },
-]
+// Usuários e papéis saíram daqui: usuários = funcionários com acesso (Cadastros ›
+// Funcionários) e papéis = cargos (Pessoas › Cargos).
+const ABAS_GERAL = [{ id: 'atalhos', rotulo: 'Atalhos' }]
 
 const ABAS_ASSINATURA = [
   { id: 'configuracao', rotulo: 'Configuração' },
@@ -392,9 +388,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeGeral =
     temAcessoConfiguracoes &&
     (ehAdmin || podeConfig) &&
-    (usuarioTemAbaConfig(perfil, 'geral:usuarios') ||
-      usuarioTemAbaConfig(perfil, 'geral:papeis') ||
-      usuarioTemAbaConfig(perfil, 'geral:atalhos'))
+    usuarioTemAbaConfig(perfil, 'geral:atalhos')
   const podeAssinatura =
     temAcessoConfiguracoes &&
     ehAdmin &&
@@ -553,17 +547,8 @@ function ConteudoDaPaginaDeConfiguracoes() {
   }, [abaAtiva, secaoParam, secoesLogistica])
 
   const secoesGeral = useMemo(() => {
-    return ABAS_GERAL.filter((s) => {
-      if (s.id === 'usuarios') {
-        return ehAdmin && usuarioTemAbaConfig(perfil, 'geral:usuarios')
-      }
-      if (s.id === 'papeis') {
-        return ehAdmin && usuarioTemAbaConfig(perfil, 'geral:papeis')
-      }
-      if (s.id === 'atalhos') return podeAtalhos
-      return false
-    })
-  }, [ehAdmin, podeAtalhos, perfil])
+    return ABAS_GERAL.filter((s) => (s.id === 'atalhos' ? podeAtalhos : false))
+  }, [podeAtalhos])
 
   const secaoGeral: SecaoGeral = useMemo(() => {
     if (
@@ -620,8 +605,6 @@ function ConteudoDaPaginaDeConfiguracoes() {
               aoMudar={mudarSecaoGeral}
             />
           )}
-          {secaoGeral === 'usuarios' && ehAdmin && <ConteudoDaPaginaDeUsuarios />}
-          {secaoGeral === 'papeis' && ehAdmin && <ConteudoDaPaginaDePapeis />}
           {secaoGeral === 'atalhos' && podeAtalhos && <SecaoAtalhosTeclado />}
           {secoesGeral.length === 0 && (
             <p className="text-sm text-muted-foreground">

@@ -3,16 +3,11 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 
+/** Papéis agora são os cargos (Pessoas › Cargos, seção Acesso ao sistema). */
 export default function PaginaPapeis() {
-  return <RedirectParaConfiguracoesGeralPapeis />
-}
-
-function RedirectParaConfiguracoesGeralPapeis() {
   const router = useRouter()
   useEffect(() => {
-    router.replace('/configuracoes?aba=geral&secao=papeis')
+    router.replace('/pessoas/cargos')
   }, [router])
-  return (
-    <p className="text-sm text-muted-foreground">Redirecionando para Configurações…</p>
-  )
+  return <p className="text-sm text-muted-foreground">Papéis agora são os cargos em Pessoas › Cargos. Redirecionando…</p>
 }

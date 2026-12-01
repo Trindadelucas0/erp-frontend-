@@ -31,8 +31,6 @@ vi.mock('@/app/planos-financeiros/conteudo-pagina-planos-financeiros', () => ({ 
 vi.mock('@/components/recorrencias-financeiras/painel-recorrencias-financeiras', () => ({ PainelRecorrenciasFinanceiras: () => null }))
 vi.mock('@/components/adquirentes/painel-adquirentes', () => ({ PainelAdquirentes: () => null }))
 vi.mock('@/components/cartoes-pagamento/painel-cartoes-pagamento', () => ({ PainelCartoesPagamento: () => null }))
-vi.mock('@/app/users/conteudo-pagina-usuarios', () => ({ ConteudoDaPaginaDeUsuarios: () => null }))
-vi.mock('@/app/papeis/conteudo-pagina-papeis', () => ({ ConteudoDaPaginaDePapeis: () => null }))
 
 import PaginaDeConfiguracoes from '@/app/configuracoes/page'
 

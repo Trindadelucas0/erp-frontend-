@@ -23,7 +23,9 @@ import { mascaraCpf, normalizarCpf } from '@/lib/documentos'
 import { filtrarCadastroPessoa } from '@/lib/normalizar-busca'
 import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
-import { SelectNativo } from '@/components/pessoas/comum'
+import { Aviso, SelectNativo } from '@/components/pessoas/comum'
+import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
+import { ROTULO_SITUACAO_ACESSO, situacaoAcesso } from '@/lib/acessos'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
 import {
@@ -113,6 +115,7 @@ function ConteudoDaPaginaDeFuncionarios() {
   const [carregando, setCarregando] = useState(true)
   const [erroLista, setErroLista] = useState('')
   const [busca, setBusca] = useState('')
+  const [filtroTipo, setFiltroTipo] = useState<'funcionarios' | 'externos' | 'todos'>('todos')
 
   const [modalAberto, setModalAberto] = useState(false)
   const [idEmEdicao, setIdEmEdicao] = useState<string | null>(null)
@@ -200,10 +203,15 @@ function ConteudoDaPaginaDeFuncionarios() {
     setForm((f) => ({ ...f, [campo]: valor }))
   }
 
-  function abrirNovo() {
+  function abrirNovo(externo = false) {
     resetarConsulta()
     setIdEmEdicao(null)
-    setForm({ ...FORM_FUNCIONARIO_VAZIO, empresaIds: empresas.length === 1 ? [empresas[0].id] : [] })
+    setForm({
+      ...FORM_FUNCIONARIO_VAZIO,
+      externo,
+      acessoHabilitado: externo,
+      empresaIds: empresas.length === 1 ? [empresas[0].id] : [],
+    })
     setTocados(new Set())
     setTentouSalvar(false)
     setErroSalvar('')
@@ -252,7 +260,7 @@ function ConteudoDaPaginaDeFuncionarios() {
       if (idEmEdicao) await clienteHttp.put(`/funcionarios/${idEmEdicao}`, corpo)
       else await clienteHttp.post('/funcionarios', corpo)
       setModalAberto(false)
-      setMensagem(idEmEdicao ? `Funcionário ${corpo.nome} atualizado.` : `Funcionário ${corpo.nome} cadastrado.`)
+      setMensagem(`${corpo.externo ? 'Acesso externo' : 'Funcionário'} ${corpo.nome} ${idEmEdicao ? 'atualizado' : 'cadastrado'}.`)
       await carregar()
     } catch (e) {
       setErroSalvar(extrairMensagem(e, 'Não foi possível salvar o funcionário.'))
@@ -265,10 +273,12 @@ function ConteudoDaPaginaDeFuncionarios() {
   const filtrados = useMemo(
     () =>
       filtrarCadastroPessoa(
-        lista.map((f) => ({ ...f, nomeFantasia: f.cargo })),
+        lista
+          .filter((f) => filtroTipo === 'todos' || (filtroTipo === 'externos') === !!f.externo)
+          .map((f) => ({ ...f, nomeFantasia: f.cargo })),
         busca
       ).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
-    [lista, busca]
+    [lista, busca, filtroTipo]
   )
   const nomeEmpresa = useMemo(() => new Map(empresas.map((e) => [e.id, e.name])), [empresas])
 
@@ -291,7 +301,13 @@ function ConteudoDaPaginaDeFuncionarios() {
       <Modal
         aberto={modalAberto}
         aoFechar={fecharModal}
-        titulo={idEmEdicao ? `Editar funcionário — ${form.nome || 'sem nome'}` : 'Novo funcionário'}
+        titulo={
+          idEmEdicao
+            ? `Editar ${form.externo ? 'acesso externo' : 'funcionário'} — ${form.nome || 'sem nome'}`
+            : form.externo
+              ? 'Novo acesso externo'
+              : 'Novo funcionário'
+        }
         descricao="Campos com * são obrigatórios. Se o CPF já existir como cliente, fornecedor ou transportadora, os dados são reaproveitados."
         largura="3xl"
         rodape={
@@ -323,6 +339,27 @@ function ConteudoDaPaginaDeFuncionarios() {
 
           <fieldset className="space-y-3" disabled={bloqueado}>
             <legend className="mb-2 text-sm font-semibold">Identificação</legend>
+            <div className="flex flex-wrap gap-4" role="radiogroup" aria-label="Tipo de cadastro">
+              {([
+                [false, 'Funcionário', 'Tem contrato de trabalho com a empresa'],
+                [true, 'Externo', 'Só acesso ao sistema (contador, sócio, suporte)'],
+              ] as const).map(([valor, rotulo, dica]) => (
+                <label key={rotulo} htmlFor={`tipo-cadastro-${rotulo}`} className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input
+                    id={`tipo-cadastro-${rotulo}`}
+                    type="radio"
+                    name="tipoCadastro"
+                    className="mt-0.5 size-4"
+                    checked={form.externo === valor}
+                    onChange={() => set('externo', valor)}
+                  />
+                  <span>
+                    {rotulo}
+                    <span className="block text-xs text-muted-foreground">{dica}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
             <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
               <div>
                 <InputPadrao
@@ -362,6 +399,15 @@ function ConteudoDaPaginaDeFuncionarios() {
                 mensagemDeErro={erroVisivel('nome')}
               />
             </div>
+            <InputPadrao
+              rotulo="E-mail"
+              name="email"
+              type="email"
+              placeholder="Opcional"
+              value={form.email}
+              onChange={(e) => set('email', e.target.value)}
+              className="sm:w-1/2"
+            />
             {aviso?.tipo === 'importado' && (
               <p role="status" className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
                 ℹ {aviso.mensagem}
@@ -383,12 +429,12 @@ function ConteudoDaPaginaDeFuncionarios() {
           </fieldset>
 
           <fieldset className="space-y-3" disabled={bloqueado}>
-            <legend className="mb-2 text-sm font-semibold">Contrato</legend>
+            <legend className="mb-2 text-sm font-semibold">{form.externo ? 'Empresas e acesso' : 'Contrato'}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               <SelectNativo
-                rotulo="Cargo"
+                rotulo={form.externo ? 'Cargo (opcional — define o acesso)' : 'Cargo'}
                 name="cargoId"
-                obrigatorio
+                obrigatorio={!form.externo}
                 valor={form.cargoId}
                 aoMudar={(v) => {
                   tocarCampo('cargoId')
@@ -403,16 +449,18 @@ function ConteudoDaPaginaDeFuncionarios() {
                   )
                 }
               />
-              <InputPadrao
-                rotulo="Data de admissão"
-                name="dataAdmissao"
-                type="date"
-                obrigatorio
-                value={form.dataAdmissao}
-                onChange={(e) => set('dataAdmissao', e.target.value)}
-                onBlur={() => tocarCampo('dataAdmissao')}
-                mensagemDeErro={erroVisivel('dataAdmissao')}
-              />
+              {!form.externo && (
+                <InputPadrao
+                  rotulo="Data de admissão"
+                  name="dataAdmissao"
+                  type="date"
+                  obrigatorio
+                  value={form.dataAdmissao}
+                  onChange={(e) => set('dataAdmissao', e.target.value)}
+                  onBlur={() => tocarCampo('dataAdmissao')}
+                  mensagemDeErro={erroVisivel('dataAdmissao')}
+                />
+              )}
             </div>
 
             <div className="space-y-1.5" role="group" aria-labelledby="rotulo-empresas">
@@ -453,6 +501,8 @@ function ConteudoDaPaginaDeFuncionarios() {
               {erroVisivel('empresaIds') && <p className="text-sm text-destructive">{erroVisivel('empresaIds')}</p>}
             </div>
 
+            {!form.externo && (
+            <>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <InputPadrao
@@ -507,8 +557,72 @@ function ConteudoDaPaginaDeFuncionarios() {
                 return 'Usada no controle de ponto e no contracheque.'
               })()}
             />
+            </>
+            )}
           </fieldset>
 
+          <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
+            <legend className="px-1 text-sm font-semibold">Acesso ao sistema</legend>
+            <label htmlFor="acesso-habilitado" className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                id="acesso-habilitado"
+                name="acessoHabilitado"
+                type="checkbox"
+                className="mt-0.5 size-4"
+                checked={form.acessoHabilitado}
+                onChange={(e) => set('acessoHabilitado', e.target.checked)}
+              />
+              <span>
+                Pode entrar no sistema
+                <span className="block text-xs text-muted-foreground">
+                  O login é o CPF {form.cpf || '(preencha acima)'}. O que a pessoa acessa vem do cargo, mais os extras abaixo.
+                </span>
+              </span>
+            </label>
+            {form.acessoHabilitado && (
+              <div className="space-y-3">
+                <InputPadrao
+                  rotulo={form.temSenha ? 'Nova senha (deixe em branco para manter a atual)' : 'Senha de acesso'}
+                  name="senhaNova"
+                  type="password"
+                  autoComplete="new-password"
+                  obrigatorio={!form.temSenha}
+                  value={form.senhaNova}
+                  onChange={(e) => set('senhaNova', e.target.value)}
+                  onBlur={() => tocarCampo('senhaNova')}
+                  mensagemDeErro={erroVisivel('senhaNova')}
+                  className="sm:w-80"
+                />
+                {(() => {
+                  const cargo = cargos.find((c) => c.id === form.cargoId)
+                  if (cargo?.acesso?.administrador) {
+                    return <Aviso>O cargo {cargo.nome} é Administrador: acesso total, sem precisar de extras.</Aviso>
+                  }
+                  return (
+                    <details className="rounded-md border border-border p-2" open={form.paginasExtras.length + form.permissoesExtras.length > 0}>
+                      <summary className="cursor-pointer text-sm font-medium">
+                        Acessos extras desta pessoa ({form.paginasExtras.length} tela(s), {form.permissoesExtras.length} permissão(ões))
+                      </summary>
+                      <div className="pt-3">
+                        <SeletorAcessos
+                          nome="extras"
+                          paginas={form.paginasExtras}
+                          permissoes={form.permissoesExtras}
+                          aoMudarPaginas={(v) => set('paginasExtras', v)}
+                          aoMudarPermissoes={(v) => set('permissoesExtras', v)}
+                          doCargo={{ paginas: cargo?.acesso?.paginas ?? [], permissoes: cargo?.acesso?.permissoes ?? [] }}
+                          desabilitado={bloqueado}
+                        />
+                      </div>
+                    </details>
+                  )
+                })()}
+                {erroVisivel('paginasExtras') && <p className="text-sm text-destructive">{erroVisivel('paginasExtras')}</p>}
+              </div>
+            )}
+          </fieldset>
+
+          {!form.externo && (
           <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
             <legend className="px-1 text-sm font-semibold">Desligamento</legend>
             <p className="text-xs text-muted-foreground">Preencha só quando o funcionário sair da empresa.</p>
@@ -567,28 +681,57 @@ function ConteudoDaPaginaDeFuncionarios() {
                 )}
               </div>
             </div>
+            <p className="text-xs text-muted-foreground">Na data do desligamento o acesso ao sistema é bloqueado sozinho.</p>
           </fieldset>
+          )}
         </form>
       </Modal>
 
       <CardPadrao
         titulo="Funcionários"
-        descricao="Funcionários das empresas. O CPF é o mesmo cadastro de pessoa usado em clientes, fornecedores e transportadoras."
+        descricao="Funcionários e acessos ao sistema. O funcionário é o usuário: entra pelo CPF, com o acesso do cargo e os extras dele."
         acoes={
           podeCriar && (
-            <BotaoPrimario type="button" onClick={abrirNovo}>
-              + Novo funcionário
-            </BotaoPrimario>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => abrirNovo(true)}>
+                + Novo acesso externo
+              </Button>
+              <BotaoPrimario type="button" onClick={() => abrirNovo(false)}>
+                + Novo funcionário
+              </BotaoPrimario>
+            </div>
           )
         }
       >
-        <div className="mb-4">
-          <CampoBuscaLista
-            nomeCampo="busca-lista-funcionarios"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por nome, cargo ou CPF..."
-          />
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="min-w-64 flex-1">
+            <CampoBuscaLista
+              nomeCampo="busca-lista-funcionarios"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar por nome, cargo ou CPF..."
+            />
+          </div>
+          <div className="flex gap-1" role="group" aria-label="Filtrar cadastro">
+            {([
+              ['funcionarios', 'Funcionários'],
+              ['externos', 'Externos'],
+              ['todos', 'Todos'],
+            ] as const).map(([valor, rotulo]) => (
+              <button
+                key={valor}
+                type="button"
+                aria-pressed={filtroTipo === valor}
+                onClick={() => setFiltroTipo(valor)}
+                className={cn(
+                  'rounded-md border px-3 py-1.5 text-sm',
+                  filtroTipo === valor ? 'border-primary bg-primary/10 font-medium text-primary' : 'border-border hover:bg-accent'
+                )}
+              >
+                {rotulo} ({lista.filter((f) => valor === 'todos' || (valor === 'externos') === !!f.externo).length})
+              </button>
+            ))}
+          </div>
         </div>
 
         {erroLista && (
@@ -608,13 +751,14 @@ function ConteudoDaPaginaDeFuncionarios() {
                 <th className="px-2 py-2 font-medium">Admissão</th>
                 <th className="px-2 py-2 font-medium">Jornada</th>
                 <th className="px-2 py-2 font-medium">Situação</th>
+                <th className="px-2 py-2 font-medium">Acesso ao sistema</th>
               </tr>
             </thead>
             <tbody>
               {carregando &&
                 Array.from({ length: 3 }).map((_, i) => (
                   <tr key={i} className="border-b border-border last:border-0">
-                    {Array.from({ length: 7 }).map((__, j) => (
+                    {Array.from({ length: 8 }).map((__, j) => (
                       <td key={j} className="px-2 py-2">
                         <div className="h-4 animate-pulse rounded bg-muted" />
                       </td>
@@ -624,7 +768,7 @@ function ConteudoDaPaginaDeFuncionarios() {
 
               {!carregando && filtrados.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  <td colSpan={8} className="px-4 py-8 text-center text-sm text-muted-foreground">
                     {lista.length === 0 ? 'Nenhum funcionário cadastrado.' : 'Nenhum funcionário encontrado.'}
                   </td>
                 </tr>
@@ -644,7 +788,10 @@ function ConteudoDaPaginaDeFuncionarios() {
                         {f.cpf ? mascaraCpf(normalizarCpf(f.cpf)) : '—'}
                       </td>
                       <td className="px-2 py-2 text-muted-foreground">{f.cargo || '—'}</td>
-                      <td className="px-2 py-2 text-muted-foreground">
+                      <td
+                        className="max-w-[11rem] truncate whitespace-nowrap px-2 py-2 text-muted-foreground"
+                        title={(f.empresaIds ?? []).map((id) => nomeEmpresa.get(id) ?? id).join(', ')}
+                      >
                         {(f.empresaIds ?? []).map((id) => nomeEmpresa.get(id) ?? id).join(', ') || '—'}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">{dataBr(f.dataAdmissao)}</td>
@@ -652,12 +799,30 @@ function ConteudoDaPaginaDeFuncionarios() {
                         {jornadas.find((j) => j.id === f.jornadaId)?.nome ?? (f.escalaTrabalho || '—')}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2">
-                        <BadgeStatus variante={situacao === 'desligado' ? 'inativo' : 'ativo'}>
-                          {ROTULOS_SITUACAO[situacao]}
-                        </BadgeStatus>
-                        {situacao === 'desligado' && f.dataDesligamento && (
-                          <span className="ml-1 text-xs text-muted-foreground">em {dataBr(f.dataDesligamento)}</span>
+                        {f.externo ? (
+                          <BadgeStatus variante="info">Externo</BadgeStatus>
+                        ) : (
+                          <>
+                            <BadgeStatus variante={situacao === 'desligado' ? 'inativo' : 'ativo'}>
+                              {ROTULOS_SITUACAO[situacao]}
+                            </BadgeStatus>
+                            {situacao === 'desligado' && f.dataDesligamento && (
+                              <span className="ml-1 text-xs text-muted-foreground">em {dataBr(f.dataDesligamento)}</span>
+                            )}
+                            {!f.dataAdmissao && <span className="ml-1 text-xs text-amber-700">cadastro incompleto</span>}
+                          </>
                         )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {(() => {
+                          const s = situacaoAcesso(f, hoje)
+                          const legado = s === 'sem_cpf' && f.acesso?.loginLegado
+                          return (
+                            <BadgeStatus variante={s === 'ativo' ? 'sucesso' : s === 'sem_acesso' ? 'inativo' : legado ? 'pendente' : 'reprovado'}>
+                              {legado ? `Login antigo: ${f.acesso?.loginLegado}` : ROTULO_SITUACAO_ACESSO[s]}
+                            </BadgeStatus>
+                          )
+                        })()}
                       </td>
                     </LinhaTabelaClicavel>
                   )

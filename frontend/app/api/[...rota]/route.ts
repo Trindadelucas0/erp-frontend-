@@ -25,6 +25,15 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
+import {
+  encontrarParaLogin,
+  garantirMigracaoAcessos,
+  listarComoUsuarios,
+  montarPerfilPessoa,
+  motivoBloqueio,
+  prepararAcessoDoCorpo,
+  senhaConfere,
+} from '@/lib/servidor/acessos'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -52,7 +61,6 @@ const RECURSOS: Record<string, Recurso> = {
   'planos-financeiros': { colecao: 'planosFinanceiros', plural: 'planos', singular: 'plano' },
   cfops: { colecao: 'cfops', plural: 'cfops', singular: 'cfop' },
   companies: { colecao: 'empresas', plural: 'empresas', singular: 'empresa' },
-  users: { colecao: 'usuarios', plural: 'usuarios', singular: 'usuario' },
   roles: { colecao: 'papeis', plural: 'papeis', singular: 'papel' },
   permissions: { colecao: 'permissoes', plural: 'permissoes', singular: 'permissao' },
   requisicoes: { colecao: 'requisicoes', plural: 'requisicoes', singular: 'requisicao' },
@@ -93,11 +101,15 @@ function erro(mensagem: string, status: number) {
 function limpar<T>(valor: T): T {
   if (Array.isArray(valor)) return valor.map(limpar) as T
   if (valor && typeof valor === 'object') {
-    return Object.fromEntries(
-      Object.entries(valor as Record<string, unknown>)
+    const objeto = valor as Record<string, unknown>
+    const limpo = Object.fromEntries(
+      Object.entries(objeto)
         .filter(([chave]) => !CAMPOS_PRIVADOS.has(chave))
         .map(([chave, v]) => [chave, limpar(v)])
-    ) as T
+    )
+    // O hash da senha nunca sai; a tela só precisa saber se já existe senha.
+    if ('senhaHash' in objeto) limpo.temSenha = !!objeto.senhaHash
+    return limpo as T
   }
   return valor
 }
@@ -264,97 +276,29 @@ function tokenDaRequisicao(req: NextRequest): string | null {
   return cabecalho.startsWith('Bearer ') ? cabecalho.slice(7).trim() : null
 }
 
+/** A pessoa logada (o funcionário é o usuário). Desligamento ou bloqueio encerram a sessão. */
 function usuarioDaSessao(banco: Banco, req: NextRequest): Registro | null {
   const token = tokenDaRequisicao(req)
   if (!token) return null
-  const usuarioId = banco.sessoes?.[token]
-  if (!usuarioId) return null
-  const usuario = colecao(banco, 'usuarios').find((u) => u.id === usuarioId)
-  return usuario && usuario.active !== false ? usuario : null
+  const pessoaId = banco.sessoes?.[token]
+  if (!pessoaId) return null
+  const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === pessoaId)
+  return pessoa && !motivoBloqueio(pessoa, hojeIso()) ? pessoa : null
 }
 
-function montarPerfil(banco: Banco, usuario: Registro) {
-  const roles = (usuario.roles as { role: { name: string } }[] | undefined) ?? []
-  const ehAdmin = roles.some((r) => r.role?.name === 'admin')
-  const chaves = ((usuario.paginasPermitidas as { pageKey: string }[] | undefined) ?? []).map(
-    (p) => p.pageKey
-  )
-  return {
-    usuario: {
-      id: usuario.id,
-      name: usuario.name,
-      email: usuario.email,
-      active: usuario.active !== false,
-      cargo: usuario.cargo ?? undefined,
-      tema: usuario.tema ?? 'escuro',
-      roles: roles.map((r) => ({ role: { name: r.role.name } })),
-    },
-    ehAdmin,
-    paginasPermitidas: ehAdmin
-      ? paginasPermitidas
-      : paginasPermitidas.filter((p) => chaves.includes(p.chave)),
-    permissoesEfetivas: [],
-    empresas: colecao(banco, 'empresas')
-      .filter((e) => e.active !== false)
-      .map((e) => ({
-        company: { id: e.id, name: e.name, cnpj: e.cnpj, active: e.active !== false },
-      })),
-  }
-}
-
+/** Login pelo CPF (ou pelo login antigo, enquanto a pessoa não tem CPF cadastrado). */
 async function login(corpo: Record<string, unknown>) {
-  const identificador = String(corpo.email ?? corpo.login ?? corpo.usuario ?? '')
-    .trim()
-    .toLowerCase()
+  const identificador = String(corpo.cpf ?? corpo.email ?? corpo.login ?? corpo.usuario ?? '').trim()
   const senha = String(corpo.senha ?? corpo.password ?? '')
   return alterarBanco((banco) => {
-    const usuario = colecao(banco, 'usuarios').find(
-      (u) =>
-        String(u.login ?? '').toLowerCase() === identificador ||
-        String(u.email ?? '').toLowerCase() === identificador
-    )
-    if (!usuario || usuario.senhaHash !== hashSenha(senha)) {
-      return erro('Usuário ou senha incorretos', 401)
-    }
-    if (usuario.active === false) return erro('Usuário inativo', 401)
+    const pessoa = encontrarParaLogin(banco, identificador)
+    if (!pessoa || !senhaConfere(pessoa, senha)) return erro('CPF ou senha incorretos', 401)
+    const bloqueio = motivoBloqueio(pessoa, hojeIso())
+    if (bloqueio) return erro(bloqueio, 401)
     const token = novoId()
-    banco.sessoes = { ...(banco.sessoes ?? {}), [token]: usuario.id }
+    banco.sessoes = { ...(banco.sessoes ?? {}), [token]: pessoa.id }
     return json({ token })
   })
-}
-
-// ─── Usuários (corpo do formulário ≠ formato da lista) ───────────────────────
-
-function aplicarFormularioUsuario(banco: Banco, usuario: Registro, corpo: Record<string, unknown>) {
-  const papeis = colecao(banco, 'papeis')
-  const empresas = colecao(banco, 'empresas')
-  const permissoes = colecao(banco, 'permissoes')
-  if (corpo.nome !== undefined) usuario.name = corpo.nome
-  if (corpo.email !== undefined) usuario.email = corpo.email
-  if (corpo.cargo !== undefined) usuario.cargo = corpo.cargo || null
-  if (Array.isArray(corpo.idsDosPapeis)) {
-    usuario.roles = papeis
-      .filter((p) => (corpo.idsDosPapeis as string[]).includes(p.id))
-      .map((role) => ({ role }))
-  }
-  if (Array.isArray(corpo.idsDasEmpresas)) {
-    usuario.companies = empresas
-      .filter((e) => (corpo.idsDasEmpresas as string[]).includes(e.id))
-      .map((e) => ({ company: { id: e.id, name: e.name } }))
-  }
-  if (Array.isArray(corpo.idsDasPermissoesExtras)) {
-    usuario.permissoesExtras = permissoes
-      .filter((p) => (corpo.idsDasPermissoesExtras as string[]).includes(p.id))
-      .map((permission) => ({ permission }))
-  }
-  if (Array.isArray(corpo.chavesDasPaginas)) {
-    usuario.paginasPermitidas = (corpo.chavesDasPaginas as string[]).map((pageKey) => ({ pageKey }))
-  }
-  if (typeof corpo.senha === 'string' && corpo.senha) usuario.senhaHash = hashSenha(corpo.senha)
-  if (typeof corpo.novaSenha === 'string' && corpo.novaSenha) {
-    usuario.senhaHash = hashSenha(corpo.novaSenha)
-  }
-  if (!usuario.login && typeof usuario.email === 'string') usuario.login = usuario.email
 }
 
 // ─── Pendências (calculadas a partir das contas) ─────────────────────────────
@@ -478,20 +422,34 @@ async function rotaEspecial(
 
   if (caminho === 'auth/me' && metodo === 'GET') {
     const banco = await lerBanco()
-    return json(montarPerfil(banco, usuario))
+    return json(montarPerfilPessoa(banco, usuario))
   }
   if (caminho === 'auth/me/tema') {
     await alterarBanco((banco) => {
-      const u = colecao(banco, 'usuarios').find((x) => x.id === usuario.id)
-      if (u) u.tema = corpo.tema
+      const f = colecao(banco, 'funcionarios').find((x) => x.id === usuario.id)
+      if (f) f.tema = corpo.tema
     })
     return json({ ok: true, tema: corpo.tema })
   }
   if (caminho === 'auth/verificar-senha') {
-    if (usuario.senhaHash !== hashSenha(String(corpo.senha ?? ''))) {
+    if (!senhaConfere(usuario, String(corpo.senha ?? ''))) {
       return erro('Senha incorreta', 401)
     }
     return json({ ok: true, token: novoId(), tokenReauth: novoId() })
+  }
+
+  // Usuários agora são os funcionários com acesso. Leitura mantida para telas que listam vendedores.
+  if (segmentos[0] === 'users') {
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      const lista = listarComoUsuarios(banco)
+      if (segmentos[1]) {
+        const u = lista.find((x) => x.id === segmentos[1])
+        return u ? json({ usuario: u }) : erro('Usuário não encontrado', 404)
+      }
+      return json({ usuarios: lista, total: lista.length })
+    }
+    return erro('Usuários agora são cadastrados em Cadastros › Funcionários (seção Acesso ao sistema).', 410)
   }
   if (caminho === 'auth/logout') {
     const token = tokenDaRequisicao(req)
@@ -567,11 +525,17 @@ async function rotaEspecial(
   // Funcionário: um CPF só pode ter um cadastro de funcionário.
   if (segmentos[0] === 'funcionarios' && (metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH')) {
     const ignorarId = segmentos.length >= 2 ? segmentos[1] : undefined
-    if (corpo.cpf !== undefined) {
-      const banco = await lerBanco()
-      if (cpfDeFuncionarioDuplicado(banco, corpo.cpf, ignorarId)) {
-        return erro('CPF já cadastrado como funcionário.', 409)
-      }
+    const banco = await lerBanco()
+    if (corpo.cpf !== undefined && cpfDeFuncionarioDuplicado(banco, corpo.cpf, ignorarId)) {
+      return erro('CPF já cadastrado como funcionário.', 409)
+    }
+    // Acesso ao sistema: mescla com o salvo (a senha nunca volta da tela) e valida CPF/senha.
+    const existente = ignorarId ? colecao(banco, 'funcionarios').find((f) => f.id === ignorarId) : undefined
+    const problema = prepararAcessoDoCorpo(corpo, existente)
+    if (problema) return erro(problema, 400)
+    if (existente && segmentos[2] === undefined && usuario.id === existente.id && corpo.acesso) {
+      const novo = corpo.acesso as { habilitado?: boolean }
+      if (!novo.habilitado) return erro('Você não pode tirar o seu próprio acesso.', 400)
     }
     return null
   }
@@ -694,19 +658,7 @@ async function crud(
       const itens = colecao(banco, recurso.colecao)
       const agora = new Date().toISOString()
       const novo: Registro = { ...corpo, id: novoId(), createdAt: agora, updatedAt: agora }
-      if (recurso.colecao === 'usuarios') {
-        Object.assign(novo, {
-          active: true,
-          roles: [],
-          companies: [],
-          permissoesExtras: [],
-          paginasPermitidas: [],
-        })
-        aplicarFormularioUsuario(banco, novo, corpo)
-        for (const campo of ['nome', 'senha', 'idsDosPapeis', 'idsDasEmpresas', 'idsDasPermissoesExtras', 'chavesDasPaginas']) {
-          delete novo[campo]
-        }
-      } else {
+      {
         if (!('ativo' in novo) && !('active' in novo)) {
           if (itens.some((i) => 'active' in i)) novo.active = true
           else novo.ativo = true
@@ -747,10 +699,7 @@ async function crud(
   const atualizado = await alterarBanco((banco) => {
     const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
     if (!item) return null
-    if (recurso.colecao === 'usuarios') {
-      aplicarFormularioUsuario(banco, item, corpo)
-      if (acao === 'ativo') item.active = corpo.ativo ?? corpo.active ?? !item.active
-    } else if (acao === 'ativo') {
+    if (acao === 'ativo') {
       const valor = corpo.ativo ?? corpo.active
       if ('active' in item) item.active = valor ?? !item.active
       else item.ativo = valor ?? !item.ativo
@@ -791,6 +740,9 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   const segmentos = rota.map(decodeURIComponent).filter(Boolean)
   const caminho = segmentos.join('/')
   const corpo = await lerCorpo(req)
+
+  // Uma vez: papéis viram cargos com acesso e usuários viram funcionários.
+  await garantirMigracaoAcessos()
 
   if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
 

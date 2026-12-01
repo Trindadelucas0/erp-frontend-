@@ -20,7 +20,7 @@ import {
 } from '@/lib/rh/folha'
 import type { Jornada } from '@/lib/rh/jornadas'
 import { apurarMes } from '@/lib/rh/ponto'
-import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -123,6 +123,10 @@ export async function tratarPessoas(
   if (recurso === 'admissoes' && id && acao === 'concluir' && metodo === 'POST') {
     let mensagemErro = ''
     let statusErro = 400
+    const pedidoAcesso = (corpo.acesso ?? {}) as { habilitado?: boolean; senha?: string }
+    const comAcesso = !!pedidoAcesso.habilitado
+    const senhaAcesso = String(pedidoAcesso.senha ?? '')
+    if (comAcesso && senhaAcesso.length < 6) return falha('A senha de acesso precisa ter pelo menos 6 caracteres.')
     const resultado = await alterarBanco((banco) => {
       const adm = colecao(banco, 'admissoes').find((a) => a.id === id) as (Registro & Admissao) | undefined
       if (!adm) {
@@ -177,7 +181,15 @@ export async function tratarPessoas(
         cidade: adm.cidade || null,
         estado: adm.estado || null,
         admissaoId: adm.id,
+        externo: false,
         ativo: true,
+        // O funcionário é o usuário: com acesso, entra pelo CPF com as telas do cargo.
+        acesso: {
+          habilitado: comAcesso,
+          senhaHash: comAcesso ? hashSenha(senhaAcesso) : null,
+          paginasExtras: [],
+          permissoesExtras: [],
+        },
         createdAt: agora,
         updatedAt: agora,
       }

@@ -4,6 +4,7 @@
  * fornecedores e transportadoras (ver /funcionarios/por-documento).
  */
 import { mascaraCpf, normalizarCpf, validarCpf } from './documentos'
+import { validarSenhaNova, type AcessoPessoa } from './acessos'
 
 export type TipoDesligamento = 'indenizado' | 'trabalhado'
 
@@ -35,11 +36,18 @@ export type Funcionario = {
   dataDesligamento: string | null
   tipoDesligamento: TipoDesligamento | null
   ativo?: boolean
+  /** Externo: tem acesso ao sistema mas não é funcionário (contador, sócio, suporte). */
+  externo?: boolean
+  email?: string | null
+  /** O funcionário é o usuário: login pelo CPF, acesso do cargo + extras. */
+  acesso?: AcessoPessoa | null
 }
 
 export type FormFuncionario = {
+  externo: boolean
   cpf: string
   nome: string
+  email: string
   cargoId: string
   jornadaId: string
   empresaIds: string[]
@@ -48,11 +56,19 @@ export type FormFuncionario = {
   salario: string
   dataDesligamento: string
   tipoDesligamento: TipoDesligamento | ''
+  acessoHabilitado: boolean
+  paginasExtras: string[]
+  permissoesExtras: string[]
+  /** Já existe senha gravada (o hash nunca vem para a tela). */
+  temSenha: boolean
+  senhaNova: string
 }
 
 export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
+  externo: false,
   cpf: '',
   nome: '',
+  email: '',
   cargoId: '',
   jornadaId: '',
   empresaIds: [],
@@ -61,6 +77,11 @@ export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
   salario: '',
   dataDesligamento: '',
   tipoDesligamento: '',
+  acessoHabilitado: false,
+  paginasExtras: [],
+  permissoesExtras: [],
+  temSenha: false,
+  senhaNova: '',
 }
 
 export type ErrosFuncionario = Partial<Record<keyof FormFuncionario, string>>
@@ -155,8 +176,22 @@ export function validarFormFuncionario(form: FormFuncionario): ErrosFuncionario 
   if (!cpf) erros.cpf = 'Informe o CPF.'
   else if (cpf.length !== 11 || !validarCpf(cpf)) erros.cpf = 'CPF inválido — verifique os dígitos.'
   if (!form.nome.trim()) erros.nome = 'Informe o nome.'
-  if (!form.cargoId) erros.cargoId = 'Escolha o cargo.'
   if (!form.empresaIds.length) erros.empresaIds = 'Selecione pelo menos uma empresa.'
+
+  // Acesso ao sistema: login pelo CPF (validado acima) + senha.
+  const erroSenha = validarSenhaNova(form.senhaNova)
+  if (erroSenha) erros.senhaNova = erroSenha
+  else if (form.acessoHabilitado && !form.temSenha && !form.senhaNova) erros.senhaNova = 'Defina a senha de acesso.'
+
+  // Externo (contador, sócio, suporte) não tem contrato de trabalho.
+  if (form.externo) {
+    if (form.acessoHabilitado && !form.cargoId && !form.paginasExtras.length) {
+      erros.paginasExtras = 'Escolha um cargo ou marque as telas que esta pessoa pode abrir.'
+    }
+    return erros
+  }
+
+  if (!form.cargoId) erros.cargoId = 'Escolha o cargo.'
   if (!form.dataAdmissao) erros.dataAdmissao = 'Informe a data de admissão.'
 
   const contrato = interpretarContratoExperiencia(form.contratoExperiencia)
@@ -180,8 +215,15 @@ export function validarFormFuncionario(form: FormFuncionario): ErrosFuncionario 
 
 export function funcionarioParaForm(f: Partial<Funcionario>): FormFuncionario {
   return {
+    externo: !!f.externo,
     cpf: f.cpf ? mascaraCpf(f.cpf) : '',
     nome: f.nome ?? '',
+    email: f.email ?? '',
+    acessoHabilitado: !!f.acesso?.habilitado,
+    paginasExtras: [...(f.acesso?.paginasExtras ?? [])],
+    permissoesExtras: [...(f.acesso?.permissoesExtras ?? [])],
+    temSenha: !!f.acesso?.temSenha,
+    senhaNova: '',
     cargoId: f.cargoId ?? '',
     jornadaId: f.jornadaId ?? '',
     empresaIds: Array.isArray(f.empresaIds) ? [...f.empresaIds] : [],
@@ -202,19 +244,29 @@ export function formParaCorpoFuncionario(
   nomes: { cargo?: string; jornada?: string } = {}
 ) {
   const salario = interpretarSalario(form.salario)
+  const externo = form.externo
   return {
     tipo: 'PF' as const,
+    externo,
     cpf: normalizarCpf(form.cpf),
     nome: form.nome.trim(),
+    email: form.email.trim() || null,
     cargoId: form.cargoId || null,
     cargo: nomes.cargo ?? '',
-    jornadaId: form.jornadaId || null,
-    escalaTrabalho: nomes.jornada || null,
+    jornadaId: externo ? null : form.jornadaId || null,
+    escalaTrabalho: externo ? null : nomes.jornada || null,
     empresaIds: form.empresaIds,
-    dataAdmissao: form.dataAdmissao,
-    contratoExperiencia: normalizarContratoExperiencia(form.contratoExperiencia) || null,
-    salario: salario === null || Number.isNaN(salario) ? null : salario,
-    dataDesligamento: form.dataDesligamento || null,
-    tipoDesligamento: form.dataDesligamento && form.tipoDesligamento ? form.tipoDesligamento : null,
+    dataAdmissao: externo ? '' : form.dataAdmissao,
+    contratoExperiencia: externo ? null : normalizarContratoExperiencia(form.contratoExperiencia) || null,
+    salario: externo || salario === null || Number.isNaN(salario) ? null : salario,
+    dataDesligamento: externo ? null : form.dataDesligamento || null,
+    tipoDesligamento: !externo && form.dataDesligamento && form.tipoDesligamento ? form.tipoDesligamento : null,
+    acesso: {
+      habilitado: form.acessoHabilitado,
+      paginasExtras: form.paginasExtras,
+      permissoesExtras: form.permissoesExtras,
+    },
+    // Só vai quando digitada; a API grava o hash e nunca devolve a senha.
+    ...(form.senhaNova ? { senhaNova: form.senhaNova } : {}),
   }
 }

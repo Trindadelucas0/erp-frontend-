@@ -14,6 +14,7 @@ import { InputPadrao } from '@/components/ui/input-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { limparSessaoLocal, salvarTokenNaSessao } from '@/lib/sessao-local'
 import { textoVersaoSistema } from '@/lib/versao-sistema'
+import { mascaraCpf } from '@/lib/documentos'
 
 function extrairMensagemDeErro(erro: unknown, padrao: string): string {
   const resposta = (erro as {
@@ -67,7 +68,7 @@ export default function PaginaDeLogin() {
       }
 
       setMensagemDeErro(
-        extrairMensagemDeErro(erro, 'Usuário ou senha incorretos')
+        extrairMensagemDeErro(erro, 'CPF ou senha incorretos')
       )
     } finally {
       setEnviando(false)
@@ -97,15 +98,25 @@ export default function PaginaDeLogin() {
 
       <CardPadrao className="w-full">
         <form onSubmit={aoEnviarFormulario} className="space-y-4">
-          <InputPadrao
-            rotulo="Usuário"
-            type="text"
-            autoComplete="username"
-            placeholder="admin"
-            value={email}
-            onChange={(evento) => setEmail(evento.target.value)}
-            required
-          />
+          <div className="space-y-1">
+            <InputPadrao
+              rotulo="CPF"
+              name="cpf"
+              type="text"
+              autoComplete="username"
+              placeholder="000.000.000-00"
+              value={email}
+              onChange={(evento) => {
+                const valor = evento.target.value
+                // Só números → máscara de CPF; com letras é o login antigo (ex.: admin).
+                setEmail(/[a-z@]/i.test(valor) ? valor : mascaraCpf(valor))
+              }}
+              required
+            />
+            <p className="text-xs text-muted-foreground">
+              Quem ainda não tem CPF no cadastro entra com o login antigo (ex.: admin).
+            </p>
+          </div>
 
           <InputPadrao
             rotulo="Senha"

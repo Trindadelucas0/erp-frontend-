@@ -60,6 +60,8 @@ function ConteudoContratacao() {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [avisoCpf, setAvisoCpf] = useState<{ tipo: 'info' | 'erro'; texto: string } | null>(null)
+  const [criarAcesso, setCriarAcesso] = useState(false)
+  const [senhaAcesso, setSenhaAcesso] = useState('')
   const [mensagem, setMensagem] = useState('')
   const formRef = useRef(form)
   formRef.current = form
@@ -107,6 +109,8 @@ function ConteudoContratacao() {
   function abrir(a?: Admissao) {
     resetarConsulta()
     setIdEdicao(a?.id ?? null)
+    setCriarAcesso(false)
+    setSenhaAcesso('')
     const f = paraForm(a)
     if (!a && empresas.itens.length === 1) f.empresaIds = [empresas.itens[0].id]
     setForm(f)
@@ -147,12 +151,18 @@ function ConteudoContratacao() {
   async function concluir() {
     if (pendencias.length) return setErro(`Para concluir, falta: ${pendencias.join(', ')}.`)
     if (cpfDuplicado) return setErro(avisoCpf?.texto ?? 'CPF já é funcionário.')
+    if (criarAcesso && senhaAcesso.length < 6) return setErro('A senha de acesso precisa ter pelo menos 6 caracteres.')
     setSalvando(true)
     setErro('')
     try {
       const id = await salvarRascunho()
-      await clienteHttp.post(`/admissoes/${id}/concluir`)
-      setMensagem(`Admissão de ${form.nome} concluída. ${form.nome} já aparece em Cadastros › Funcionários.`)
+      // A senha vai só na conclusão (não fica gravada na admissão).
+      await clienteHttp.post(`/admissoes/${id}/concluir`, { acesso: { habilitado: criarAcesso, senha: criarAcesso ? senhaAcesso : '' } })
+      setMensagem(
+        `Admissão de ${form.nome} concluída. ${form.nome} já aparece em Cadastros › Funcionários` +
+          (criarAcesso ? ' e já pode entrar no sistema com o CPF.' : '.')
+      )
+      setSenhaAcesso('')
       setAberto(false)
       await admissoes.recarregar()
     } catch (err) {
@@ -374,6 +384,37 @@ function ConteudoContratacao() {
                       )
                     })}
                   </div>
+                </div>
+                <div className="space-y-2 rounded-md border border-border p-3">
+                  <label htmlFor="admissao-criar-acesso" className="flex cursor-pointer items-start gap-2 text-sm">
+                    <input
+                      id="admissao-criar-acesso"
+                      name="criarAcesso"
+                      type="checkbox"
+                      className="mt-0.5 size-4"
+                      checked={criarAcesso}
+                      onChange={(e) => setCriarAcesso(e.target.checked)}
+                    />
+                    <span>
+                      Vai usar o sistema
+                      <span className="block text-xs text-muted-foreground">
+                        Ao concluir, já cria o acesso: login pelo CPF, com as telas do cargo{' '}
+                        {cargos.itens.find((c) => c.id === form.cargoId)?.nome ?? ''}.
+                      </span>
+                    </span>
+                  </label>
+                  {criarAcesso && (
+                    <InputPadrao
+                      rotulo="Senha inicial"
+                      name="senhaAcesso"
+                      type="password"
+                      autoComplete="new-password"
+                      value={senhaAcesso}
+                      onChange={(e) => setSenhaAcesso(e.target.value)}
+                      className="sm:w-72"
+                      mensagemDeErro={senhaAcesso && senhaAcesso.length < 6 ? 'Mínimo de 6 caracteres.' : undefined}
+                    />
+                  )}
                 </div>
                 <div className="flex justify-between">
                   <Button type="button" variant="outline" onClick={() => setAba('pessoais')}>← Dados pessoais</Button>

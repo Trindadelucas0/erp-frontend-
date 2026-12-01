@@ -29,6 +29,8 @@ export type Cargo = {
   setor: string
   descricao: string
   metricas: MetricaCargo[]
+  /** O que quem ocupa o cargo acessa no sistema (o antigo "papel"). */
+  acesso?: { administrador: boolean; paginas: string[]; permissoes: string[] }
   ativo?: boolean
 }
 
