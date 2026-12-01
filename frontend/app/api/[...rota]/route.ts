@@ -53,6 +53,7 @@ import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/s
 import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
 import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
+import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -1236,6 +1237,20 @@ async function rotear(
 
   const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
+
+  // Sugestão de compras: calcula (só leitura) e gera o pedido de compra em rascunho.
+  if (segmentos[0] === 'sugestao-compras') {
+    try {
+      const resposta =
+        segmentos[1] === 'calcular'
+          ? tratarSugestaoCompras(await lerBanco(), req.method, segmentos, corpo, usuario)
+          : await alterarBanco((b) => tratarSugestaoCompras(b, req.method, segmentos, corpo, usuario))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroSugestao) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
 
   // Cadastro de NCM (Configurações › Fiscal › NCM).
   if (segmentos[0] === 'ncms') {

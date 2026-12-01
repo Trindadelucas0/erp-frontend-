@@ -16,6 +16,7 @@ export const paginasPermitidas = [
   { chave: 'nota-manual', caminho: '/notas-fiscais/manual', rotulo: 'Gerar nota manual' },
   { chave: 'apuracao-impostos', caminho: '/notas-fiscais/apuracao', rotulo: 'Apuração de impostos' },
   { chave: 'receber-pagamento', caminho: '/receber-pagamento', rotulo: 'Receber pagamento' },
+  { chave: 'sugestao-compras', caminho: '/sugestao-compras', rotulo: 'Sugestão de compras' },
   { chave: 'pedidos-compra', caminho: '/pedidos-compra', rotulo: 'Pedidos de Compra' },
   { chave: 'entrada-notas', caminho: '/entrada-notas', rotulo: 'Entrada de Notas' },
   { chave: 'auditoria-entradas', caminho: '/auditoria-entradas', rotulo: 'Auditoria de entradas' },

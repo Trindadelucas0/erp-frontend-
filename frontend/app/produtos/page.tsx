@@ -154,6 +154,10 @@ type FormProduto = {
   nomeCompra: string
   precoCusto: string
   precoVenda: string
+  /** Reposição (sugestão de compras): estoque mínimo/máximo e prazo de entrega do fornecedor. */
+  estoqueMinimo: string
+  estoqueMaximo: string
+  prazoReposicaoDias: string
   fornecedores: FornecedorProdutoForm[]
   similares: ProdutoSimilarItem[]
   agruparSimilaresRuptura: boolean
@@ -197,6 +201,9 @@ const formVazio: FormProduto = {
   nomeCompra: '',
   precoCusto: '',
   precoVenda: '',
+  estoqueMinimo: '',
+  estoqueMaximo: '',
+  prazoReposicaoDias: '',
   fornecedores: [],
   similares: [],
   agruparSimilaresRuptura: false,
@@ -419,7 +426,10 @@ function ConteudoDaPagina() {
           )
           const multiplicadorOk =
             Object.keys(calcularErrosFornecedores(form.unidade, form.fornecedores)).length === 0
-          return fornecedoresOk && multiplicadorOk
+          const minimo = num(form.estoqueMinimo)
+          const maximo = num(form.estoqueMaximo)
+          const reposicaoOk = minimo == null || maximo == null || maximo >= minimo
+          return fornecedoresOk && multiplicadorOk && reposicaoOk
         },
       },
       { id: 'fiscal', validar: () => !form.ncm || /^\d{8}$/.test(form.ncm.replace(/\D/g, '')) },
@@ -643,7 +653,7 @@ function ConteudoDaPagina() {
 
       fecharModalDuplicar()
 
-      setForm(formDuplicado)
+      setForm({ ...formOrigem, ...formDuplicado })
       setModoEdicao(false)
       setModoVisualizacao(false)
       setVeioDeDuplicacao(true)
@@ -720,6 +730,9 @@ function ConteudoDaPagina() {
       })),
       nomeCompra: (p.nomeCompra as string | null) ?? '',
       precoCusto: p.precoCusto != null ? String(p.precoCusto) : '',
+      estoqueMinimo: p.estoqueMinimo != null ? String(p.estoqueMinimo) : '',
+      estoqueMaximo: p.estoqueMaximo != null ? String(p.estoqueMaximo) : '',
+      prazoReposicaoDias: p.prazoReposicaoDias != null ? String(p.prazoReposicaoDias) : '',
       precoVenda: p.precoVenda != null ? String(p.precoVenda) : '',
       fornecedores: ((p.fornecedores as Array<{
         fornecedorPessoaId: string
@@ -866,6 +879,9 @@ function ConteudoDaPagina() {
       nomeCompra: form.nomeCompra.trim() || undefined,
       precoCusto: num(form.precoCusto),
       precoVenda: num(form.precoVenda),
+      estoqueMinimo: form.estoqueMinimo.trim() ? num(form.estoqueMinimo) : null,
+      estoqueMaximo: form.estoqueMaximo.trim() ? num(form.estoqueMaximo) : null,
+      prazoReposicaoDias: form.prazoReposicaoDias.trim() ? Math.round(num(form.prazoReposicaoDias) ?? 0) : null,
       fornecedores: form.fornecedores
         .filter((f) => f.fornecedorPessoaId.trim())
         .map((f, ordem) => ({
@@ -1094,6 +1110,10 @@ function ConteudoDaPagina() {
           Math.abs(multiploVendaNum - Math.round(multiploVendaNum)) >= 1e-9
         ? 'Quando não permite venda fracionada, o múltiplo de venda deve ser um número inteiro.'
         : undefined
+  const minimoNum = num(form.estoqueMinimo)
+  const maximoNum = num(form.estoqueMaximo)
+  const erroReposicao =
+    minimoNum != null && maximoNum != null && maximoNum < minimoNum ? 'O estoque máximo não pode ser menor que o mínimo.' : undefined
   const ncmForaDoCadastro =
     !!form.ncm.trim() && ncmsCadastrados.length > 0 && !ncmsCadastrados.some((n) => n.codigo === form.ncm.replace(/\D/g, ''))
   const erroNcm =
@@ -1721,6 +1741,42 @@ function ConteudoDaPagina() {
                   inputMode="decimal"
                 />
               </div>
+              <fieldset className="space-y-2 rounded-lg border border-border p-4">
+                <legend className="px-1 text-sm font-medium">Reposição (usado na Sugestão de compras)</legend>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <InputPadrao
+                    rotulo="Estoque mínimo"
+                    name="estoque-minimo"
+                    value={form.estoqueMinimo}
+                    onChange={(e) => setForm((f) => ({ ...f, estoqueMinimo: e.target.value.replace(/[^\d,.]/g, '') }))}
+                    disabled={camposDesabilitados}
+                    placeholder="Opcional"
+                    inputMode="decimal"
+                    mensagemDeErro={erroReposicao}
+                  />
+                  <InputPadrao
+                    rotulo="Estoque máximo"
+                    name="estoque-maximo"
+                    value={form.estoqueMaximo}
+                    onChange={(e) => setForm((f) => ({ ...f, estoqueMaximo: e.target.value.replace(/[^\d,.]/g, '') }))}
+                    disabled={camposDesabilitados}
+                    placeholder="Opcional"
+                    inputMode="decimal"
+                  />
+                  <InputPadrao
+                    rotulo="Prazo de reposição (dias)"
+                    name="prazo-reposicao-dias"
+                    value={form.prazoReposicaoDias}
+                    onChange={(e) => setForm((f) => ({ ...f, prazoReposicaoDias: e.target.value.replace(/\D/g, '').slice(0, 3) }))}
+                    disabled={camposDesabilitados}
+                    placeholder="Em branco = do fornecedor ou da tela"
+                    inputMode="numeric"
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Prazo de reposição = dias que o fornecedor leva para entregar este produto. Tem prioridade sobre o do fornecedor e o da tela.
+                </p>
+              </fieldset>
               <ListaFornecedoresProduto
                 itens={form.fornecedores}
                 opcoesFornecedores={fornecedores}

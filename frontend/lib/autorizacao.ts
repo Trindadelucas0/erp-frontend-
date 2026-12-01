@@ -39,6 +39,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   'devolucoes-venda': { modulo: 'vendas' },
   'notas-fiscais': { telasGravar: TELAS_NOTAS, telasLer: TELAS_NOTAS },
   'pedidos-compra': { modulo: 'compras' },
+  'sugestao-compras': { telasGravar: ['sugestao-compras'], telasLer: ['sugestao-compras'] },
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
   'estrutura-wms': { modulo: 'estoque' },
@@ -94,6 +95,11 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (metodo !== 'GET') {
     if (recurso === 'receber-pagamento') {
       return perfil.permissoes.includes('vendas:create') ? '' : 'Sem permissão para esta ação (vendas:create).'
+    }
+    // Gerar o pedido a partir da sugestão é criar pedido de compra.
+    if (recurso === 'sugestao-compras' && segmentos[1] === 'pedido') {
+      if (!temTela(perfil, ['sugestao-compras'])) return 'Sem acesso à tela Sugestão de compras.'
+      return perfil.permissoes.includes('compras:create') ? '' : 'Sem permissão para criar pedido de compra (compras:create).'
     }
     // Conferência e baixa da devolução são da logística (tela Confirmar devolução).
     if (recurso === 'devolucoes-venda' && ['bipar', 'qualidade', 'receber'].includes(segmentos[2] ?? '')) {

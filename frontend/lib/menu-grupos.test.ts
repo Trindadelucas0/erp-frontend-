@@ -33,7 +33,7 @@ describe('GRUPOS_DO_MENU', () => {
 
   it('Compras não contém contagens', () => {
     const compras = GRUPOS_DO_MENU.find((grupo) => grupo.id === 'compras')
-    expect(compras?.chaves).toEqual(['pedidos-compra', 'entrada-notas', 'auditoria-entradas'])
+    expect(compras?.chaves).toEqual(['sugestao-compras', 'pedidos-compra', 'entrada-notas', 'auditoria-entradas'])
     expect(compras?.chaves).not.toContain('contagens')
   })
 
