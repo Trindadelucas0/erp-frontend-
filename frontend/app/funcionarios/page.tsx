@@ -23,9 +23,11 @@ import { mascaraCpf, normalizarCpf } from '@/lib/documentos'
 import { filtrarCadastroPessoa } from '@/lib/normalizar-busca'
 import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
+import { SelectNativo } from '@/components/pessoas/comum'
+import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
+import type { Cargo } from '@/lib/rh/desempenho'
 import {
   CONTRATOS_EXPERIENCIA_SUGERIDOS,
-  ESCALAS_SUGERIDAS,
   FORM_FUNCIONARIO_VAZIO,
   ROTULOS_SITUACAO,
   TIPOS_DESLIGAMENTO,
@@ -106,6 +108,8 @@ function ConteudoDaPaginaDeFuncionarios() {
 
   const [lista, setLista] = useState<Funcionario[]>([])
   const [empresas, setEmpresas] = useState<Empresa[]>([])
+  const [cargos, setCargos] = useState<Cargo[]>([])
+  const [jornadas, setJornadas] = useState<Jornada[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erroLista, setErroLista] = useState('')
   const [busca, setBusca] = useState('')
@@ -128,12 +132,16 @@ function ConteudoDaPaginaDeFuncionarios() {
   const carregar = useCallback(async () => {
     setCarregando(true)
     try {
-      const [rf, re] = await Promise.all([
+      const [rf, re, rc, rj] = await Promise.all([
         clienteHttp.get<{ funcionarios?: Funcionario[] }>('/funcionarios'),
         clienteHttp.get<{ empresas?: Empresa[] }>('/companies'),
+        clienteHttp.get<{ cargos?: Cargo[] }>('/cargos'),
+        clienteHttp.get<{ jornadas?: Jornada[] }>('/jornadas'),
       ])
       setLista(rf.data.funcionarios ?? [])
       setEmpresas((re.data.empresas ?? []).filter((e) => e.active !== false))
+      setCargos((rc.data.cargos ?? []).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+      setJornadas((rj.data.jornadas ?? []).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
       setErroLista('')
     } catch (e) {
       setErroLista(extrairMensagem(e, 'Não foi possível carregar os funcionários.'))
@@ -237,7 +245,10 @@ function ConteudoDaPaginaDeFuncionarios() {
     setSalvando(true)
     setErroSalvar('')
     try {
-      const corpo = formParaCorpoFuncionario(form)
+      const corpo = formParaCorpoFuncionario(form, {
+        cargo: cargos.find((c) => c.id === form.cargoId)?.nome,
+        jornada: jornadas.find((j) => j.id === form.jornadaId)?.nome,
+      })
       if (idEmEdicao) await clienteHttp.put(`/funcionarios/${idEmEdicao}`, corpo)
       else await clienteHttp.post('/funcionarios', corpo)
       setModalAberto(false)
@@ -374,15 +385,23 @@ function ConteudoDaPaginaDeFuncionarios() {
           <fieldset className="space-y-3" disabled={bloqueado}>
             <legend className="mb-2 text-sm font-semibold">Contrato</legend>
             <div className="grid gap-3 sm:grid-cols-2">
-              <InputPadrao
+              <SelectNativo
                 rotulo="Cargo"
-                name="cargo"
+                name="cargoId"
                 obrigatorio
-                placeholder="Ex.: Conferente"
-                value={form.cargo}
-                onChange={(e) => set('cargo', e.target.value)}
-                onBlur={() => tocarCampo('cargo')}
-                mensagemDeErro={erroVisivel('cargo')}
+                valor={form.cargoId}
+                aoMudar={(v) => {
+                  tocarCampo('cargoId')
+                  set('cargoId', v)
+                }}
+                opcoes={cargos.map((c) => ({ valor: c.id, rotulo: c.nome }))}
+                placeholder={cargos.length ? 'Selecione o cargo...' : 'Nenhum cargo cadastrado'}
+                mensagemDeErro={erroVisivel('cargoId')}
+                dica={
+                  cargos.length ? undefined : (
+                    <>Cadastre em <a className="text-primary underline" href="/pessoas/cargos">Pessoas › Cargos</a>.</>
+                  )
+                }
               />
               <InputPadrao
                 rotulo="Data de admissão"
@@ -471,22 +490,23 @@ function ConteudoDaPaginaDeFuncionarios() {
               />
             </div>
 
-            <div className="space-y-1.5 sm:w-1/2 sm:pr-1.5">
-              <InputPadrao
-                rotulo="Escala de trabalho"
-                name="escalaTrabalho"
-                placeholder="Ex.: 6x1, 12x36"
-                value={form.escalaTrabalho}
-                onChange={(e) => set('escalaTrabalho', e.target.value)}
-              />
-              <AtalhosDeValor
-                rotulo="Escalas comuns"
-                valores={ESCALAS_SUGERIDAS}
-                valorAtual={form.escalaTrabalho}
-                aoEscolher={(v) => set('escalaTrabalho', v)}
-                disabled={bloqueado}
-              />
-            </div>
+            <SelectNativo
+              className="sm:w-1/2 sm:pr-1.5"
+              rotulo="Jornada (escala de trabalho)"
+              name="jornadaId"
+              valor={form.jornadaId}
+              aoMudar={(v) => set('jornadaId', v)}
+              opcoes={jornadas.map((j) => ({ valor: j.id, rotulo: j.setor ? `${j.nome} (${j.setor})` : j.nome }))}
+              placeholder={jornadas.length ? 'Selecione a jornada...' : 'Nenhuma jornada cadastrada'}
+              dica={(() => {
+                const j = jornadas.find((x) => x.id === form.jornadaId)
+                if (j) return resumoJornada(j)
+                if (!jornadas.length) {
+                  return <>Cadastre em <a className="text-primary underline" href="/pessoas/jornadas">Pessoas › Jornadas</a>.</>
+                }
+                return 'Usada no controle de ponto e no contracheque.'
+              })()}
+            />
           </fieldset>
 
           <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
@@ -586,7 +606,7 @@ function ConteudoDaPaginaDeFuncionarios() {
                 <th className="px-2 py-2 font-medium">Cargo</th>
                 <th className="px-2 py-2 font-medium">Empresas</th>
                 <th className="px-2 py-2 font-medium">Admissão</th>
-                <th className="px-2 py-2 font-medium">Escala</th>
+                <th className="px-2 py-2 font-medium">Jornada</th>
                 <th className="px-2 py-2 font-medium">Situação</th>
               </tr>
             </thead>
@@ -628,7 +648,9 @@ function ConteudoDaPaginaDeFuncionarios() {
                         {(f.empresaIds ?? []).map((id) => nomeEmpresa.get(id) ?? id).join(', ') || '—'}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">{dataBr(f.dataAdmissao)}</td>
-                      <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">{f.escalaTrabalho || '—'}</td>
+                      <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">
+                        {jornadas.find((j) => j.id === f.jornadaId)?.nome ?? (f.escalaTrabalho || '—')}
+                      </td>
                       <td className="whitespace-nowrap px-2 py-2">
                         <BadgeStatus variante={situacao === 'desligado' ? 'inativo' : 'ativo'}>
                           {ROTULOS_SITUACAO[situacao]}

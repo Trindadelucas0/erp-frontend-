@@ -15,9 +15,6 @@ export const TIPOS_DESLIGAMENTO: readonly { valor: TipoDesligamento; rotulo: str
 /** Modelos comuns de contrato de experiência (máximo legal: 90 dias, uma prorrogação). */
 export const CONTRATOS_EXPERIENCIA_SUGERIDOS = ['30/60', '45/45', '90'] as const
 
-/** Escalas de trabalho mais usadas, oferecidas como sugestão no campo. */
-export const ESCALAS_SUGERIDAS = ['5x2', '6x1', '12x36', '4x3'] as const
-
 export const LIMITE_EXPERIENCIA_DIAS = 90
 
 export type Funcionario = {
@@ -25,7 +22,11 @@ export type Funcionario = {
   tipo?: 'PF'
   cpf: string
   nome: string
+  /** Cargo cadastrado em Pessoas › Cargos (o nome fica copiado em `cargo`). */
+  cargoId?: string | null
   cargo: string
+  /** Jornada cadastrada em Pessoas › Jornadas (o nome fica copiado em `escalaTrabalho`). */
+  jornadaId?: string | null
   empresaIds: string[]
   dataAdmissao: string
   contratoExperiencia: string | null
@@ -39,12 +40,12 @@ export type Funcionario = {
 export type FormFuncionario = {
   cpf: string
   nome: string
-  cargo: string
+  cargoId: string
+  jornadaId: string
   empresaIds: string[]
   dataAdmissao: string
   contratoExperiencia: string
   salario: string
-  escalaTrabalho: string
   dataDesligamento: string
   tipoDesligamento: TipoDesligamento | ''
 }
@@ -52,12 +53,12 @@ export type FormFuncionario = {
 export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
   cpf: '',
   nome: '',
-  cargo: '',
+  cargoId: '',
+  jornadaId: '',
   empresaIds: [],
   dataAdmissao: '',
   contratoExperiencia: '',
   salario: '',
-  escalaTrabalho: '',
   dataDesligamento: '',
   tipoDesligamento: '',
 }
@@ -154,7 +155,7 @@ export function validarFormFuncionario(form: FormFuncionario): ErrosFuncionario 
   if (!cpf) erros.cpf = 'Informe o CPF.'
   else if (cpf.length !== 11 || !validarCpf(cpf)) erros.cpf = 'CPF inválido — verifique os dígitos.'
   if (!form.nome.trim()) erros.nome = 'Informe o nome.'
-  if (!form.cargo.trim()) erros.cargo = 'Informe o cargo.'
+  if (!form.cargoId) erros.cargoId = 'Escolha o cargo.'
   if (!form.empresaIds.length) erros.empresaIds = 'Selecione pelo menos uma empresa.'
   if (!form.dataAdmissao) erros.dataAdmissao = 'Informe a data de admissão.'
 
@@ -181,30 +182,38 @@ export function funcionarioParaForm(f: Partial<Funcionario>): FormFuncionario {
   return {
     cpf: f.cpf ? mascaraCpf(f.cpf) : '',
     nome: f.nome ?? '',
-    cargo: f.cargo ?? '',
+    cargoId: f.cargoId ?? '',
+    jornadaId: f.jornadaId ?? '',
     empresaIds: Array.isArray(f.empresaIds) ? [...f.empresaIds] : [],
     dataAdmissao: f.dataAdmissao ?? '',
     contratoExperiencia: f.contratoExperiencia ?? '',
     salario: formatarSalario(f.salario),
-    escalaTrabalho: f.escalaTrabalho ?? '',
     dataDesligamento: f.dataDesligamento ?? '',
     tipoDesligamento: f.tipoDesligamento ?? '',
   }
 }
 
-/** Corpo enviado à API (CPF só com dígitos, salário em número). */
-export function formParaCorpoFuncionario(form: FormFuncionario) {
+/**
+ * Corpo enviado à API (CPF só com dígitos, salário em número).
+ * `nomes` traz o nome do cargo e da jornada escolhidos, copiados para exibição.
+ */
+export function formParaCorpoFuncionario(
+  form: FormFuncionario,
+  nomes: { cargo?: string; jornada?: string } = {}
+) {
   const salario = interpretarSalario(form.salario)
   return {
     tipo: 'PF' as const,
     cpf: normalizarCpf(form.cpf),
     nome: form.nome.trim(),
-    cargo: form.cargo.trim(),
+    cargoId: form.cargoId || null,
+    cargo: nomes.cargo ?? '',
+    jornadaId: form.jornadaId || null,
+    escalaTrabalho: nomes.jornada || null,
     empresaIds: form.empresaIds,
     dataAdmissao: form.dataAdmissao,
     contratoExperiencia: normalizarContratoExperiencia(form.contratoExperiencia) || null,
     salario: salario === null || Number.isNaN(salario) ? null : salario,
-    escalaTrabalho: form.escalaTrabalho.trim() || null,
     dataDesligamento: form.dataDesligamento || null,
     tipoDesligamento: form.dataDesligamento && form.tipoDesligamento ? form.tipoDesligamento : null,
   }

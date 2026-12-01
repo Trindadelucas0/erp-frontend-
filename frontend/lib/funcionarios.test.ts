@@ -15,12 +15,12 @@ const formValido: FormFuncionario = {
   ...FORM_FUNCIONARIO_VAZIO,
   cpf: '123.456.789-09',
   nome: 'João Pereira da Silva',
-  cargo: 'Conferente',
+  cargoId: 'cargo-conferente',
+  jornadaId: 'jornada-logistica',
   empresaIds: ['emp-1'],
   dataAdmissao: '2026-11-02',
   contratoExperiencia: '45/45',
   salario: '2.500,00',
-  escalaTrabalho: '6x1',
 }
 
 describe('interpretarContratoExperiencia', () => {
@@ -68,7 +68,7 @@ describe('validarFormFuncionario', () => {
 
   it('exige CPF válido, nome, cargo, empresa e admissão', () => {
     const erros = validarFormFuncionario({ ...FORM_FUNCIONARIO_VAZIO, cpf: '111.111.111-11' })
-    expect(Object.keys(erros).sort()).toEqual(['cargo', 'cpf', 'dataAdmissao', 'empresaIds', 'nome'])
+    expect(Object.keys(erros).sort()).toEqual(['cargoId', 'cpf', 'dataAdmissao', 'empresaIds', 'nome'])
   })
 
   it('desligamento exige data e tipo juntos, e não antes da admissão', () => {
@@ -83,10 +83,22 @@ describe('validarFormFuncionario', () => {
 
 describe('conversão form ↔ API', () => {
   it('ida e volta preserva os dados', () => {
-    const corpo = formParaCorpoFuncionario({ ...formValido, contratoExperiencia: '45 + 45' })
-    expect(corpo).toMatchObject({ cpf: '12345678909', salario: 2500, contratoExperiencia: '45/45', tipoDesligamento: null })
+    const corpo = formParaCorpoFuncionario(
+      { ...formValido, contratoExperiencia: '45 + 45' },
+      { cargo: 'Conferente', jornada: 'Logística' }
+    )
+    expect(corpo).toMatchObject({
+      cpf: '12345678909',
+      salario: 2500,
+      contratoExperiencia: '45/45',
+      tipoDesligamento: null,
+      cargoId: 'cargo-conferente',
+      cargo: 'Conferente',
+      escalaTrabalho: 'Logística',
+    })
     const volta = funcionarioParaForm({ id: 'f1', ...corpo })
     expect(volta.cpf).toBe('123.456.789-09')
     expect(volta.salario).toBe('2.500,00')
+    expect(volta.jornadaId).toBe('jornada-logistica')
   })
 })

@@ -1,0 +1,310 @@
+'use client'
+
+/**
+ * Pessoas › Cargos — cargos da empresa e as métricas de desempenho de cada um.
+ * As métricas (com meta) alimentam a tela Desempenho.
+ */
+import { FormEvent, useMemo, useState } from 'react'
+import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
+import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
+import { BadgeStatus } from '@/components/ui/badge-status'
+import { BotaoPrimario } from '@/components/ui/botao-primario'
+import { Button } from '@/components/ui/button'
+import { CardPadrao } from '@/components/ui/card-padrao'
+import { InputPadrao } from '@/components/ui/input-padrao'
+import { Modal } from '@/components/ui/modal'
+import { classesCampo } from '@/components/ui/classes-campo'
+import { clienteHttp } from '@/services/api'
+import { cn } from '@/lib/utils'
+import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
+import { FONTES_METRICA, validarCargo, type Cargo, type FonteMetrica, type MetricaCargo } from '@/lib/rh/desempenho'
+import type { Funcionario } from '@/lib/funcionarios'
+import type { RegraSalario } from '@/lib/rh/folha'
+
+type FormCargo = Omit<Cargo, 'id'>
+const ID_FORM = 'form-cargo'
+const CARGO_VAZIO: FormCargo = { nome: '', setor: '', descricao: '', metricas: [] }
+
+function novaMetrica(fonte: FonteMetrica = 'manual'): MetricaCargo {
+  const f = FONTES_METRICA.find((x) => x.valor === fonte)!
+  return {
+    id: `m-${Math.random().toString(36).slice(2, 10)}`,
+    nome: fonte === 'manual' ? '' : f.rotulo.replace(' (ponto)', ''),
+    fonte,
+    unidade: f.unidade,
+    meta: fonte === 'assiduidade' || fonte === 'pontualidade' ? 95 : 0,
+    maiorMelhor: true,
+  }
+}
+
+function ConteudoCargos() {
+  const cargos = useColecao<Cargo>('/cargos', 'cargos')
+  const funcionarios = useColecao<Funcionario>('/funcionarios', 'funcionarios')
+  const regras = useColecao<RegraSalario>('/regras-salario', 'regras')
+  const [modalAberto, setModalAberto] = useState(false)
+  const [idEdicao, setIdEdicao] = useState<string | null>(null)
+  const [form, setForm] = useState<FormCargo>(CARGO_VAZIO)
+  const [tentou, setTentou] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+  const [erroSalvar, setErroSalvar] = useState('')
+  const [mensagem, setMensagem] = useState('')
+
+  const erros = useMemo(() => validarCargo(form), [form])
+  const qtdFuncionarios = (id: string) => funcionarios.itens.filter((f) => f.cargoId === id && !f.dataDesligamento).length
+
+  function abrir(c?: Cargo) {
+    setIdEdicao(c?.id ?? null)
+    setForm(c ? { nome: c.nome, setor: c.setor ?? '', descricao: c.descricao ?? '', metricas: (c.metricas ?? []).map((m) => ({ ...m })) } : { ...CARGO_VAZIO, metricas: [novaMetrica('assiduidade')] })
+    setTentou(false)
+    setErroSalvar('')
+    setModalAberto(true)
+  }
+
+  function alterarMetrica(i: number, mudanca: Partial<MetricaCargo>) {
+    setForm((f) => ({ ...f, metricas: f.metricas.map((m, idx) => (idx === i ? { ...m, ...mudanca } : m)) }))
+  }
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault()
+    setTentou(true)
+    if (Object.keys(erros).length) {
+      setErroSalvar('Corrija os itens destacados antes de salvar.')
+      return
+    }
+    setSalvando(true)
+    setErroSalvar('')
+    try {
+      const corpo = { ...form, nome: form.nome.trim(), setor: form.setor.trim() }
+      if (idEdicao) await clienteHttp.put(`/cargos/${idEdicao}`, corpo)
+      else await clienteHttp.post('/cargos', corpo)
+      setModalAberto(false)
+      setMensagem(`Cargo ${corpo.nome} ${idEdicao ? 'atualizado' : 'cadastrado'}.`)
+      await cargos.recarregar()
+    } catch (err) {
+      setErroSalvar(mensagemDeErroApi(err, 'Não foi possível salvar o cargo.'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function excluir() {
+    if (!idEdicao) return
+    if (funcionarios.itens.some((f) => f.cargoId === idEdicao)) {
+      setErroSalvar('Há funcionários neste cargo. Troque o cargo deles antes de excluir.')
+      return
+    }
+    setSalvando(true)
+    try {
+      await clienteHttp.delete(`/cargos/${idEdicao}`)
+      setModalAberto(false)
+      setMensagem(`Cargo ${form.nome} excluído.`)
+      await cargos.recarregar()
+    } catch (err) {
+      setErroSalvar(mensagemDeErroApi(err, 'Não foi possível excluir.'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const ordenados = [...cargos.itens].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+
+  return (
+    <div className="space-y-4">
+      {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
+
+      <Modal
+        aberto={modalAberto}
+        aoFechar={() => !salvando && setModalAberto(false)}
+        titulo={idEdicao ? `Editar cargo — ${form.nome}` : 'Novo cargo'}
+        descricao="As métricas definem como o desempenho de quem ocupa o cargo é medido."
+        largura="4xl"
+        rodape={
+          <>
+            {idEdicao && (
+              <Button type="button" variant="outline" className="mr-auto text-destructive" onClick={excluir} disabled={salvando}>
+                Excluir cargo
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={() => setModalAberto(false)} disabled={salvando}>
+              Cancelar
+            </Button>
+            <BotaoPrimario type="submit" form={ID_FORM} disabled={salvando}>
+              {salvando ? 'Salvando...' : idEdicao ? 'Salvar alterações' : 'Cadastrar cargo'}
+            </BotaoPrimario>
+          </>
+        }
+      >
+        <form id={ID_FORM} onSubmit={salvar} noValidate className="space-y-5">
+          {erroSalvar && <Aviso tipo="erro">{erroSalvar}</Aviso>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <InputPadrao
+              rotulo="Nome do cargo"
+              name="nome"
+              obrigatorio
+              placeholder="Ex.: Vendedor"
+              value={form.nome}
+              onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))}
+              mensagemDeErro={tentou ? erros.nome : undefined}
+            />
+            <InputPadrao
+              rotulo="Setor"
+              name="setor"
+              placeholder="Ex.: Comercial"
+              value={form.setor}
+              onChange={(e) => setForm((f) => ({ ...f, setor: e.target.value }))}
+            />
+          </div>
+          <AreaTexto
+            rotulo="Descrição das atividades"
+            name="descricao"
+            valor={form.descricao}
+            aoMudar={(v) => setForm((f) => ({ ...f, descricao: v }))}
+            placeholder="O que a pessoa faz neste cargo"
+          />
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Métricas de desempenho</legend>
+            <p className="text-xs text-muted-foreground">
+              Métricas do ponto são calculadas sozinhas. As de lançamento manual (ex.: valor vendido) são preenchidas na tela Desempenho.
+            </p>
+            {form.metricas.length > 0 && (
+              <div className="overflow-x-auto rounded-md border border-border">
+                <table className="w-full min-w-[760px] text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/50">
+                      <Th>Métrica</Th>
+                      <Th>Origem do resultado</Th>
+                      <Th>Unidade</Th>
+                      <Th>Meta mensal</Th>
+                      <Th>Melhor quando</Th>
+                      <Th className="sr-only">Ações</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.metricas.map((m, i) => (
+                      <tr key={m.id} className="border-b border-border last:border-0">
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`metrica-${i}-nome`}>Nome da métrica {i + 1}</label>
+                          <input id={`metrica-${i}-nome`} name={`metrica-${i}-nome`} value={m.nome} placeholder="Ex.: Valor vendido" onChange={(e) => alterarMetrica(i, { nome: e.target.value })} className={classesCampo} />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`metrica-${i}-fonte`}>Origem da métrica {i + 1}</label>
+                          <select
+                            id={`metrica-${i}-fonte`}
+                            name={`metrica-${i}-fonte`}
+                            value={m.fonte}
+                            onChange={(e) => {
+                              const fonte = e.target.value as FonteMetrica
+                              const info = FONTES_METRICA.find((f) => f.valor === fonte)!
+                              alterarMetrica(i, { fonte, unidade: info.unidade || m.unidade })
+                            }}
+                            className={classesCampo}
+                          >
+                            {FONTES_METRICA.map((f) => (
+                              <option key={f.valor} value={f.valor}>{f.rotulo}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`metrica-${i}-unidade`}>Unidade da métrica {i + 1}</label>
+                          <input id={`metrica-${i}-unidade`} name={`metrica-${i}-unidade`} value={m.unidade} placeholder="R$, un, %" disabled={m.fonte !== 'manual'} onChange={(e) => alterarMetrica(i, { unidade: e.target.value })} className={cn(classesCampo, 'w-24')} />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`metrica-${i}-meta`}>Meta da métrica {i + 1}</label>
+                          <input id={`metrica-${i}-meta`} name={`metrica-${i}-meta`} type="number" min={0} step="any" value={m.meta || ''} onChange={(e) => alterarMetrica(i, { meta: Number(e.target.value) })} className={cn(classesCampo, 'w-32')} />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <label className="sr-only" htmlFor={`metrica-${i}-direcao`}>Direção da métrica {i + 1}</label>
+                          <select id={`metrica-${i}-direcao`} name={`metrica-${i}-direcao`} value={m.maiorMelhor ? 'maior' : 'menor'} onChange={(e) => alterarMetrica(i, { maiorMelhor: e.target.value === 'maior' })} className={cn(classesCampo, 'w-36')}>
+                            <option value="maior">Maior que a meta</option>
+                            <option value="menor">Menor que a meta</option>
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <Button type="button" variant="ghost" size="sm" aria-label={`Remover métrica ${i + 1}`} onClick={() => setForm((f) => ({ ...f, metricas: f.metricas.filter((_, idx) => idx !== i) }))}>
+                            Remover
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setForm((f) => ({ ...f, metricas: [...f.metricas, novaMetrica('manual')] }))}>
+                + Métrica manual (ex.: vendas)
+              </Button>
+              {(['assiduidade', 'pontualidade', 'horas_trabalhadas'] as const)
+                .filter((fonte) => !form.metricas.some((m) => m.fonte === fonte))
+                .map((fonte) => (
+                  <Button key={fonte} type="button" variant="outline" size="sm" onClick={() => setForm((f) => ({ ...f, metricas: [...f.metricas, novaMetrica(fonte)] }))}>
+                    + {FONTES_METRICA.find((f) => f.valor === fonte)!.rotulo}
+                  </Button>
+                ))}
+            </div>
+            {tentou && erros.metricas && <p className="text-sm text-destructive">{erros.metricas}</p>}
+          </fieldset>
+        </form>
+      </Modal>
+
+      <CardPadrao
+        titulo="Cargos"
+        descricao="Cargos usados no cadastro de funcionários, nas regras de salário e no desempenho."
+        acoes={
+          <BotaoPrimario type="button" onClick={() => abrir()}>
+            + Novo cargo
+          </BotaoPrimario>
+        }
+      >
+        {cargos.erro && <Aviso tipo="erro" className="mb-3">{cargos.erro}</Aviso>}
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/50">
+                <Th>Cargo</Th>
+                <Th>Setor</Th>
+                <Th>Métricas de desempenho</Th>
+                <Th>Regra de salário</Th>
+                <Th>Funcionários</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {cargos.carregando && <LinhasCarregando colunas={5} />}
+              {!cargos.carregando && ordenados.length === 0 && (
+                <LinhaVazia colunas={5}>Nenhum cargo cadastrado. Clique em “+ Novo cargo”.</LinhaVazia>
+              )}
+              {!cargos.carregando &&
+                ordenados.map((c) => {
+                  const regra = regras.itens.find((r) => r.cargoId === c.id)
+                  return (
+                    <LinhaTabelaClicavel key={c.id} aoClicar={() => abrir(c)} ariaLabel={`Abrir cargo ${c.nome}`}>
+                      <td className="px-2 py-2 font-medium">{c.nome}</td>
+                      <td className="px-2 py-2 text-muted-foreground">{c.setor || '—'}</td>
+                      <td className="px-2 py-2 text-muted-foreground">
+                        {(c.metricas ?? []).length
+                          ? c.metricas.map((m) => `${m.nome} (meta ${m.meta.toLocaleString('pt-BR')}${m.unidade ? ` ${m.unidade}` : ''})`).join(' · ')
+                          : '—'}
+                      </td>
+                      <td className="px-2 py-2 text-muted-foreground">{regra?.nome ?? 'Sem regra'}</td>
+                      <td className="px-2 py-2">
+                        <BadgeStatus variante={qtdFuncionarios(c.id) ? 'ativo' : 'inativo'}>{qtdFuncionarios(c.id)}</BadgeStatus>
+                      </td>
+                    </LinhaTabelaClicavel>
+                  )
+                })}
+            </tbody>
+          </table>
+        </div>
+      </CardPadrao>
+    </div>
+  )
+}
+
+export default function PaginaCargos() {
+  return (
+    <ProtegerRota chaveDaPagina="cargos">
+      <ConteudoCargos />
+    </ProtegerRota>
+  )
+}

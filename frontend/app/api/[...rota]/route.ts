@@ -24,6 +24,7 @@ import {
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
+import { tratarPessoas } from '@/lib/servidor/pessoas'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -53,6 +54,16 @@ const RECURSOS: Record<string, Recurso> = {
   permissions: { colecao: 'permissoes', plural: 'permissoes', singular: 'permissao' },
   requisicoes: { colecao: 'requisicoes', plural: 'requisicoes', singular: 'requisicao' },
   funcionarios: { colecao: 'funcionarios', plural: 'funcionarios', singular: 'funcionario' },
+  // Pessoas (RH)
+  jornadas: { colecao: 'jornadas', plural: 'jornadas', singular: 'jornada' },
+  cargos: { colecao: 'cargos', plural: 'cargos', singular: 'cargo' },
+  'regras-salario': { colecao: 'regrasSalario', plural: 'regras', singular: 'regra' },
+  'regras-comissao': { colecao: 'regrasComissao', plural: 'regras', singular: 'regra' },
+  'registros-ponto': { colecao: 'registrosPonto', plural: 'registros', singular: 'registro' },
+  ferias: { colecao: 'ferias', plural: 'ferias', singular: 'programacao' },
+  admissoes: { colecao: 'admissoes', plural: 'admissoes', singular: 'admissao' },
+  contracheques: { colecao: 'contracheques', plural: 'contracheques', singular: 'contracheque' },
+  'desempenho-lancamentos': { colecao: 'lancamentosDesempenho', plural: 'lancamentos', singular: 'lancamento' },
   'recorrencias-financeiras': {
     colecao: 'recorrenciasFinanceiras',
     plural: 'recorrencias',
@@ -750,6 +761,9 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
       throw falha
     }
   }
+
+  const pessoas = await tratarPessoas(req.method, segmentos, corpo)
+  if (pessoas) return json(pessoas.corpo, pessoas.status)
 
   const especial = await rotaEspecial(req, caminho, segmentos, corpo, usuario)
   if (especial) return especial

@@ -1,6 +1,14 @@
 import type { LucideIcon } from 'lucide-react'
 import {
   Archive,
+  Briefcase,
+  CalendarClock,
+  Clock,
+  Plane,
+  Receipt,
+  TrendingUp,
+  UserPlus,
+  Wallet,
   Banknote,
   HandCoins,
   Landmark,
@@ -84,6 +92,20 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'relatorios-financeiros',
     ],
   },
+  {
+    id: 'pessoas',
+    rotulo: 'Pessoas',
+    chaves: [
+      'jornadas',
+      'cargos',
+      'controle-ponto',
+      'contratacao',
+      'salarios',
+      'contra-cheques',
+      'desempenho',
+      'ferias',
+    ],
+  },
 ]
 
 const CHAVES_AVULSAS = [
@@ -119,6 +141,14 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'movimentacoes-financeiras': ScrollText,
   'extratos-bancarios': FileText,
   'relatorios-financeiros': FileText,
+  jornadas: CalendarClock,
+  cargos: Briefcase,
+  'controle-ponto': Clock,
+  contratacao: UserPlus,
+  salarios: Wallet,
+  'contra-cheques': Receipt,
+  desempenho: TrendingUp,
+  ferias: Plane,
   pendencias: Bell,
   configuracoes: Settings,
   usuarios: UserCog,

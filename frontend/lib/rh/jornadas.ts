@@ -1,0 +1,162 @@
+/**
+ * Jornadas de trabalho (escalas): dias da semana + períodos do dia.
+ * Ex.: Logística — 08:00–12:00 trabalho, 12:00–13:00 almoço, 13:00–17:00 trabalho, seg a sex.
+ */
+
+export type DiaSemana = 'dom' | 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab'
+
+export const DIAS_SEMANA: readonly { chave: DiaSemana; rotulo: string; nome: string }[] = [
+  { chave: 'seg', rotulo: 'Seg', nome: 'Segunda' },
+  { chave: 'ter', rotulo: 'Ter', nome: 'Terça' },
+  { chave: 'qua', rotulo: 'Qua', nome: 'Quarta' },
+  { chave: 'qui', rotulo: 'Qui', nome: 'Quinta' },
+  { chave: 'sex', rotulo: 'Sex', nome: 'Sexta' },
+  { chave: 'sab', rotulo: 'Sáb', nome: 'Sábado' },
+  { chave: 'dom', rotulo: 'Dom', nome: 'Domingo' },
+]
+
+/** Índice de Date.getUTCDay() → chave. */
+const DIA_POR_INDICE: DiaSemana[] = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab']
+
+export type TipoPeriodo = 'trabalho' | 'intervalo'
+
+export type PeriodoJornada = {
+  tipo: TipoPeriodo
+  nome: string
+  inicio: string
+  fim: string
+}
+
+export type Jornada = {
+  id: string
+  nome: string
+  setor: string
+  dias: DiaSemana[]
+  periodos: PeriodoJornada[]
+  /** Minutos de tolerância para atraso/saída antecipada (CLT: até 10 min/dia). */
+  toleranciaMinutos: number
+  ativo?: boolean
+}
+
+export const JORNADA_VAZIA: Omit<Jornada, 'id'> = {
+  nome: '',
+  setor: '',
+  dias: ['seg', 'ter', 'qua', 'qui', 'sex'],
+  periodos: [
+    { tipo: 'trabalho', nome: 'Manhã', inicio: '08:00', fim: '12:00' },
+    { tipo: 'intervalo', nome: 'Almoço', inicio: '12:00', fim: '13:00' },
+    { tipo: 'trabalho', nome: 'Tarde', inicio: '13:00', fim: '17:00' },
+  ],
+  toleranciaMinutos: 10,
+}
+
+/** "08:30" → 510. Inválido → NaN. */
+export function minutosDaHora(hora: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hora ?? '').trim())
+  if (!m) return NaN
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h > 23 || min > 59) return NaN
+  return h * 60 + min
+}
+
+export function horaDosMinutos(minutos: number): string {
+  const total = ((Math.round(minutos) % 1440) + 1440) % 1440
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** Duração de um período; se o fim for menor que o início, atravessa a meia-noite. */
+export function duracaoPeriodo(inicio: string, fim: string): number {
+  const a = minutosDaHora(inicio)
+  const b = minutosDaHora(fim)
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0
+  return b >= a ? b - a : b + 1440 - a
+}
+
+/** "480" → "8h", "450" → "7h30", "-15" → "-0h15". */
+export function formatarMinutos(minutos: number): string {
+  const sinal = minutos < 0 ? '-' : ''
+  const abs = Math.abs(Math.round(minutos))
+  const h = Math.floor(abs / 60)
+  const m = abs % 60
+  return `${sinal}${h}h${m ? String(m).padStart(2, '0') : ''}`
+}
+
+export function minutosTrabalhoPorDia(j: Pick<Jornada, 'periodos'>): number {
+  return j.periodos
+    .filter((p) => p.tipo === 'trabalho')
+    .reduce((s, p) => s + duracaoPeriodo(p.inicio, p.fim), 0)
+}
+
+export function minutosPorSemana(j: Pick<Jornada, 'periodos' | 'dias'>): number {
+  return minutosTrabalhoPorDia(j) * j.dias.length
+}
+
+export function diaDaSemana(dataIso: string): DiaSemana {
+  const [a, m, d] = dataIso.slice(0, 10).split('-').map(Number)
+  return DIA_POR_INDICE[new Date(Date.UTC(a, m - 1, d)).getUTCDay()]
+}
+
+/** Minutos previstos de trabalho na data (0 se não é dia da jornada). */
+export function minutosPrevistosNoDia(j: Pick<Jornada, 'periodos' | 'dias'>, dataIso: string): number {
+  return j.dias.includes(diaDaSemana(dataIso)) ? minutosTrabalhoPorDia(j) : 0
+}
+
+/** Primeiro horário de trabalho (entrada prevista). */
+export function entradaPrevista(j: Pick<Jornada, 'periodos'>): string | null {
+  const trabalho = j.periodos.filter((p) => p.tipo === 'trabalho')
+  return trabalho.length ? trabalho[0].inicio : null
+}
+
+/** "Seg a Sex" / "Seg, Qua, Sex" / "Todos os dias". */
+export function resumoDias(dias: DiaSemana[]): string {
+  const ordem = DIAS_SEMANA.map((d) => d.chave)
+  const marcados = ordem.filter((d) => dias.includes(d))
+  if (marcados.length === 7) return 'Todos os dias'
+  if (!marcados.length) return 'Nenhum dia'
+  const rotulo = (d: DiaSemana) => DIAS_SEMANA.find((x) => x.chave === d)!.rotulo
+  const indices = marcados.map((d) => ordem.indexOf(d))
+  const consecutivos = indices.every((v, i) => i === 0 || v === indices[i - 1] + 1)
+  if (consecutivos && marcados.length >= 3) return `${rotulo(marcados[0])} a ${rotulo(marcados[marcados.length - 1])}`
+  return marcados.map(rotulo).join(', ')
+}
+
+/** "Seg a Sex · 08:00–12:00, 13:00–17:00 · 8h/dia · 40h/semana" */
+export function resumoJornada(j: Pick<Jornada, 'periodos' | 'dias'>): string {
+  const horarios = j.periodos
+    .filter((p) => p.tipo === 'trabalho')
+    .map((p) => `${p.inicio}–${p.fim}`)
+    .join(', ')
+  return [
+    resumoDias(j.dias),
+    horarios || 'sem horário',
+    `${formatarMinutos(minutosTrabalhoPorDia(j))}/dia`,
+    `${formatarMinutos(minutosPorSemana(j))}/semana`,
+  ].join(' · ')
+}
+
+export function validarJornada(j: Omit<Jornada, 'id'>): Record<string, string> {
+  const erros: Record<string, string> = {}
+  if (!j.nome.trim()) erros.nome = 'Informe o nome da jornada.'
+  if (!j.dias.length) erros.dias = 'Marque pelo menos um dia da semana.'
+  if (!j.periodos.some((p) => p.tipo === 'trabalho')) erros.periodos = 'Inclua pelo menos um período de trabalho.'
+  for (const [i, p] of j.periodos.entries()) {
+    const n = `Período ${i + 1}${p.nome ? ` (${p.nome})` : ''}`
+    if (Number.isNaN(minutosDaHora(p.inicio)) || Number.isNaN(minutosDaHora(p.fim))) {
+      erros.periodos = `${n}: horário inválido. Use HH:MM.`
+      break
+    }
+    if (p.inicio === p.fim) {
+      erros.periodos = `${n}: início e fim iguais.`
+      break
+    }
+    if (i > 0 && p.inicio !== j.periodos[i - 1].fim && minutosDaHora(p.inicio) < minutosDaHora(j.periodos[i - 1].fim)) {
+      erros.periodos = `${n}: começa antes do fim do período anterior.`
+      break
+    }
+  }
+  if (!Number.isFinite(j.toleranciaMinutos) || j.toleranciaMinutos < 0 || j.toleranciaMinutos > 60) {
+    erros.toleranciaMinutos = 'Tolerância entre 0 e 60 minutos.'
+  }
+  return erros
+}
