@@ -121,7 +121,9 @@ export function PainelRecorrenciasFinanceiras() {
         '/recorrencias-financeiras/agenda',
         { params: { competencia } }
       )
-      setAgenda(data.agenda ?? null)
+      // Só aceita a agenda no formato esperado; qualquer outro formato vira "sem agenda".
+      const recebida = data.agenda
+      setAgenda(recebida && Array.isArray(recebida.itens) ? recebida : null)
     } catch (err) {
       setErroAgenda(extrairMensagemApi(err, 'Não foi possível carregar a agenda do mês'))
       setAgenda(null)

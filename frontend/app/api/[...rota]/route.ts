@@ -52,6 +52,11 @@ const RECURSOS: Record<string, Recurso> = {
   roles: { colecao: 'papeis', plural: 'papeis', singular: 'papel' },
   permissions: { colecao: 'permissoes', plural: 'permissoes', singular: 'permissao' },
   requisicoes: { colecao: 'requisicoes', plural: 'requisicoes', singular: 'requisicao' },
+  'recorrencias-financeiras': {
+    colecao: 'recorrenciasFinanceiras',
+    plural: 'recorrencias',
+    singular: 'recorrencia',
+  },
 }
 
 /** Coleções que recebem número sequencial ao criar. */
@@ -113,10 +118,21 @@ async function lerCorpo(req: NextRequest): Promise<Record<string, unknown>> {
   return {}
 }
 
+/**
+ * Rotas sem implementação cujas telas esperam um campo com nome diferente
+ * do último trecho do caminho. Sem isso a tela lê `undefined` e quebra.
+ */
+const CAMPOS_VAZIOS_POR_ROTA: Record<string, Record<string, unknown>> = {
+  'movimentacoes-financeiras': { movimentacoes: [] },
+  auditoria: { logs: [] },
+  'fluxo-de-caixa': { dias: [] },
+}
+
 /** Resposta vazia genérica para rotas sem implementação. */
 function vazio(segmentos: string[]) {
   const ultimo = segmentos.filter((s) => !/^[0-9a-f-]{8,}$/i.test(s)).pop() ?? 'itens'
   return {
+    ...CAMPOS_VAZIOS_POR_ROTA[segmentos.join('/')],
     [camelCase(ultimo)]: [],
     itens: [],
     dados: [],
@@ -457,6 +473,21 @@ async function rotaEspecial(
     return json({
       boletos: [{ id: 'boleto-padrao', nome: 'Boleto bancário (teste)' }],
       parcelasCredito: [1, 2, 3, 4, 5, 6, 10, 12],
+    })
+  }
+
+  // Agenda do mês: a tela espera um objeto (não lista). Sem lançamentos previstos no banco local.
+  if (caminho === 'recorrencias-financeiras/agenda' && metodo === 'GET') {
+    const banco = await lerBanco()
+    const ativas = colecao(banco, 'recorrenciasFinanceiras').filter((r) => r.ativo !== false)
+    return json({
+      agenda: {
+        competencia: params.get('competencia') ?? hojeIso().slice(0, 7),
+        itens: [],
+        totalEsperado: 0,
+        quantidadeRegras: ativas.length,
+        quantidadeChegou: 0,
+      },
     })
   }
 
