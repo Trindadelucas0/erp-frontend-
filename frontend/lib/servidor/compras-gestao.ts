@@ -18,6 +18,7 @@ import {
   type ConfigCompras,
   type UsoLimite,
 } from '@/lib/compras-gestao'
+import { calcularProposta, mesesAntes, validarParametrosAutomacao, type DadosAutomacao, type ParametrosAutomacao } from '@/lib/compras-automacao'
 import { produtoDoItem } from '@/lib/servidor/estoque'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
@@ -176,6 +177,7 @@ export function acompanhamento(banco: Banco, competencia: string) {
  * Devolve o erro (para recusar) ou o aviso (para informar), conforme a política.
  */
 export function conferirAprovacaoPedido(banco: Banco, pedido: Registro, ehAdmin: boolean): { erro?: string; status?: number; aviso?: string } {
+  recalcularSeNecessario(banco)
   const config = configCompras(banco)
   const competencia = mesAtualLocal()
   const valor = totalDoPedido(pedido)
@@ -208,9 +210,155 @@ export function conferirAprovacaoPedido(banco: Banco, pedido: Registro, ehAdmin:
   return { aviso: `Atenção: limite de compras estourado. ${texto}.` }
 }
 
+// ─── Cálculo automático pelo histórico ──────────────────────────────────────
+
+function prazoDoPedidoCompra(p: Registro): number | null {
+  const prazos = Array.isArray(p.prazos) && p.prazos.length ? (p.prazos as Record<string, unknown>[]).map((x) => num(x.dias ?? x.prazo)) : null
+  return prazos?.length ? prazos.reduce((s, d) => s + d, 0) / prazos.length : prazoMedioCondicao(p.condicaoPagamento)
+}
+
+/** Monta o histórico (vendas a custo, compras, prazos, descontos) e a fotografia de hoje. */
+export function dadosAutomacao(banco: Banco, mesAtual: string, mesesHistorico: number): DadosAutomacao {
+  const meses12 = new Set(mesesAntes(mesAtual, 24))
+  const historico = new Set(mesesAntes(mesAtual, mesesHistorico))
+  const cmvPorMes: Record<string, number> = {}
+  const faturamentoPorMes: Record<string, number> = {}
+  const cmvPorMarca: Record<string, number> = {}
+  const somar = (mapa: Record<string, number>, chave: string, v: number) => (mapa[chave] = (mapa[chave] ?? 0) + v)
+
+  let somaPrazoRec = 0
+  let pesoPrazoRec = 0
+  for (const pedido of colecao(banco, 'pedidosVenda')) {
+    if (pedido.status === 'cancelado') continue
+    const mes = String(pedido.data ?? pedido.createdAt ?? '').slice(0, 7)
+    if (!meses12.has(mes)) continue
+    somar(faturamentoPorMes, mes, num(pedido.total))
+    for (const item of (pedido.itens as Record<string, unknown>[] | undefined) ?? []) {
+      const produto = produtoDoItem(banco, item)
+      const cmv = num(produto?.precoCusto) * num(item.quantidade)
+      somar(cmvPorMes, mes, cmv)
+      if (historico.has(mes)) somar(cmvPorMarca, String(produto?.marca || 'Sem marca'), cmv)
+    }
+    if (historico.has(mes)) {
+      const prazos = ((pedido.prazosBoleto as unknown[] | undefined) ?? []).map(num)
+      const prazo = String(pedido.condicaoPagamento ?? '').includes('boleto') && prazos.length ? prazos.reduce((s, d) => s + d, 0) / prazos.length : 0
+      somaPrazoRec += prazo * num(pedido.total)
+      pesoPrazoRec += num(pedido.total)
+    }
+  }
+  // Devolução tira da venda e do custo.
+  for (const d of colecao(banco, 'devolucoesVenda')) {
+    if (d.status === 'cancelada') continue
+    const mes = String(d.data ?? d.createdAt ?? '').slice(0, 7)
+    if (!meses12.has(mes)) continue
+    somar(faturamentoPorMes, mes, -num(d.total))
+    for (const item of (d.itens as Record<string, unknown>[] | undefined) ?? []) {
+      somar(cmvPorMes, mes, -num(produtoDoItem(banco, { codigo: item.codigo })?.precoCusto) * num(item.quantidade))
+    }
+  }
+
+  const comprasPorMes: Record<string, number> = {}
+  const porFornecedorHist = new Map<string, { fornecedorId: string; fornecedorNome: string; valor: number }>()
+  let somaPrazoPag = 0
+  let pesoPrazoPag = 0
+  let bruto = 0
+  let desconto = 0
+  let aReceber = 0
+  for (const p of colecao(banco, 'pedidosCompra')) {
+    const status = String(p.status)
+    if (['aprovado', 'enviado'].includes(status)) aReceber += totalDoPedido(p)
+    if (status === 'parcial') {
+      for (const item of (p.itens as Record<string, unknown>[] | undefined) ?? []) {
+        aReceber += Math.max(0, num(item.quantidade) - num(item.quantidadeRecebida)) * num(item.precoUnitario)
+      }
+    }
+    if (!STATUS_COMPROMETIDO.has(status)) continue
+    const mes = competenciaDoPedido(p)
+    somar(comprasPorMes, mes, totalDoPedido(p))
+    if (!historico.has(mes)) continue
+    const f = porFornecedorHist.get(String(p.fornecedorPessoaId)) ?? { fornecedorId: String(p.fornecedorPessoaId), fornecedorNome: String(p.fornecedorNome ?? ''), valor: 0 }
+    f.valor += totalDoPedido(p)
+    porFornecedorHist.set(f.fornecedorId, f)
+    const prazo = prazoDoPedidoCompra(p)
+    if (prazo != null) {
+      somaPrazoPag += prazo * totalDoPedido(p)
+      pesoPrazoPag += totalDoPedido(p)
+    }
+    for (const item of (p.itens as Record<string, unknown>[] | undefined) ?? []) {
+      const cheio = num(item.quantidade) * num(item.precoUnitario)
+      bruto += cheio
+      desconto += num(item.valorDesconto) || (cheio * num(item.percentualDesconto)) / 100
+    }
+  }
+  const comprasPorFornecedor = [...porFornecedorHist.values()]
+  const totalHist = comprasPorFornecedor.reduce((s, f) => s + f.valor, 0)
+  const maior = comprasPorFornecedor.reduce((m, f) => Math.max(m, f.valor), 0)
+
+  return {
+    cmvPorMes,
+    faturamentoPorMes,
+    comprasPorMes,
+    cmvPorMarca,
+    comprasPorFornecedor,
+    prazoMedioPagamento: pesoPrazoPag > 0 ? arred(somaPrazoPag / pesoPrazoPag) : null,
+    prazoMedioRecebimento: pesoPrazoRec > 0 ? arred(somaPrazoRec / pesoPrazoRec) : null,
+    descontoMedio: bruto > 0 ? arred((desconto / bruto) * 100) : null,
+    concentracaoMaior: totalHist > 0 ? arred((maior / totalHist) * 100) : null,
+    valorEstoqueHoje: arred(colecao(banco, 'produtos').reduce((s, p) => s + Math.max(0, num(p.estoque)) * num(p.precoCusto), 0)),
+    aReceber: arred(aReceber),
+  }
+}
+
+export function propostaAutomatica(banco: Banco, parametros: ParametrosAutomacao, mesAtual = mesAtualLocal()) {
+  return calcularProposta(dadosAutomacao(banco, mesAtual, parametros.mesesHistorico), parametros, mesAtual)
+}
+
+/** Aplica a proposta na configuração (mantém política, alçada, alerta e limites por fornecedor). */
+function aplicarProposta(config: ConfigCompras, proposta: ReturnType<typeof calcularProposta>): ConfigCompras {
+  return {
+    ...config,
+    limiteMensalPadrao: proposta.limiteMensalPadrao,
+    limitesPorMes: proposta.limitesPorMes,
+    limitesMarca: proposta.limitesMarca,
+    metas: proposta.metas,
+    metasVolumeFornecedor: proposta.metasVolumeFornecedor,
+  }
+}
+
+/** Com o cálculo automático ligado: recalcula no primeiro uso de cada mês. Devolve se recalculou. */
+export function recalcularSeNecessario(banco: Banco): boolean {
+  const config = configCompras(banco)
+  const mes = mesAtualLocal()
+  if (!config.automacao?.ativo || config.automacao.ultimoCalculo === mes) return false
+  const proposta = propostaAutomatica(banco, config.automacao.parametros, mes)
+  banco.configCompras = {
+    ...aplicarProposta(config, proposta),
+    automacao: { ...config.automacao, ultimoCalculo: mes, calculadoEm: new Date().toISOString() },
+  }
+  return true
+}
+
 export function tratarConfigCompras(banco: Banco, metodo: string, segmentos: string[], params: URLSearchParams, corpo: Record<string, unknown>): Resposta {
   const [, acao] = segmentos
+  recalcularSeNecessario(banco)
   if (metodo === 'GET' && !acao) return { corpo: { config: configCompras(banco) } }
+  if (metodo === 'POST' && acao === 'proposta') {
+    const { parametros, erro } = validarParametrosAutomacao((corpo.parametros ?? corpo) as Partial<ParametrosAutomacao>)
+    if (erro) throw new ErroCompras(erro)
+    return { corpo: { proposta: propostaAutomatica(banco, parametros), parametros } }
+  }
+  if (metodo === 'POST' && acao === 'aplicar-proposta') {
+    // Gera e grava de uma vez (e liga/desliga o recálculo mensal).
+    const { parametros, erro } = validarParametrosAutomacao((corpo.parametros ?? {}) as Partial<ParametrosAutomacao>)
+    if (erro) throw new ErroCompras(erro)
+    const mes = mesAtualLocal()
+    const proposta = propostaAutomatica(banco, parametros, mes)
+    banco.configCompras = {
+      ...aplicarProposta(configCompras(banco), proposta),
+      automacao: { ativo: corpo.recalcularTodoMes === true, parametros, ultimoCalculo: mes, calculadoEm: new Date().toISOString() },
+    }
+    return { corpo: { config: configCompras(banco), proposta } }
+  }
   if (metodo === 'GET' && acao === 'acompanhamento') {
     const competencia = params.get('competencia') ?? mesAtualLocal()
     if (!/^\d{4}-\d{2}$/.test(competencia)) throw new ErroCompras('Mês inválido (use AAAA-MM).')

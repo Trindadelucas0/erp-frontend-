@@ -19,6 +19,8 @@
  *  - Meta de volume por fornecedor (≥ R$/mês): acordos comerciais e bonificações.
  */
 
+import { validarParametrosAutomacao } from '@/lib/compras-automacao'
+
 export type PoliticaLimite = 'avisar' | 'exigir_aprovacao' | 'bloquear'
 
 export const POLITICAS_LIMITE: { valor: PoliticaLimite; rotulo: string; descricao: string }[] = [
@@ -53,6 +55,17 @@ export type ConfigCompras = {
   alertaPercentual: number
   metas: MetasCompras
   metasVolumeFornecedor: MetaVolumeFornecedor[]
+  /** Cálculo automático pelo histórico (lib/compras-automacao.ts). */
+  automacao?: AutomacaoCompras
+}
+
+export type AutomacaoCompras = {
+  /** Recalcula sozinho no primeiro uso de cada mês. */
+  ativo: boolean
+  parametros: import('@/lib/compras-automacao').ParametrosAutomacao
+  /** Último mês calculado ("AAAA-MM") e quando. */
+  ultimoCalculo: string | null
+  calculadoEm: string | null
 }
 
 export const CONFIG_COMPRAS_PADRAO: ConfigCompras = {
@@ -148,6 +161,15 @@ export function validarConfigCompras(entrada: Record<string, unknown>): { config
     metas[def.chave] = n
   }
 
+  // Automação: confere os parâmetros quando vierem.
+  let automacao: AutomacaoCompras | undefined
+  if (c.automacao && typeof c.automacao === 'object') {
+    const a = c.automacao as Partial<AutomacaoCompras>
+    const { parametros, erro } = validarParametrosAutomacao(a.parametros ?? {})
+    if (erro) return falha(`Cálculo automático: ${erro}`)
+    automacao = { ativo: a.ativo === true, parametros, ultimoCalculo: a.ultimoCalculo ?? null, calculadoEm: a.calculadoEm ?? null }
+  }
+
   return {
     config: {
       limiteMensalPadrao,
@@ -159,6 +181,7 @@ export function validarConfigCompras(entrada: Record<string, unknown>): { config
       alertaPercentual: alerta,
       metas,
       metasVolumeFornecedor,
+      ...(automacao ? { automacao } : {}),
     },
     erro: '',
   }

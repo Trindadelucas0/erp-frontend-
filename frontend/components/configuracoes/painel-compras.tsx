@@ -12,6 +12,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import { clienteHttp } from '@/services/api'
+import { CartaoAutomacaoCompras } from '@/components/configuracoes/cartao-automacao-compras'
 import { formatarMoeda } from '@/lib/rh/folha'
 import { cn } from '@/lib/utils'
 import {
@@ -173,7 +174,9 @@ export function PainelCompras({ secao, podeAlterar }: { secao: SecaoCompras; pod
   const [metas, setMetas] = useState<Record<ChaveMeta, string>>({} as Record<ChaveMeta, string>)
   const [volumes, setVolumes] = useState<FormLinha[]>([])
 
+  const [carregado, setCarregado] = useState(false)
   const preencher = useCallback((c: ConfigCompras) => {
+    setCarregado(true)
     setConfig(c)
     setLimitePadrao(textoNumero(c.limiteMensalPadrao))
     setPorMes(Object.fromEntries(Object.entries(c.limitesPorMes).map(([m, v]) => [m, textoNumero(v)])))
@@ -263,6 +266,18 @@ export function PainelCompras({ secao, podeAlterar }: { secao: SecaoCompras; pod
     </div>
   )
 
+  const cartaoAutomacao = carregado ? (
+    <CartaoAutomacaoCompras
+      key={config.automacao?.calculadoEm ?? 'sem-calculo'}
+      config={config}
+      podeAlterar={podeAlterar}
+      aoAplicar={(c) => {
+        preencher(c)
+        void carregarAcompanhamento(competencia)
+      }}
+    />
+  ) : null
+
   const botaoSalvar = podeAlterar ? (
     <div className="flex justify-end">
       <BotaoPrimario type="button" onClick={() => void salvar()} disabled={salvando}>
@@ -278,6 +293,8 @@ export function PainelCompras({ secao, podeAlterar }: { secao: SecaoCompras; pod
       <div className="space-y-4">
         {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
+
+        {cartaoAutomacao}
 
         <CardPadrao titulo="Acompanhamento do limite" descricao="Comprometido = pedidos de compra aprovados no mês (aprovado, enviado, parcial ou recebido).">
           <div className="space-y-3">
@@ -432,6 +449,8 @@ export function PainelCompras({ secao, podeAlterar }: { secao: SecaoCompras; pod
     <div className="space-y-4">
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
+
+      {cartaoAutomacao}
 
       <CardPadrao titulo="Acompanhamento das metas" descricao="Indicadores apurados no mês escolhido. Em branco = sem meta.">
         <div className="space-y-3">

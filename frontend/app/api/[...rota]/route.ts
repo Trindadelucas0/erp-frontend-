@@ -1273,10 +1273,8 @@ async function rotear(
   if (segmentos[0] === 'configuracoes-compras') {
     try {
       const params = req.nextUrl.searchParams
-      const resposta =
-        req.method === 'GET'
-          ? tratarConfigCompras(await lerBanco(), req.method, segmentos, params, corpo)
-          : await alterarBanco((b) => tratarConfigCompras(b, req.method, segmentos, params, corpo))
+      // Sempre gravando: com o cálculo automático ligado, o primeiro acesso do mês recalcula.
+      const resposta = await alterarBanco((b) => tratarConfigCompras(b, req.method, segmentos, params, corpo))
       return json(resposta.corpo, resposta.status ?? 200)
     } catch (falha) {
       if (falha instanceof ErroCompras) return erro(falha.message, falha.status)
