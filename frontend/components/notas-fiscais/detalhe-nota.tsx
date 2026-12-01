@@ -71,7 +71,14 @@ export function DetalheNota({ nota }: { nota: NotaFiscal }) {
                   {i.descricao}
                   {i.codigo && <span className="block text-xs text-muted-foreground">Cód. {i.codigo}</span>}
                 </td>
-                <td className="px-2 py-1.5">{i.ncm}</td>
+                <td className="px-2 py-1.5">
+                  {i.ncm}
+                  {i.cstIcms && (
+                    <span className="block text-xs text-muted-foreground">
+                      CST ICMS {i.cstIcms} · PIS/COFINS {i.cstPisCofins}
+                    </span>
+                  )}
+                </td>
                 <td className="px-2 py-1.5">{i.cfop}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {qtd(i.quantidade)} {i.unidade}
@@ -80,7 +87,10 @@ export function DetalheNota({ nota }: { nota: NotaFiscal }) {
                 <td className="px-2 py-1.5 text-right tabular-nums">{formatarMoeda(i.valorTotal)}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {formatarMoeda(i.valorIcms)}
-                  <span className="block text-xs text-muted-foreground">{pct(i.aliquotaIcms)}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {pct(i.aliquotaIcms)}
+                    {i.baseIcms != null && i.baseIcms < i.valorTotal && i.baseIcms > 0 ? ` · base ${formatarMoeda(i.baseIcms)}` : ''}
+                  </span>
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{formatarMoeda(i.valorPis)}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{formatarMoeda(i.valorCofins)}</td>

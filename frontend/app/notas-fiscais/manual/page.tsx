@@ -19,6 +19,7 @@ import { ListaNotas } from '@/components/notas-fiscais/lista-notas'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
 import { cn } from '@/lib/utils'
+import { formatarNcm, type Ncm } from '@/lib/ncm'
 import {
   CONFIG_FISCAL_PADRAO,
   NATUREZAS,
@@ -85,7 +86,16 @@ function ConteudoNotaManual() {
       .get<{ config: ConfigFiscal }>('/notas-fiscais/config')
       .then(({ data }) => setConfig(data.config))
       .catch(() => undefined)
+    clienteHttp
+      .get<{ ncms: Ncm[] }>('/ncms', { params: { ativos: 1 } })
+      .then(({ data }) => setNcms(data.ncms ?? []))
+      .catch(() => undefined)
   }, [])
+
+  // NCMs cadastrados: a nota só aceita estes, e a prévia calcula com os parâmetros deles.
+  const [ncms, setNcms] = useState<Ncm[]>([])
+  const parametrosNcm = useMemo(() => Object.fromEntries(ncms.map((n) => [n.codigo, n])), [ncms])
+  const codigosNcm = useMemo(() => new Set(ncms.map((n) => n.codigo)), [ncms])
 
   const nat = naturezaPorCodigo(natureza)
   const empresa = empresas.itens.find((e) => e.active !== false)
@@ -166,10 +176,10 @@ function ConteudoNotaManual() {
     quantidade: num(i.quantidade),
     valorUnitario: num(i.valorUnitario),
   }))
-  const erros = validarNota({ natureza: nat, destinatario, itens: itensNota })
+  const erros = validarNota({ natureza: nat, destinatario, itens: itensNota, ncmsCadastrados: ncms.length ? codigosNcm : undefined })
   const previa =
     nat && itensNota.length
-      ? calcularNota({ natureza: nat, emitente, destinatario, itens: itensNota, valorFrete: num(frete), config })
+      ? calcularNota({ natureza: nat, emitente, destinatario, itens: itensNota, valorFrete: num(frete), config, ncms: parametrosNcm })
       : null
 
   async function gerar(e: FormEvent) {
@@ -350,7 +360,8 @@ function ConteudoNotaManual() {
                   {itens.map((i, n) => {
                     const calc = previa?.itens[n]
                     const p = `item-${n + 1}`
-                    const ncmRuim = tentou && !/^\d{8}$/.test(i.ncm.replace(/\D/g, ''))
+                    const ncmItem = i.ncm.replace(/\D/g, '')
+                    const ncmRuim = tentou && (!/^\d{8}$/.test(ncmItem) || (ncms.length > 0 && !codigosNcm.has(ncmItem)))
                     return (
                       <tr key={i.chave} className="border-b border-border align-top last:border-0">
                         <td className="px-2 py-2">{n + 1}</td>
@@ -360,17 +371,23 @@ function ConteudoNotaManual() {
                         </td>
                         <td className="px-2 py-2">
                           <label htmlFor={`${p}-ncm`} className="sr-only">NCM do item {n + 1}</label>
-                          <input
+                          <select
                             id={`${p}-ncm`}
                             name={`${p}-ncm`}
-                            inputMode="numeric"
-                            maxLength={10}
-                            placeholder="8 dígitos"
                             aria-invalid={ncmRuim}
-                            value={i.ncm}
+                            value={ncmItem}
                             onChange={(e) => alterarItem(i.chave, { ncm: e.target.value })}
-                            className={cn(classesCampo, 'w-28', ncmRuim && 'border-destructive')}
-                          />
+                            className={cn(classesCampo, 'w-36', ncmRuim && 'border-destructive')}
+                          >
+                            <option value="">Escolha…</option>
+                            {ncmItem && !codigosNcm.has(ncmItem) && <option value={ncmItem}>{formatarNcm(ncmItem)} (não cadastrado)</option>}
+                            {ncms.map((n) => (
+                              <option key={n.codigo} value={n.codigo}>
+                                {formatarNcm(n.codigo)} — {n.descricao}
+                              </option>
+                            ))}
+                          </select>
+                          {calc?.cstIcms && <span className="block text-xs text-muted-foreground">ICMS CST {calc.cstIcms} · PIS/COFINS {calc.cstPisCofins}</span>}
                         </td>
                         <td className="px-2 py-2">
                           <label htmlFor={`${p}-unidade`} className="sr-only">Unidade do item {n + 1}</label>

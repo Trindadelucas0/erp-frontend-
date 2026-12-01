@@ -53,6 +53,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   'recorrencias-financeiras': { modulo: 'financeiro' },
   configuracoes: { modulo: 'configuracoes' },
   'focus-nfe': { modulo: 'configuracoes' },
+  // Ler é livre (o cadastro de produto escolhe o NCM); gravar é de configurações.
+  ncms: { modulo: 'configuracoes' },
   // Pessoas
   funcionarios: { modulo: 'funcionarios', telasLer: PESSOAS_LEITURA },
   cargos: { telasGravar: ['cargos'] },

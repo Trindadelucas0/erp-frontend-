@@ -10,6 +10,7 @@
  *   PUT    /notas-fiscais/apuracao/:competencia  → salva os créditos/lucro informados do mês
  */
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { ncmsAtivos, parametrosPorNcm } from '@/lib/servidor/ncms'
 import {
   CONFIG_FISCAL_PADRAO,
   CREDITOS_VAZIOS,
@@ -87,7 +88,7 @@ function criarNota(
   }
 ): NotaFiscal {
   const config = configFiscal(banco)
-  const calculo = calcularNota({ ...dados, config })
+  const calculo = calcularNota({ ...dados, config, ncms: parametrosPorNcm(banco) })
   const nota: NotaFiscal = {
     id: novoId(),
     numero: proximoNumero(banco, config.serie),
@@ -146,7 +147,7 @@ export function gerarNotaDoPedido(
   })
   const destinatario = participanteDoCliente(cliente)
   const natureza = naturezaPorCodigo('venda')!
-  const erros = validarNota({ natureza, destinatario, itens })
+  const erros = validarNota({ natureza, destinatario, itens, ncmsCadastrados: ncmsAtivos(banco) })
   if (erros.length) return { aviso: `Não deu para gerar a nota do pedido nº ${pedido.numero}: ${erros.join(' ')}` }
   const nota = criarNota(banco, {
     natureza,
@@ -197,7 +198,7 @@ export function gerarNotaDeDevolucao(
   const destinatario = participanteDoCliente(cliente)
   // Devolução só de frete (sem itens) não tem mercadoria: não há nota de produto.
   if (!itens.length) return { aviso: 'Devolução só de frete: não há nota de entrada de mercadoria.' }
-  const erros = validarNota({ natureza, destinatario, itens })
+  const erros = validarNota({ natureza, destinatario, itens, ncmsCadastrados: ncmsAtivos(banco) })
   if (erros.length) return { aviso: `Nota de entrada não gerada: ${erros.join(' ')} Gere em Notas Fiscais › Gerar nota manual.` }
   const doPedido = notas(banco).find((n) => n.pedidoId === devolucao.pedidoId && n.status === 'gerada' && n.tipo === 'saida')
   const nota = criarNota(banco, {
@@ -313,7 +314,7 @@ export async function tratarNotasFiscais(
       quantidade: numero(i.quantidade),
       valorUnitario: numero(i.valorUnitario),
     }))
-    const erros = validarNota({ natureza, destinatario, itens })
+    const erros = validarNota({ natureza, destinatario, itens, ncmsCadastrados: ncmsAtivos(await lerBanco()) })
     if (erros.length) return falha(erros[0])
     return alterarBanco((banco): Resposta => {
       const emitente = emitenteDoBanco(banco)

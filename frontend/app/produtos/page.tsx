@@ -35,6 +35,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Modal } from '@/components/ui/modal'
 import { InputPadrao } from '@/components/ui/input-padrao'
+import { classesCampo } from '@/components/ui/classes-campo'
+import { formatarNcm } from '@/lib/ncm'
 import { TextareaPadrao } from '@/components/ui/textarea-padrao'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import { CampoFotoProduto } from '@/components/produtos/campo-foto-produto'
@@ -504,6 +506,16 @@ function ConteudoDaPagina() {
     if (carregandoSessao || !estaAutenticado) return
     carregarFornecedores()
   }, [carregandoSessao, estaAutenticado, carregarFornecedores])
+
+  // NCM: o produto só aceita os cadastrados e ativos em Configurações › Fiscal › NCM.
+  const [ncmsCadastrados, setNcmsCadastrados] = useState<Array<{ codigo: string; descricao: string }>>([])
+  useEffect(() => {
+    if (carregandoSessao || !estaAutenticado) return
+    clienteHttp
+      .get<{ ncms: Array<{ codigo: string; descricao: string }> }>('/ncms', { params: { ativos: 1 } })
+      .then(({ data }) => setNcmsCadastrados(data.ncms ?? []))
+      .catch(() => setNcmsCadastrados([]))
+  }, [carregandoSessao, estaAutenticado])
   function abrirNovo() {
     setForm(formVazio)
     setModoEdicao(false)
@@ -1082,10 +1094,14 @@ function ConteudoDaPagina() {
           Math.abs(multiploVendaNum - Math.round(multiploVendaNum)) >= 1e-9
         ? 'Quando não permite venda fracionada, o múltiplo de venda deve ser um número inteiro.'
         : undefined
+  const ncmForaDoCadastro =
+    !!form.ncm.trim() && ncmsCadastrados.length > 0 && !ncmsCadastrados.some((n) => n.codigo === form.ncm.replace(/\D/g, ''))
   const erroNcm =
     form.ncm.trim() && !/^\d{8}$/.test(form.ncm.replace(/\D/g, ''))
       ? MENSAGEM_NCM_INVALIDO
-      : undefined
+      : ncmForaDoCadastro
+        ? 'Este NCM não está cadastrado (ou está inativo). Escolha um da lista ou cadastre em Configurações › Fiscal › NCM.'
+        : undefined
 
   const listaExibida = lista
   const paginaAtual = pagina
@@ -1752,16 +1768,39 @@ function ConteudoDaPagina() {
 
           {abaAtiva === 'fiscal' && (
             <div className="grid gap-4 sm:grid-cols-2">
-              <InputPadrao
-                rotulo="NCM"
-                value={form.ncm}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, ncm: e.target.value.replace(/\D/g, '').slice(0, 8) }))
-                }
-                disabled={camposDesabilitados}
-                mensagemDeErro={erroNcm}
-                placeholder="8 dígitos"
-              />
+              <div className="space-y-1.5">
+                <label htmlFor="produto-ncm" className="text-sm font-medium">
+                  NCM
+                </label>
+                <select
+                  id="produto-ncm"
+                  name="ncm"
+                  value={form.ncm.replace(/\D/g, '')}
+                  onChange={(e) => setForm((f) => ({ ...f, ncm: e.target.value }))}
+                  disabled={camposDesabilitados}
+                  aria-invalid={!!erroNcm}
+                  className={classesCampo}
+                >
+                  <option value="">Sem NCM</option>
+                  {ncmForaDoCadastro && (
+                    <option value={form.ncm.replace(/\D/g, '')}>{formatarNcm(form.ncm)} — não cadastrado</option>
+                  )}
+                  {ncmsCadastrados.map((n) => (
+                    <option key={n.codigo} value={n.codigo}>
+                      {formatarNcm(n.codigo)} — {n.descricao}
+                    </option>
+                  ))}
+                </select>
+                {erroNcm ? (
+                  <p className="text-sm text-destructive" role="alert">
+                    {erroNcm}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Só aparecem os NCMs cadastrados em Configurações › Fiscal › NCM.
+                  </p>
+                )}
+              </div>
               <SelectPadrao
                 rotulo="Código de origem"
                 valor={form.codigoOrigem}

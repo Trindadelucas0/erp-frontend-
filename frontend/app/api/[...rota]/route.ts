@@ -52,6 +52,7 @@ import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha } from '@/lib/autori
 import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/servidor/confirmacao-senha'
 import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
 import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
+import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -628,6 +629,17 @@ async function rotaEspecial(
     }
   }
 
+  // Produto só aceita NCM cadastrado e ativo (quando o NCM é novo ou mudou).
+  if (segmentos[0] === 'produtos' && (metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH') && 'ncm' in corpo) {
+    const banco = await lerBanco()
+    const existente = segmentos[1] ? colecao(banco, 'produtos').find((p) => p.id === segmentos[1]) : undefined
+    const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
+    if (!existente || digitos(corpo.ncm) !== digitos(existente.ncm)) {
+      const problema = conferirNcmDoProduto(banco, corpo.ncm)
+      if (problema) return erro(problema, 400)
+    }
+  }
+
   // Cargos fixos (Administrador e Vendedor): não se excluem nem se renomeiam.
   if (segmentos[0] === 'cargos' && metodo !== 'GET') {
     const banco = await lerBanco()
@@ -1119,9 +1131,14 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
 
   if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
 
-  const banco = await lerBanco()
+  let banco = await lerBanco()
   const usuario = usuarioDaSessao(banco, req)
   if (!usuario) return erro('Sessão expirada. Faça login novamente.', 401)
+  // Uma vez: os NCMs que os produtos já usam entram no cadastro de NCM.
+  if (!Array.isArray(banco.ncms)) {
+    await alterarBanco((b) => garantirNcmsDosProdutos(b))
+    banco = await lerBanco()
+  }
 
   // Autorização: a tela esconde, mas quem decide é o servidor.
   const perfil = montarPerfilPessoa(banco, usuario)
@@ -1219,6 +1236,21 @@ async function rotear(
 
   const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
+
+  // Cadastro de NCM (Configurações › Fiscal › NCM).
+  if (segmentos[0] === 'ncms') {
+    try {
+      const params = req.nextUrl.searchParams
+      const resposta =
+        req.method === 'GET'
+          ? tratarNcms(await lerBanco(), req.method, segmentos, params, corpo)
+          : await alterarBanco((b) => tratarNcms(b, req.method, segmentos, params, corpo))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroNcm) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
 
   // Logística: requisições (separação com bipagem), entregas, balcão e totem de retirada.
   if (segmentos[0] === 'requisicoes' || segmentos[0] === 'logistica') {

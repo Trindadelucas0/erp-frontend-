@@ -16,6 +16,7 @@ import { PainelConfiguracaoFocusNfe } from '@/components/focus-nfe/painel-config
 import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades-medida'
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
+import { PainelNcm } from '@/components/configuracoes/painel-ncm'
 import { PainelTiposVeiculo } from '@/components/configuracoes/painel-tipos-veiculo'
 import { PainelFrete } from '@/components/configuracoes/painel-frete'
 import { ConteudoDaPaginaCfops } from '@/app/cfops/conteudo-pagina-cfops'
@@ -48,7 +49,7 @@ import type { AtalhoConfigurado, ChaveDaAcao } from '@/lib/atalhos/tipos'
 
 type AbaConfig = 'geral' | 'vendas' | 'logistica' | 'financeiro' | 'fiscal' | 'integracoes'
 type SecaoGeral = 'atalhos'
-type SecaoFiscal = 'cfop' | 'regras'
+type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
@@ -65,6 +66,7 @@ const ABAS_ASSINATURA = [
 const ABAS_FISCAL = [
   { id: 'cfop', rotulo: 'CFOP' },
   { id: 'regras', rotulo: 'Regras Fiscais' },
+  { id: 'ncm', rotulo: 'NCM' },
 ]
 
 const ABAS_FINANCEIRO = [
@@ -383,6 +385,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeContas =
     (ehAdmin || usuarioPossuiAcessoAPagina(perfil, 'contas')) && podeFinanceiro
   const podeConfig = usePermissao('configuracoes:view')
+  const podeEditarConfiguracoes = usePermissao('configuracoes:edit')
 
   const podeProdutos = usePermissao('produtos:view')
   const podeGeral =
@@ -422,7 +425,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
     (ehAdmin || podeFinanceiro) && usuarioTemAbaConfig(perfil, 'fiscal:cfop')
   const podeBuscadorNf = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'fiscal:buscador')
   const podeRegrasFiscais = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'fiscal:regras')
-  const podeFiscal = podeFiscalCfop || podeRegrasFiscais
+  // NCM: ver é de quem acessa configurações; cadastrar/alterar exige Configurações: editar.
+  const podeNcm = temAcessoConfiguracoes && usuarioTemAbaConfig(perfil, 'fiscal:ncm')
+  const podeFiscal = podeFiscalCfop || podeRegrasFiscais || podeNcm
   const podeBoleto =
     temAcessoConfiguracoes &&
     (ehAdmin || podeFinanceiro) && usuarioTemAbaConfig(perfil, 'financeiro:boleto')
@@ -492,9 +497,10 @@ function ConteudoDaPaginaDeConfiguracoes() {
     return ABAS_FISCAL.filter((s) => {
       if (s.id === 'cfop') return podeFiscalCfop
       if (s.id === 'regras') return podeRegrasFiscais
+      if (s.id === 'ncm') return podeNcm
       return false
     })
-  }, [podeFiscalCfop, podeRegrasFiscais])
+  }, [podeFiscalCfop, podeRegrasFiscais, podeNcm])
 
   const secaoFiscal: SecaoFiscal = useMemo(() => {
     if (
@@ -653,6 +659,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
           <Abas abas={secoesFiscal} abaAtiva={secaoFiscal} aoMudar={mudarSecaoFiscal} />
           {secaoFiscal === 'cfop' && podeFiscalCfop && <ConteudoDaPaginaCfops />}
           {secaoFiscal === 'regras' && podeRegrasFiscais && <PainelRegrasFiscais />}
+          {secaoFiscal === 'ncm' && podeNcm && <PainelNcm podeAlterar={ehAdmin || podeEditarConfiguracoes} />}
         </div>
       )}
       {abaAtiva === 'integracoes' && podeIntegracoes && (

@@ -15,6 +15,8 @@
  *   IRPJ = 15% × lucro + 10% × (lucro − 20.000 × meses), CSLL = 9% × lucro.
  */
 
+import { PARAMETROS_NCM_PADRAO, regimePisCofins, type ParametrosFiscaisNcm } from '@/lib/ncm'
+
 export const ALIQUOTA_PIS = 1.65
 export const ALIQUOTA_COFINS = 7.6
 export const ALIQUOTA_IRPJ = 15
@@ -112,6 +114,10 @@ export type ItemNota = ItemEntradaNota & {
   numeroItem: number
   cfop: string
   valorTotal: number
+  /** CST do ICMS e de PIS/COFINS vindos do cadastro do NCM (notas antigas não têm). */
+  cstIcms?: string
+  cstPisCofins?: string
+  baseIcms?: number
   aliquotaIcms: number
   valorIcms: number
   basePisCofins: number
@@ -166,6 +172,8 @@ export type EntradaCalculoNota = {
   itens: ItemEntradaNota[]
   valorFrete?: number
   config: ConfigFiscal
+  /** Parametrização fiscal por NCM (8 dígitos). NCM fora daqui = tributado no padrão. */
+  ncms?: Record<string, ParametrosFiscaisNcm>
 }
 
 /** CFOP pela natureza e pelas UFs envolvidas (empresa x outra parte). */
@@ -181,12 +189,18 @@ export function calcularNota(e: EntradaCalculoNota) {
   const [ufDe, ufPara] = natureza.tipo === 'saida' ? [ufEmpresa, ufOutra] : [ufOutra, ufEmpresa]
   const cfop = cfopDaOperacao(natureza, ufEmpresa, ufOutra)
 
-  const impostos = (valor: number, origemProduto?: string | null) => {
-    const aliq = natureza.tributaIcms ? aliquotaIcms(ufDe, ufPara, origemProduto, config.aliquotaIcmsInterna) : 0
-    const valorIcms = arred((valor * aliq) / 100)
-    const basePisCofins = natureza.tributaPisCofins ? arred(valor - valorIcms) : 0
+  const impostos = (valor: number, origemProduto?: string | null, p: ParametrosFiscaisNcm = PARAMETROS_NCM_PADRAO) => {
+    // CST 40/41/60: sem ICMS destacado (isento, não tributado ou já pago por ST).
+    const semIcms = p.cstIcms === '40' || p.cstIcms === '41' || p.cstIcms === '60'
+    const interna = p.aliquotaIcmsInterna ?? config.aliquotaIcmsInterna
+    const aliq = natureza.tributaIcms && !semIcms ? aliquotaIcms(ufDe, ufPara, origemProduto, interna) : 0
+    const baseIcms = aliq > 0 ? arred(p.cstIcms === '20' ? valor * (1 - p.reducaoBaseIcms / 100) : valor) : 0
+    const valorIcms = arred((baseIcms * aliq) / 100)
+    const tributaPisCofins = natureza.tributaPisCofins && p.regimePisCofins === 'tributado'
+    const basePisCofins = tributaPisCofins ? arred(valor - valorIcms) : 0
     return {
       aliquota: aliq,
+      baseIcms,
       valorIcms,
       basePisCofins,
       valorPis: arred((basePisCofins * ALIQUOTA_PIS) / 100),
@@ -196,12 +210,16 @@ export function calcularNota(e: EntradaCalculoNota) {
 
   const itens: ItemNota[] = e.itens.map((item, i) => {
     const valorTotal = arred(item.valorTotal ?? item.quantidade * item.valorUnitario)
-    const t = impostos(valorTotal, item.origem)
+    const parametros = e.ncms?.[item.ncm.replace(/\D/g, '')] ?? PARAMETROS_NCM_PADRAO
+    const t = impostos(valorTotal, item.origem, parametros)
     return {
       ...item,
       numeroItem: i + 1,
       cfop,
       valorTotal,
+      cstIcms: parametros.cstIcms,
+      cstPisCofins: regimePisCofins(parametros.regimePisCofins).cst,
+      baseIcms: t.baseIcms,
       aliquotaIcms: t.aliquota,
       valorIcms: t.valorIcms,
       basePisCofins: t.basePisCofins,
@@ -211,7 +229,8 @@ export function calcularNota(e: EntradaCalculoNota) {
   })
 
   const valorFrete = arred(Math.max(0, Number(e.valorFrete) || 0))
-  const freteIcms = valorFrete > 0 ? impostos(valorFrete, itens[0]?.origem) : { aliquota: 0, valorIcms: 0, basePisCofins: 0, valorPis: 0, valorCofins: 0 }
+  const freteCalculado = valorFrete > 0 ? impostos(valorFrete, itens[0]?.origem) : { aliquota: 0, baseIcms: 0, valorIcms: 0, basePisCofins: 0, valorPis: 0, valorCofins: 0 }
+  const { baseIcms: baseIcmsFrete, ...freteIcms } = freteCalculado
 
   const soma = (f: (i: ItemNota) => number) => arred(itens.reduce((s, i) => s + f(i), 0))
   const valorProdutos = soma((i) => i.valorTotal)
@@ -219,7 +238,7 @@ export function calcularNota(e: EntradaCalculoNota) {
     valorProdutos,
     valorFrete,
     valorNota: arred(valorProdutos + valorFrete),
-    baseIcms: natureza.tributaIcms ? arred(valorProdutos + valorFrete) : 0,
+    baseIcms: arred(soma((i) => i.baseIcms ?? 0) + baseIcmsFrete),
     valorIcms: arred(soma((i) => i.valorIcms) + freteIcms.valorIcms),
     basePisCofins: arred(soma((i) => i.basePisCofins) + freteIcms.basePisCofins),
     valorPis: arred(soma((i) => i.valorPis) + freteIcms.valorPis),
@@ -229,7 +248,13 @@ export function calcularNota(e: EntradaCalculoNota) {
 }
 
 /** O que falta para gerar a nota (texto para a tela), ou lista vazia. */
-export function validarNota(e: { natureza?: NaturezaOperacao; destinatario: ParticipanteNota; itens: ItemEntradaNota[] }): string[] {
+export function validarNota(e: {
+  natureza?: NaturezaOperacao
+  destinatario: ParticipanteNota
+  itens: ItemEntradaNota[]
+  /** NCMs cadastrados e ativos (Configurações › Fiscal › NCM); ausente = não confere. */
+  ncmsCadastrados?: ReadonlySet<string>
+}): string[] {
   const erros: string[] = []
   if (!e.natureza) erros.push('Escolha a natureza da operação.')
   if (!e.destinatario.nome.trim()) erros.push('Informe o destinatário.')
@@ -240,7 +265,11 @@ export function validarNota(e: { natureza?: NaturezaOperacao; destinatario: Part
   e.itens.forEach((item, i) => {
     const n = i + 1
     if (!item.descricao.trim()) erros.push(`Item ${n}: informe a descrição.`)
-    if (!/^\d{8}$/.test(item.ncm.replace(/\D/g, ''))) erros.push(`Item ${n} (${item.descricao || 'sem descrição'}): NCM deve ter 8 dígitos.`)
+    const ncm = item.ncm.replace(/\D/g, '')
+    if (!/^\d{8}$/.test(ncm)) erros.push(`Item ${n} (${item.descricao || 'sem descrição'}): NCM deve ter 8 dígitos.`)
+    else if (e.ncmsCadastrados && !e.ncmsCadastrados.has(ncm)) {
+      erros.push(`Item ${n} (${item.descricao || 'sem descrição'}): NCM ${ncm} não está cadastrado em Configurações › Fiscal › NCM.`)
+    }
     if (!(item.quantidade > 0)) erros.push(`Item ${n}: quantidade deve ser maior que zero.`)
     if (!(item.valorUnitario > 0)) erros.push(`Item ${n}: valor unitário deve ser maior que zero.`)
   })
