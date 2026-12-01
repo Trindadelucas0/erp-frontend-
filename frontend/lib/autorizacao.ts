@@ -1,0 +1,140 @@
+/**
+ * Autorização no servidor (API local): a tela esconde, mas quem decide é aqui.
+ *
+ *  - Administrador pode tudo.
+ *  - Gravar (POST/PUT/PATCH/DELETE) exige a permissão "modulo:acao" do recurso
+ *    (as mesmas que as telas verificam) ou, nas telas de Pessoas que não têm
+ *    permissão própria, acesso à tela.
+ *  - Ler dados sensíveis (salários, folha, acessos) exige acesso à tela.
+ *  - Mudar acesso ao sistema (cargo/acessos de alguém, acesso de um cargo) é só
+ *    do Administrador — evita que alguém aumente o próprio acesso.
+ */
+
+export type PerfilAutorizacao = { ehAdmin: boolean; paginas: string[]; permissoes: string[] }
+
+type RegraRecurso = {
+  /** Módulo de permissão para gravar (ex.: "clientes" → clientes:create/edit/delete). */
+  modulo?: string
+  /** Sem módulo: basta ter acesso a uma destas telas para gravar. */
+  telasGravar?: string[]
+  /** Leitura protegida: precisa de acesso a uma destas telas. */
+  telasLer?: string[]
+}
+
+const PESSOAS_LEITURA = ['funcionarios', 'cargos', 'jornadas', 'controle-ponto', 'contratacao', 'salarios', 'contra-cheques', 'desempenho', 'ferias']
+
+const REGRAS: Record<string, RegraRecurso> = {
+  companies: { modulo: 'cadastros' },
+  clientes: { modulo: 'clientes' },
+  fornecedores: { modulo: 'fornecedores' },
+  transportadoras: { modulo: 'transportadoras' },
+  'tipos-veiculo': { modulo: 'configuracoes' },
+  produtos: { modulo: 'produtos' },
+  orcamentos: { modulo: 'vendas' },
+  'pedidos-venda': { modulo: 'vendas' },
+  'pedidos-compra': { modulo: 'compras' },
+  estoque: { modulo: 'estoque' },
+  'enderecos-wms': { modulo: 'estoque' },
+  'estrutura-wms': { modulo: 'estoque' },
+  requisicoes: { modulo: 'estoque' },
+  contas: { modulo: 'financeiro' },
+  'contas-a-pagar': { modulo: 'financeiro' },
+  'contas-a-receber': { modulo: 'financeiro' },
+  'planos-financeiros': { modulo: 'financeiro' },
+  cfops: { modulo: 'financeiro' },
+  'recorrencias-financeiras': { modulo: 'financeiro' },
+  configuracoes: { modulo: 'configuracoes' },
+  // Pessoas
+  funcionarios: { modulo: 'funcionarios', telasLer: PESSOAS_LEITURA },
+  cargos: { telasGravar: ['cargos'] },
+  jornadas: { telasGravar: ['jornadas'] },
+  'registros-ponto': { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto', 'desempenho', 'contra-cheques'] },
+  admissoes: { telasGravar: ['contratacao'], telasLer: ['contratacao'] },
+  'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos'] },
+  'regras-comissao': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
+  'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
+  contracheques: { telasGravar: ['contra-cheques'], telasLer: ['contra-cheques'] },
+  ferias: { telasGravar: ['ferias'], telasLer: ['ferias'] },
+  'desempenho-lancamentos': { telasGravar: ['desempenho'], telasLer: ['desempenho'] },
+}
+
+/** Rotas que qualquer pessoa logada usa (perfil, tema, consultas de apoio). */
+const LIVRES = new Set(['auth', 'pendencias', 'paginas', 'frete', 'ia', 'users'])
+
+function acaoDoMetodo(metodo: string, segmentos: string[]): string {
+  const acao = segmentos[2] ?? (segmentos[1] && !/^[0-9a-f-]{8,}$|^[a-z]+-\d+$/i.test(segmentos[1]) ? segmentos[1] : '')
+  if (acao === 'aprovacao' || acao === 'aprovar') return 'approve'
+  if (metodo === 'DELETE') return 'delete'
+  if (metodo === 'POST' && !segmentos[1]) return 'create'
+  if (segmentos[0] === 'orcamentos' && acao === 'finalizar') return 'create'
+  return 'edit'
+}
+
+const temTela = (p: PerfilAutorizacao, telas: string[]) => telas.some((t) => p.paginas.includes(t))
+
+/** Motivo da recusa, ou '' se pode. */
+export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segmentos: string[]): string {
+  if (perfil.ehAdmin) return ''
+  const recurso = segmentos[0] ?? ''
+  if (!recurso || LIVRES.has(recurso)) return ''
+  // Consulta de pessoa por CPF/CNPJ (cadastro compartilhado) é leitura de apoio.
+  if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
+  // Recurso sem regra: segue livre para quem está logado.
+  const regra = REGRAS[recurso]
+  if (!regra) return ''
+
+  if (metodo === 'GET') {
+    if (regra.telasLer && !temTela(perfil, regra.telasLer)) return 'Você não tem acesso a estes dados.'
+    return ''
+  }
+
+  if (regra.modulo) {
+    const chave = `${regra.modulo}:${acaoDoMetodo(metodo, segmentos)}`
+    return perfil.permissoes.includes(chave) ? '' : `Sem permissão para esta ação (${chave}).`
+  }
+  if (regra.telasGravar && !temTela(perfil, regra.telasGravar)) return 'Você não tem acesso a esta tela.'
+  return ''
+}
+
+// ─── Escalada de acesso ──────────────────────────────────────────────────────
+
+type AcessoPessoaComparavel = { habilitado?: boolean; paginasExtras?: string[]; permissoesExtras?: string[] } | null | undefined
+type AcessoCargoComparavel = { administrador?: boolean; paginas?: string[]; permissoes?: string[] } | null | undefined
+
+const mesmaLista = (a: string[] = [], b: string[] = []) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|')
+
+/**
+ * Só o Administrador muda acesso ao sistema. Para quem não é admin, recusa quando
+ * o corpo altera o cargo, o acesso ou a senha de alguém (ou o acesso de um cargo).
+ */
+export function alteraAcesso(
+  recurso: string,
+  corpo: Record<string, unknown>,
+  existente: Record<string, unknown> | undefined
+): boolean {
+  if (recurso === 'funcionarios') {
+    if (typeof corpo.senhaNova === 'string' && corpo.senhaNova) return true
+    const novo = corpo.acesso as AcessoPessoaComparavel
+    const atual = existente?.acesso as AcessoPessoaComparavel
+    if (!existente) return !!novo?.habilitado
+    if ('cargoId' in corpo && (corpo.cargoId ?? null) !== (existente.cargoId ?? null)) return true
+    if (novo) {
+      if (!!novo.habilitado !== !!atual?.habilitado) return true
+      if (!mesmaLista(novo.paginasExtras, atual?.paginasExtras)) return true
+      if (!mesmaLista(novo.permissoesExtras, atual?.permissoesExtras)) return true
+    }
+    return false
+  }
+  if (recurso === 'cargos') {
+    const novo = corpo.acesso as AcessoCargoComparavel
+    if (!novo) return false
+    const atual = existente?.acesso as AcessoCargoComparavel
+    if (!existente) return !!(novo.administrador || novo.paginas?.length || novo.permissoes?.length)
+    return (
+      !!novo.administrador !== !!atual?.administrador ||
+      !mesmaLista(novo.paginas, atual?.paginas) ||
+      !mesmaLista(novo.permissoes, atual?.permissoes)
+    )
+  }
+  return false
+}

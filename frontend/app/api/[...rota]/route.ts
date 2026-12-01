@@ -34,6 +34,7 @@ import {
   prepararAcessoDoCorpo,
   senhaConfere,
 } from '@/lib/servidor/acessos'
+import { alteraAcesso, autorizarRota } from '@/lib/autorizacao'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -749,6 +750,35 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   const banco = await lerBanco()
   const usuario = usuarioDaSessao(banco, req)
   if (!usuario) return erro('Sessão expirada. Faça login novamente.', 401)
+
+  // Autorização: a tela esconde, mas quem decide é o servidor.
+  const perfil = montarPerfilPessoa(banco, usuario)
+  const recusa = autorizarRota(
+    {
+      ehAdmin: perfil.ehAdmin,
+      paginas: perfil.paginasPermitidas.map((p) => p.chave),
+      permissoes: perfil.permissoesEfetivas,
+    },
+    req.method,
+    segmentos
+  )
+  if (recusa) return erro(recusa, 403)
+  if (!perfil.ehAdmin && req.method !== 'GET') {
+    const recurso = segmentos[0]
+    const existente =
+      (recurso === 'funcionarios' || recurso === 'cargos') && segmentos[1]
+        ? colecao(banco, recurso).find((r) => r.id === segmentos[1])
+        : undefined
+    const concluiAdmissaoComAcesso =
+      recurso === 'admissoes' && segmentos[2] === 'concluir' && !!(corpo.acesso as { habilitado?: boolean } | undefined)?.habilitado
+    // Excluir um cargo que dá acesso (ex.: Administrador) também é mudança de acesso.
+    const excluiCargoComAcesso =
+      req.method === 'DELETE' && recurso === 'cargos' && alteraAcesso('cargos', { acesso: existente?.acesso }, undefined)
+    const mudaAcesso = req.method !== 'DELETE' && alteraAcesso(recurso, corpo, existente)
+    if (concluiAdmissaoComAcesso || excluiCargoComAcesso || mudaAcesso) {
+      return erro('Só o Administrador altera acessos ao sistema.', 403)
+    }
+  }
 
   if (segmentos[0] === 'estrutura-wms' || segmentos[0] === 'enderecos-wms') {
     try {
