@@ -22,6 +22,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/fornecedores': 'Fornecedores',
   '/transportadoras': 'Transportadoras',
   '/funcionarios': 'Funcionários',
+  '/devolucoes-venda': 'Devolução de vendas',
   '/pessoas/jornadas': 'Jornadas',
   '/pessoas/cargos': 'Cargos',
   '/pessoas/controle-ponto': 'Controle de ponto',

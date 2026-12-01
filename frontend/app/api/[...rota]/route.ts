@@ -36,6 +36,7 @@ import {
   senhaConfere,
 } from '@/lib/servidor/acessos'
 import { alteraAcesso, autorizarRota } from '@/lib/autorizacao'
+import { montarDevolucao, type DevolucaoVenda, type PedidoParaDevolucao } from '@/lib/devolucoes'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
@@ -57,6 +58,7 @@ const RECURSOS: Record<string, Recurso> = {
   orcamentos: { colecao: 'orcamentos', plural: 'orcamentos', singular: 'orcamento' },
   'pedidos-venda': { colecao: 'pedidosVenda', plural: 'pedidos', singular: 'pedido' },
   'pedidos-compra': { colecao: 'pedidosCompra', plural: 'pedidos', singular: 'pedido' },
+  'devolucoes-venda': { colecao: 'devolucoesVenda', plural: 'devolucoes', singular: 'devolucao' },
   'contas-a-pagar': { colecao: 'contasAPagar', plural: 'contas', singular: 'conta' },
   'contas-a-receber': { colecao: 'contasAReceber', plural: 'contas', singular: 'conta' },
   contas: { colecao: 'contas', plural: 'contas', singular: 'conta' },
@@ -522,6 +524,44 @@ async function rotaEspecial(
   ) {
     const banco = await lerBanco()
     return json(consultarPorDocumento(banco, segmentos[0], segmentos[2]))
+  }
+
+  // Devolução de vendas: confere o saldo do pedido no servidor; registrada não se altera.
+  if (segmentos[0] === 'devolucoes-venda' && metodo !== 'GET') {
+    if (metodo !== 'POST' || segmentos.length > 1) return erro('Devolução registrada não pode ser alterada nem excluída.', 405)
+    const pedidoId = String(corpo.pedidoId ?? '')
+    const resultado = await alterarBanco((banco) => {
+      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId) as unknown as PedidoParaDevolucao | undefined
+      if (!pedido) return { erro: 'Pedido de venda não encontrado.', status: 404 }
+      const devolucoes = colecao(banco, 'devolucoesVenda') as unknown as DevolucaoVenda[]
+      const calculo = montarDevolucao(pedido, devolucoes, {
+        itens: Array.isArray(corpo.itens) ? (corpo.itens as { itemId: string; quantidade: number }[]) : [],
+        devolverFrete: corpo.devolverFrete === true,
+      })
+      if (calculo.erros.length) return { erro: calculo.erros[0], status: 400 }
+      const agora = new Date().toISOString()
+      const nova: DevolucaoVenda = {
+        id: novoId(),
+        numero: String(proximoNumero(devolucoes as unknown as Registro[])),
+        data: hojeIso(),
+        pedidoId: pedido.id,
+        pedidoNumero: String(pedido.numero),
+        clienteId: pedido.clienteId ?? null,
+        clienteNome: pedido.clienteNome,
+        itens: calculo.itens,
+        devolveuFrete: calculo.valorFrete > 0,
+        valorFrete: calculo.valorFrete,
+        totalItens: calculo.totalItens,
+        total: calculo.total,
+        motivo: String(corpo.motivo ?? '').trim(),
+        registradoPor: String(usuario.nome ?? usuario.name ?? ''),
+        createdAt: agora,
+      }
+      devolucoes.push(nova)
+      return { devolucao: nova }
+    })
+    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+    return json({ devolucao: resultado.devolucao }, 201)
   }
 
   // Cargos fixos (Administrador e Vendedor): não se excluem nem se renomeiam.

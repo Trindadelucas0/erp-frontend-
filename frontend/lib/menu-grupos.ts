@@ -30,6 +30,7 @@ import {
   Shield,
   ShoppingCart,
   Truck,
+  Undo2,
   UserCheck,
   UserCog,
   Users,
@@ -60,7 +61,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
   {
     id: 'vendas',
     rotulo: 'Vendas',
-    chaves: ['orcamentos', 'pedidos-venda', 'receber-pagamento'],
+    chaves: ['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'receber-pagamento'],
   },
   {
     id: 'compras',
@@ -123,6 +124,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   produtos: Package,
   orcamentos: FileText,
   'pedidos-venda': ShoppingCart,
+  'devolucoes-venda': Undo2,
   'receber-pagamento': HandCoins,
   'pedidos-compra': ShoppingCart,
   'entrada-notas': FileInput,

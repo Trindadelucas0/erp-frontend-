@@ -10,6 +10,7 @@ export const paginasPermitidas = [
   { chave: 'produtos', caminho: '/produtos', rotulo: 'Produtos' },
   { chave: 'orcamentos', caminho: '/orcamentos', rotulo: 'Orçamentos' },
   { chave: 'pedidos-venda', caminho: '/pedidos-venda', rotulo: 'Pedidos de venda' },
+  { chave: 'devolucoes-venda', caminho: '/devolucoes-venda', rotulo: 'Devolução de vendas' },
   { chave: 'receber-pagamento', caminho: '/receber-pagamento', rotulo: 'Receber pagamento' },
   { chave: 'pedidos-compra', caminho: '/pedidos-compra', rotulo: 'Pedidos de Compra' },
   { chave: 'entrada-notas', caminho: '/entrada-notas', rotulo: 'Entrada de Notas' },

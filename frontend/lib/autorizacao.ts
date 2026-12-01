@@ -32,6 +32,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   produtos: { modulo: 'produtos' },
   orcamentos: { modulo: 'vendas' },
   'pedidos-venda': { modulo: 'vendas' },
+  'devolucoes-venda': { modulo: 'vendas' },
   'pedidos-compra': { modulo: 'compras' },
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
