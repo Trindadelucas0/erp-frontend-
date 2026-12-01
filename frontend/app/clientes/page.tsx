@@ -288,6 +288,10 @@ const PREFIXO_ERRO_POR_CAMPO: Record<string, string> = {
   enderecos: 'Endereço',
 }
 
+function emailValido(valor: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor.trim())
+}
+
 function validarFormCliente(form: FormCliente): ErrosDoForm {
   const erros: ErrosDoForm = {}
 
@@ -302,7 +306,8 @@ function validarFormCliente(form: FormCliente): ErrosDoForm {
     erros.documento = 'CNPJ inválido — verifique os dígitos'
   }
 
-  const temEmailSimples = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+  // E-mail é opcional: só é validado quando preenchido.
+  const emailSimplesInvalido = !!form.email.trim() && !emailValido(form.email)
   const temTelefoneSimples =
     form.telefone.replace(/\D/g, '').length >= 10
 
@@ -312,8 +317,8 @@ function validarFormCliente(form: FormCliente): ErrosDoForm {
   if (form.codigoIbge && !/^\d{7}$/.test(form.codigoIbge.replace(/\D/g, '')))
     erros.codigoIbge = 'Código IBGE deve ter 7 dígitos'
 
-  const temEmailArray = form.contatos.some(
-    (c) => c.tipo === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.valor.trim())
+  const emailArrayInvalido = form.contatos.some(
+    (c) => c.tipo === 'email' && !!c.valor.trim() && !emailValido(c.valor)
   )
   const temTelefoneArray = form.contatos.some(
     (c) => c.tipo === 'telefone' && c.valor.replace(/\D/g, '').length >= 10
@@ -322,15 +327,13 @@ function validarFormCliente(form: FormCliente): ErrosDoForm {
   const modoArray = form.contatos.length > 0
 
   if (modoArray) {
-    if (!temEmailArray && !temTelefoneArray) {
-      erros.contatos = 'informe ao menos um e-mail válido e um telefone ou celular'
-    } else if (!temEmailArray) {
-      erros.contatos = 'informe ao menos um e-mail válido'
-    } else if (!temTelefoneArray) {
+    if (!temTelefoneArray) {
       erros.contatos = 'informe ao menos um telefone ou celular'
+    } else if (emailArrayInvalido) {
+      erros.contatos = 'há um e-mail inválido — corrija ou deixe em branco'
     }
   } else {
-    if (!temEmailSimples) erros.email = 'e-mail obrigatório e deve ser válido'
+    if (emailSimplesInvalido) erros.email = 'e-mail inválido — corrija ou deixe em branco'
     if (!temTelefoneSimples) erros.telefone = 'informe telefone fixo ou celular'
   }
 
@@ -414,8 +417,8 @@ function calcularStatusCadastro(cliente: Cliente): { completo: boolean; pendenci
   if (!cliente.nome || cliente.nome.trim().length < 2)
     erros.push('Nome obrigatório')
 
-  if (!cliente.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cliente.email))
-    erros.push('E-mail obrigatório')
+  if (cliente.email && !emailValido(cliente.email))
+    erros.push('E-mail inválido')
 
   if (!cliente.telefone && !cliente.celular)
     erros.push('Telefone ou celular obrigatório')
@@ -595,16 +598,17 @@ function ConteudoDaPaginaDeClientes() {
       id: 'contato',
       validar: () => {
         const f = formRef.current
+        // E-mail opcional: a aba só exige telefone; e-mail preenchido precisa ser válido.
         if (f.contatos.length > 0) {
-          const temEmail = f.contatos.some(
-            (c) => c.tipo === 'email' && c.valor.trim().length > 0 && c.valor.includes('@')
+          const emailInvalido = f.contatos.some(
+            (c) => c.tipo === 'email' && !!c.valor.trim() && !emailValido(c.valor)
           )
           const temTel = f.contatos.some(
             (c) => c.tipo === 'telefone' && c.valor.replace(/\D/g, '').length >= 10
           )
-          return temEmail && temTel
+          return temTel && !emailInvalido
         }
-        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())
+        const emailOk = !f.email.trim() || emailValido(f.email)
         const telOk =
           f.telefone.replace(/\D/g, '').length >= 10
         return emailOk && telOk
