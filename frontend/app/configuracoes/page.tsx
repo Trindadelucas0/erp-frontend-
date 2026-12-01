@@ -17,6 +17,7 @@ import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
 import { PainelTiposVeiculo } from '@/components/configuracoes/painel-tipos-veiculo'
+import { PainelFrete } from '@/components/configuracoes/painel-frete'
 import { ConteudoDaPaginaEstruturaWms } from '@/app/estrutura-wms/conteudo-pagina-estrutura-wms'
 import { ConteudoDaPaginaCfops } from '@/app/cfops/conteudo-pagina-cfops'
 import { ConteudoDaPaginaPlanosFinanceiros } from '@/app/planos-financeiros/conteudo-pagina-planos-financeiros'
@@ -53,7 +54,7 @@ type SecaoGeral = 'usuarios' | 'papeis' | 'atalhos'
 type SecaoFiscal = 'cfop' | 'regras'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
-type SecaoLogistica = 'unidades' | 'estrutura' | 'veiculos'
+type SecaoLogistica = 'unidades' | 'estrutura' | 'veiculos' | 'frete'
 
 const ABAS_GERAL = [
   { id: 'usuarios', rotulo: 'Usuários' },
@@ -89,6 +90,7 @@ const ABAS_LOGISTICA = [
   { id: 'unidades', rotulo: 'Unidades de medida' },
   { id: 'estrutura', rotulo: 'Estrutura WMS' },
   { id: 'veiculos', rotulo: 'Tipos de Veículos' },
+  { id: 'frete', rotulo: 'Frete' },
 ]
 
 function extrairMensagemDeErro(erro: unknown, mensagemPadrao: string): string {
@@ -414,7 +416,10 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeTiposVeiculo =
     temAcessoConfiguracoes &&
     (ehAdmin || podeConfig) && usuarioTemAbaConfig(perfil, 'logistica:veiculos')
-  const podeLogistica = podeUnidades || podeEstruturaWms || podeTiposVeiculo
+  const podeFrete =
+    temAcessoConfiguracoes &&
+    (ehAdmin || podeConfig) && usuarioTemAbaConfig(perfil, 'logistica:frete')
+  const podeLogistica = podeUnidades || podeEstruturaWms || podeTiposVeiculo || podeFrete
   const podeFinanceiroConfiguracoes =
     temAcessoConfiguracoes && (ehAdmin || podeFinanceiro) &&
     (usuarioTemAbaConfig(perfil, 'financeiro:planos:receitas') ||
@@ -538,9 +543,10 @@ function ConteudoDaPaginaDeConfiguracoes() {
       if (s.id === 'unidades') return podeUnidades
       if (s.id === 'estrutura') return podeEstruturaWms
       if (s.id === 'veiculos') return podeTiposVeiculo
+      if (s.id === 'frete') return podeFrete
       return false
     })
-  }, [podeUnidades, podeEstruturaWms, podeTiposVeiculo])
+  }, [podeUnidades, podeEstruturaWms, podeTiposVeiculo, podeFrete])
 
   const secaoLogistica: SecaoLogistica = useMemo(() => {
     if (
@@ -650,6 +656,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
           {secaoLogistica === 'veiculos' && podeTiposVeiculo && (
             <PainelTiposVeiculo podeAlterar={podeTiposVeiculo} />
           )}
+          {secaoLogistica === 'frete' && podeFrete && <PainelFrete podeAlterar={podeFrete} />}
         </div>
       )}
 

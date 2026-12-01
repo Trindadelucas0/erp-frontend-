@@ -26,6 +26,7 @@ import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
+import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete } from '@/lib/frete'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -564,6 +565,23 @@ async function rotaEspecial(
       }
     }
     return null
+  }
+
+  // Configurações › Logística › Frete: parâmetros de custo do frete (um único registro).
+  if (caminho === 'configuracoes/frete') {
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      return json({ config: { ...CONFIG_FRETE_PADRAO, ...((banco.configFrete as Partial<ConfigFrete>) ?? {}) } })
+    }
+    if (metodo === 'PUT' || metodo === 'PATCH') {
+      const nova = { ...CONFIG_FRETE_PADRAO, ...(corpo as Partial<ConfigFrete>) }
+      const erros = validarConfigFrete(nova)
+      if (Object.keys(erros).length) return erro(Object.values(erros)[0], 400)
+      await alterarBanco((banco) => {
+        banco.configFrete = nova
+      })
+      return json({ config: nova, ok: true })
+    }
   }
 
   // Agenda do mês: a tela espera um objeto (não lista). Sem lançamentos previstos no banco local.
