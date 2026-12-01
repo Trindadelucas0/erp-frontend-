@@ -36,6 +36,14 @@ describe('autorizarRota', () => {
     expect(autorizarRota(vendedor, 'GET', ['funcionarios', 'por-documento', '123'])).toBe('')
   })
 
+  it('receber pagamento exige vendas:create; saída do estoque aceita estoque:edit ou vendas:edit', () => {
+    expect(autorizarRota(vendedor, 'POST', ['receber-pagamento', 'orcamentos', 'orc-1'])).toBe('')
+    expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['receber-pagamento', 'orcamentos', 'orc-1'])).toMatch(/vendas:create/)
+    expect(autorizarRota(vendedor, 'POST', ['pedidos-venda', 'pv-1', 'saida-estoque'])).toBe('')
+    expect(autorizarRota({ ...vendedor, permissoes: ['estoque:edit'] }, 'POST', ['pedidos-venda', 'pv-1', 'saida-estoque'])).toBe('')
+    expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['pedidos-venda', 'pv-1', 'saida-estoque'])).toMatch(/saída do estoque/)
+  })
+
   it('telas de Pessoas sem módulo usam o acesso à tela', () => {
     expect(autorizarRota(vendedor, 'POST', ['ferias'])).not.toBe('')
     expect(autorizarRota({ ...vendedor, paginas: ['ferias'] }, 'POST', ['ferias'])).toBe('')

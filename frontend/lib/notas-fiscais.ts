@@ -48,6 +48,23 @@ export function naturezaPorCodigo(codigo: string): NaturezaOperacao | undefined 
   return NATUREZAS.find((n) => n.codigo === codigo)
 }
 
+/**
+ * Quando a nota de venda sai:
+ *  - entrega "no ato": quando o cliente paga (emitida e impressa no caixa);
+ *  - "a retirar", "entregar", "por encomenda": quando a mercadoria sai do estoque.
+ * (Devolução: a nota de entrada sai quando a devolução é registrada.)
+ */
+export type MomentoNota = 'pagamento' | 'saida_estoque'
+
+export function momentoDaNota(prazoEntrega: string | null | undefined): MomentoNota {
+  return !prazoEntrega || prazoEntrega === 'no_ato' ? 'pagamento' : 'saida_estoque'
+}
+
+export const ROTULO_MOMENTO_NOTA: Record<MomentoNota, string> = {
+  pagamento: 'No pagamento (entrega no ato)',
+  saida_estoque: 'Na saída do estoque',
+}
+
 export type ConfigFiscal = {
   /** Alíquota de ICMS nas operações dentro da UF da empresa (%). */
   aliquotaIcmsInterna: number

@@ -25,7 +25,8 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
-import { gerarNotaDeDevolucao, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
+import { gerarNotaDeDevolucao, gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
+import { momentoDaNota } from '@/lib/notas-fiscais'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -670,6 +671,118 @@ async function rotaEspecial(
     const produto = colecao(banco, 'produtos').find((p) => p.id === segmentos[1])
     const qtd = Number(produto?.estoque ?? 0)
     return json({ qtdDisponivel: qtd, qtdFisica: qtd, qtdReservada: 0, saldos: [] })
+  }
+
+  // ─── Receber pagamento (caixa) ─────────────────────────────────────────────
+  // Pagar gera o pedido de venda; entrega "no ato" emite a nota na hora (impressa no caixa).
+  if (segmentos[0] === 'receber-pagamento') {
+    if (metodo === 'GET' && caminho === 'receber-pagamento/a-receber') {
+      const banco = await lerBanco()
+      const orcamentos = colecao(banco, 'orcamentos')
+        .filter((o) => (o.status ?? 'em_aberto') === 'em_aberto')
+        .sort((a, b) => Number(b.numero) - Number(a.numero))
+        .map((o) => ({
+          id: o.id,
+          numero: String(o.numero),
+          data: o.data,
+          clienteNome: o.clienteNome,
+          vendedorId: o.vendedorId ?? '',
+          condicaoPagamento: o.condicaoPagamento ?? '',
+          total: Number(o.total) || 0,
+          prazoEntrega: o.prazoEntrega ?? 'no_ato',
+          chamadoAtendente: false,
+          vendaChamadoId: null,
+        }))
+      return json({ orcamentos })
+    }
+    if (metodo === 'GET' && caminho === 'receber-pagamento') {
+      const banco = await lerBanco()
+      const vendas = colecao(banco, 'pedidosVenda')
+        .filter((p) => p.pagamento)
+        .sort((a, b) => Number(b.numero) - Number(a.numero))
+        .map((p) => ({
+          id: p.id,
+          numero: Number(p.numero),
+          clienteNome: p.clienteNome,
+          status: p.status ?? 'pago',
+          formaPagamento: (p.pagamento as { forma?: string }).forma ?? null,
+          separacoes: [],
+          notaFiscal: p.notaFiscal ?? null,
+        }))
+      return json({ vendas })
+    }
+    if (segmentos[1] === 'orcamentos' && segmentos[2] && segmentos.length === 3) {
+      const id = segmentos[2]
+      if (metodo === 'GET') {
+        const banco = await lerBanco()
+        const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
+        if (!o) return erro('Orçamento não encontrado.', 404)
+        return json({
+          orcamento: {
+            ...limpar(o),
+            numero: String(o.numero),
+            total: Number(o.total) || 0,
+            descontoTotal: Number(o.descontoTotal) || 0,
+            valorFrete: Number(o.valorFrete) || 0,
+            outrasDespesas: Number(o.outrasDespesas) || 0,
+            jaRecebido: o.status !== 'em_aberto',
+          },
+        })
+      }
+      if (metodo === 'POST') {
+        const resultado = await alterarBanco((banco) => {
+          const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
+          if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
+          if ((o.status ?? 'em_aberto') !== 'em_aberto') return { erro: `O orçamento nº ${o.numero} já foi recebido ou fechado.`, status: 409 }
+          const forma = String(corpo.formaPagamento ?? o.condicaoPagamento ?? '')
+          const valorRecebido = Number(corpo.valorRecebido) || Number(o.total) || 0
+          if (forma === 'dinheiro' && valorRecebido + 0.0001 < (Number(o.total) || 0)) return { erro: 'Valor recebido menor que o total.', status: 400 }
+          o.status = 'convertido'
+          o.pedidoVenda = gerarPedidoVenda(banco, o)
+          const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!
+          pedido.status = 'pago'
+          pedido.pagamento = {
+            forma,
+            valorRecebido,
+            troco: forma === 'dinheiro' ? Math.max(0, Math.round((valorRecebido - (Number(o.total) || 0)) * 100) / 100) : 0,
+            observacao: String(corpo.observacao ?? ''),
+            origem: String(corpo.origem ?? 'caixa'),
+            recebidoEm: new Date().toISOString(),
+            recebidoPor: String(usuario.nome ?? ''),
+          }
+          let nota: unknown = null
+          let avisoNota: string | null = null
+          if (momentoDaNota(pedido.prazoEntrega as string | null) === 'pagamento') {
+            const r = gerarNotaDoPedido(banco, pedido, String(usuario.nome ?? ''))
+            if ('nota' in r) nota = r.nota
+            else avisoNota = r.aviso
+          } else {
+            avisoNota = `A nota fiscal deste pedido sai na saída do estoque (${pedido.prazoEntrega === 'entregar' ? 'entrega' : pedido.prazoEntrega === 'a_retirar' ? 'retirada' : 'encomenda'}).`
+          }
+          return { venda: { id: pedido.id, numero: Number(pedido.numero), separacoes: [], nota, avisoNota } }
+        })
+        if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+        return json(resultado, 201)
+      }
+    }
+  }
+
+  // Saída do estoque do pedido (entregar / a retirar / por encomenda): emite a nota de venda.
+  if (segmentos[0] === 'pedidos-venda' && segmentos[2] === 'saida-estoque' && metodo === 'POST') {
+    const resultado = await alterarBanco((banco) => {
+      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === segmentos[1])
+      if (!pedido) return { erro: 'Pedido de venda não encontrado.', status: 404 }
+      if (pedido.saidaEstoque) return { erro: `A saída do pedido nº ${pedido.numero} já foi registrada.`, status: 409 }
+      if (momentoDaNota(pedido.prazoEntrega as string | null) === 'pagamento') {
+        return { erro: 'Venda com entrega no ato: a mercadoria sai e a nota é emitida no pagamento (Receber pagamento).', status: 400 }
+      }
+      pedido.saidaEstoque = { em: new Date().toISOString(), por: String(usuario.nome ?? '') }
+      if (!['entregue', 'cancelado'].includes(String(pedido.status))) pedido.status = 'saiu_estoque'
+      const r = gerarNotaDoPedido(banco, pedido, String(usuario.nome ?? ''))
+      return { pedido: limpar(pedido), nota: 'nota' in r ? r.nota : null, avisoNota: 'nota' in r ? null : r.aviso }
+    })
+    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+    return json(resultado)
   }
 
   // Ações de orçamento

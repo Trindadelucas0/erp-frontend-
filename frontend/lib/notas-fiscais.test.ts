@@ -5,6 +5,7 @@ import {
   aliquotaIcms,
   apurarLucroReal,
   calcularNota,
+  momentoDaNota,
   naturezaPorCodigo,
   validarMotivoCancelamento,
   validarNota,
@@ -16,6 +17,16 @@ const empresa: ParticipanteNota = { nome: 'Comercial Teste', documento: '1122233
 const clienteSP: ParticipanteNota = { nome: 'Cliente SP', documento: '12345678000195', uf: 'SP' }
 const venda = naturezaPorCodigo('venda')!
 const item = { codigo: '1', descricao: 'Torneira', ncm: '84818019', origem: '0', unidade: 'UN', quantidade: 2, valorUnitario: 50 }
+
+describe('momento da nota de venda', () => {
+  it('no ato → no pagamento; retirar/entregar/encomenda → na saída do estoque', () => {
+    expect(momentoDaNota('no_ato')).toBe('pagamento')
+    expect(momentoDaNota(null)).toBe('pagamento')
+    expect(momentoDaNota('a_retirar')).toBe('saida_estoque')
+    expect(momentoDaNota('entregar')).toBe('saida_estoque')
+    expect(momentoDaNota('por_encomenda')).toBe('saida_estoque')
+  })
+})
 
 describe('alíquota de ICMS', () => {
   it('interna, interestadual 12%/7% e importado 4%', () => {

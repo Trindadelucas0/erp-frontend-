@@ -1,6 +1,7 @@
 'use client'
 
-import { use, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useState } from 'react'
+import { CardNotaPedido, type InfoNotaPedido } from '@/components/pedidos-venda/card-nota-pedido'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ArrowLeft } from 'lucide-react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -31,19 +32,26 @@ type Pedido = {
   endereco?: EnderecoOrcamento | null
   calculoFrete?: CalculoFreteSalvo | null
   valorFrete?: number
+  pagamento?: InfoNotaPedido['pagamento']
+  saidaEstoque?: InfoNotaPedido['saidaEstoque']
+  notaFiscal?: InfoNotaPedido['notaFiscal']
   itens: Array<{ id: string; codigo: string; descricao: string; marca: string; quantidade: number; unidade: string; precoUnitario: number; percentualDesconto: number; valorSt: number; total: number }>
 }
 
 function Conteudo({ id }: { id: string }) {
   const router = useRouter()
   const [pedido, setPedido] = useState<Pedido | null>(null)
-  useEffect(() => { void clienteHttp.get<{ pedido: Pedido }>(`/pedidos-venda/${id}`).then((r) => setPedido(r.data.pedido)) }, [id])
+  const carregar = useCallback(() => {
+    void clienteHttp.get<{ pedido: Pedido }>(`/pedidos-venda/${id}`).then((r) => setPedido(r.data.pedido))
+  }, [id])
+  useEffect(() => { carregar() }, [carregar])
   if (!pedido) return <p className="text-sm text-muted-foreground">Carregando pedido…</p>
   return (
     <div className="space-y-4">
       <Button variant="ghost" onClick={() => router.push('/pedidos-venda')}><ArrowLeft className="size-4"/>Voltar</Button>
       <TituloPagina caminho="Vendas > Pedidos de venda" subtitulo={`Origem: orçamento ${pedido.orcamento.numero}`}>Pedido de venda {pedido.numero}</TituloPagina>
       <CardPadrao compacto titulo="Dados do pedido"><div className="grid gap-3 sm:grid-cols-3"><div><span className="text-xs text-muted-foreground">Cliente</span><p>{pedido.clienteNome}</p></div><div><span className="text-xs text-muted-foreground">Data</span><p>{pedido.data.split('-').reverse().join('/')}</p></div><div><span className="text-xs text-muted-foreground">Condição</span><p>{rotuloCondicaoPagamento(pedido.condicaoPagamento)}{pedido.parcelasCredito ? ` · ${pedido.parcelasCredito}x` : ''}</p>{pedido.parametroBoletoNome ? <p className="text-sm">{pedido.parametroBoletoNome} · {pedido.prazosBoleto?.join('/')} dias</p> : null}</div></div></CardPadrao>
+      <CardNotaPedido pedido={{ ...pedido, id }} aoMudar={carregar} />
       {pedido.endereco && pedido.prazoEntrega && !entregaSemEndereco(pedido.prazoEntrega) ? (
         <CardEntregaPedido endereco={pedido.endereco} calculoFrete={pedido.calculoFrete} valorFrete={pedido.valorFrete} />
       ) : null}

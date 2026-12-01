@@ -17,9 +17,18 @@ import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi, use
 import { ListaNotas } from '@/components/notas-fiscais/lista-notas'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
-import { CONFIG_FISCAL_PADRAO, type ConfigFiscal, type NotaFiscal } from '@/lib/notas-fiscais'
+import { CONFIG_FISCAL_PADRAO, ROTULO_MOMENTO_NOTA, momentoDaNota, type ConfigFiscal, type NotaFiscal } from '@/lib/notas-fiscais'
 
-type Pedido = { id: string; numero: string | number; data?: string; clienteNome: string; total?: number; valorFrete?: number }
+type Pedido = {
+  id: string
+  numero: string | number
+  data?: string
+  clienteNome: string
+  total?: number
+  valorFrete?: number
+  prazoEntrega?: string | null
+  saidaEstoque?: { em: string } | null
+}
 
 const normalizar = (t: unknown) =>
   String(t ?? '')
@@ -104,9 +113,17 @@ function ConteudoEmissao() {
   return (
     <div className="min-w-0 space-y-6">
       <TituloPagina caminho="Notas Fiscais > Emissão de nota fiscal">Emissão de nota fiscal</TituloPagina>
+      <Aviso tipo="info">
+        <p className="font-medium">As notas saem sozinhas:</p>
+        <ul className="list-disc pl-5">
+          <li>Entrega no ato → no pagamento (Vendas › Receber pagamento), já impressa.</li>
+          <li>Entregar, a retirar ou por encomenda → na saída do estoque (botão no pedido de venda).</li>
+          <li>Devolução → ao registrar a devolução (nota de entrada).</li>
+        </ul>
+        <p className="mt-1">Use esta tela para conferir, imprimir, cancelar ou emitir à mão quando a automática não saiu.</p>
+      </Aviso>
       <Aviso tipo="alerta">
-        As notas são geradas e numeradas no sistema, com os impostos calculados (Lucro Real). A transmissão à SEFAZ pela Focus NFe ainda
-        não está ligada — por enquanto elas não têm valor fiscal.
+        A transmissão à SEFAZ pela Focus NFe ainda não está ligada: as notas são numeradas e calculadas no sistema, mas ainda não têm valor fiscal.
       </Aviso>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
@@ -137,13 +154,14 @@ function ConteudoEmissao() {
                   <Th>Data</Th>
                   <Th>Cliente</Th>
                   <Th className="text-right">Total</Th>
+                  <Th>Quando sai a nota</Th>
                   <Th>Nota fiscal</Th>
                   <Th className="sr-only">Ação</Th>
                 </tr>
               </thead>
               <tbody>
-                {pedidos.carregando && <LinhasCarregando colunas={6} />}
-                {!pedidos.carregando && pedidosFiltrados.length === 0 && <LinhaVazia colunas={6}>Nenhum pedido de venda encontrado.</LinhaVazia>}
+                {pedidos.carregando && <LinhasCarregando colunas={7} />}
+                {!pedidos.carregando && pedidosFiltrados.length === 0 && <LinhaVazia colunas={7}>Nenhum pedido de venda encontrado.</LinhaVazia>}
                 {pedidosFiltrados.map((p) => {
                   const nota = notaDoPedido.get(p.id)
                   return (
@@ -152,6 +170,12 @@ function ConteudoEmissao() {
                       <td className="px-2 py-2">{dataBr(p.data)}</td>
                       <td className="px-2 py-2">{p.clienteNome}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{formatarMoeda(Number(p.total) || 0)}</td>
+                      <td className="px-2 py-2 text-muted-foreground">
+                        {ROTULO_MOMENTO_NOTA[momentoDaNota(p.prazoEntrega)]}
+                        {!nota && momentoDaNota(p.prazoEntrega) === 'saida_estoque' && !p.saidaEstoque && (
+                          <span className="block text-xs">aguardando saída</span>
+                        )}
+                      </td>
                       <td className="px-2 py-2">{nota ? <span className="text-emerald-700">Nota nº {nota.numero}</span> : <span className="text-muted-foreground">Sem nota</span>}</td>
                       <td className="px-2 py-2 text-right">
                         <Button
@@ -162,7 +186,7 @@ function ConteudoEmissao() {
                           aria-label={`Gerar nota do pedido ${p.numero}`}
                           onClick={() => void gerar(p)}
                         >
-                          {gerandoId === p.id ? 'Gerando...' : nota ? 'Nota gerada' : 'Gerar nota'}
+                          {gerandoId === p.id ? 'Gerando...' : nota ? 'Nota gerada' : 'Emitir agora'}
                         </Button>
                       </td>
                     </tr>

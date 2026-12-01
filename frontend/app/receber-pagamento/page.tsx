@@ -11,6 +11,9 @@ import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
+import { Modal } from '@/components/ui/modal'
+import { DetalheNota } from '@/components/notas-fiscais/detalhe-nota'
+import type { NotaFiscal } from '@/lib/notas-fiscais'
 import { usePermissao } from '@/hooks/use-permissao'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import {
@@ -40,6 +43,7 @@ type VendaPaga = {
   status: string
   formaPagamento: string | null
   separacoes: number[]
+  notaFiscal?: { id: string; numero: number } | null
 }
 
 function ConteudoDaPagina() {
@@ -63,6 +67,7 @@ function ConteudoDaPagina() {
   const [gravando, setGravando] = useState(false)
   const [aviso, setAviso] = useState('')
   const [ultimaFormaPaga, setUltimaFormaPaga] = useState<string | null>(null)
+  const [notaEmitida, setNotaEmitida] = useState<NotaFiscal | null>(null)
 
   const empresaNome = useMemo(() => {
     const empresaId = typeof window !== 'undefined' ? localStorage.getItem('empresaAtivaId') : null
@@ -171,14 +176,28 @@ function ConteudoDaPagina() {
       }
       if (observacao.trim()) corpo.observacao = observacao.trim()
 
-      const { data } = await clienteHttp.post<{ venda: { separacoes: number[] } }>(
-        `/receber-pagamento/orcamentos/${detalhe.id}`,
-        corpo
-      )
+      const { data } = await clienteHttp.post<{
+        venda: { separacoes: number[]; numero?: number; nota?: NotaFiscal | null; avisoNota?: string | null }
+      }>(`/receber-pagamento/orcamentos/${detalhe.id}`, corpo)
       setUltimaFormaPaga(forma)
-      setAviso(fraseSeparacoes(data.venda.separacoes ?? []))
+      const v = data.venda
+      // Entrega no ato: a nota sai no pagamento e é impressa aqui. Senão, sai na saída do estoque.
+      setAviso(
+        [
+          v.numero ? `Pagamento recebido. Pedido de venda nº ${v.numero} criado.` : 'Pagamento recebido.',
+          v.nota ? `Nota fiscal nº ${v.nota.numero} emitida.` : v.avisoNota ?? '',
+          fraseSeparacoes(v.separacoes ?? []),
+        ]
+          .filter(Boolean)
+          .join(' ')
+      )
       carregar()
-      window.setTimeout(() => window.print(), 300)
+      if (v.nota) {
+        setNotaEmitida(v.nota)
+        window.setTimeout(() => window.print(), 400)
+      } else {
+        window.setTimeout(() => window.print(), 300)
+      }
     } catch (falha: unknown) {
       setErroReceber(extrairMensagemApi(falha, 'Não foi possível receber o pagamento.'))
     } finally {
@@ -406,7 +425,7 @@ function ConteudoDaPagina() {
                   <th className="px-2 py-2 font-medium">Nº</th>
                   <th className="px-2 py-2 font-medium">Cliente</th>
                   <th className="px-2 py-2 font-medium">Forma</th>
-                  <th className="px-2 py-2 font-medium">Separações</th>
+                  <th className="px-2 py-2 font-medium">Nota fiscal</th>
                 </tr>
               </thead>
               <tbody>
@@ -415,7 +434,7 @@ function ConteudoDaPagina() {
                     <td className="px-2 py-3 font-medium">{venda.numero}</td>
                     <td className="px-2 py-3">{venda.clienteNome}</td>
                     <td className="px-2 py-3">{rotuloFormaPagamento(venda.formaPagamento)}</td>
-                    <td className="px-2 py-3">{venda.separacoes.join(', ') || '—'}</td>
+                    <td className="px-2 py-3">{venda.notaFiscal ? `nº ${venda.notaFiscal.numero}` : 'Sai na saída do estoque'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -423,6 +442,27 @@ function ConteudoDaPagina() {
           </div>
         )}
       </CardPadrao>
+
+      <Modal
+        aberto={!!notaEmitida}
+        aoFechar={() => setNotaEmitida(null)}
+        titulo={notaEmitida ? `Nota fiscal nº ${notaEmitida.numero} emitida` : 'Nota fiscal'}
+        descricao="Entrega no ato: a nota sai no pagamento. Imprima e entregue ao cliente."
+        largura="5xl"
+        rodape={
+          <>
+            <Button type="button" variant="outline" onClick={() => window.print()}>
+              <Printer className="size-4" />
+              Imprimir nota
+            </Button>
+            <Button type="button" onClick={() => setNotaEmitida(null)}>
+              Fechar
+            </Button>
+          </>
+        }
+      >
+        {notaEmitida && <DetalheNota nota={notaEmitida} />}
+      </Modal>
     </div>
   )
 }

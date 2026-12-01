@@ -83,6 +83,17 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (!recurso || LIVRES.has(recurso)) return ''
   // Consulta de pessoa por CPF/CNPJ (cadastro compartilhado) é leitura de apoio.
   if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
+  // Ações com permissão própria.
+  if (metodo !== 'GET') {
+    if (recurso === 'receber-pagamento') {
+      return perfil.permissoes.includes('vendas:create') ? '' : 'Sem permissão para esta ação (vendas:create).'
+    }
+    if (recurso === 'pedidos-venda' && segmentos[2] === 'saida-estoque') {
+      return perfil.permissoes.includes('estoque:edit') || perfil.permissoes.includes('vendas:edit')
+        ? ''
+        : 'Sem permissão para registrar a saída do estoque (estoque:edit).'
+    }
+  }
   // Recurso sem regra: segue livre para quem está logado.
   const regra = REGRAS[recurso]
   if (!regra) return ''

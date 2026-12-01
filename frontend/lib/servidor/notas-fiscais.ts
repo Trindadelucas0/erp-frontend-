@@ -115,6 +115,53 @@ function criarNota(
 
 const numero = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
 
+/** Nota de saída (venda) de um pedido de venda; devolve a nota ou o motivo de não ter gerado. */
+export function gerarNotaDoPedido(
+  banco: Banco,
+  pedido: Registro,
+  geradaPor: string
+): { nota: NotaFiscal } | { aviso: string; status?: number } {
+  const jaTem = notas(banco).find((n) => n.pedidoId === pedido.id && n.status === 'gerada' && n.tipo === 'saida')
+  if (jaTem) return { aviso: `O pedido nº ${pedido.numero} já tem a nota nº ${jaTem.numero}. Cancele-a para gerar outra.`, status: 409 }
+  const emitente = emitenteDoBanco(banco)
+  if (!emitente) return { aviso: 'Cadastre a empresa emitente em Cadastros › Empresas.' }
+  const cliente = colecao(banco, 'clientes').find((c) => c.id === pedido.clienteId)
+  if (!cliente) return { aviso: `O pedido nº ${pedido.numero} não tem cliente cadastrado (${pedido.clienteNome}). Use “Gerar nota manual”.` }
+  const produtos = colecao(banco, 'produtos')
+  const itens: ItemEntradaNota[] = ((pedido.itens as Record<string, unknown>[] | undefined) ?? []).map((i) => {
+    const produto = produtos.find((p) => p.sku === i.codigo || p.id === i.produtoId)
+    return {
+      produtoId: (produto?.id as string) ?? null,
+      codigo: String(i.codigo ?? ''),
+      descricao: String(i.descricao ?? produto?.nomeVenda ?? ''),
+      ncm: String(produto?.ncm ?? i.ncm ?? ''),
+      origem: String(produto?.codigoOrigem ?? '0'),
+      unidade: String(i.unidade ?? produto?.unidade ?? 'UN'),
+      quantidade: Number(i.quantidade) || 0,
+      valorUnitario: Number(i.precoUnitario) || 0,
+      valorTotal: Number(i.total) || undefined,
+    }
+  })
+  const destinatario = participanteDoCliente(cliente)
+  const natureza = naturezaPorCodigo('venda')!
+  const erros = validarNota({ natureza, destinatario, itens })
+  if (erros.length) return { aviso: `Não deu para gerar a nota do pedido nº ${pedido.numero}: ${erros.join(' ')}` }
+  const nota = criarNota(banco, {
+    natureza,
+    emitente,
+    destinatario,
+    itens,
+    valorFrete: Number(pedido.valorFrete) || 0,
+    origem: 'pedido',
+    pedidoId: String(pedido.id),
+    pedidoNumero: String(pedido.numero),
+    informacoesComplementares: `Pedido de venda nº ${pedido.numero}.`,
+    geradaPor,
+  })
+  pedido.notaFiscal = { id: nota.id, numero: nota.numero }
+  return { nota }
+}
+
 /**
  * Nota de entrada da devolução de venda (CFOP 1202/2202): itens devolvidos pelo valor pago
  * e o frete, se devolvido. Entra como crédito de ICMS/PIS/COFINS na apuração.
@@ -235,49 +282,12 @@ export async function tratarNotasFiscais(
 
   if (metodo === 'POST' && id === 'de-pedido') {
     const pedidoId = String(corpo.pedidoId ?? '')
-    const r = await alterarBanco((banco): Resposta => {
+    return alterarBanco((banco): Resposta => {
       const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId)
       if (!pedido) return falha('Pedido de venda não encontrado.', 404)
-      const jaTem = notas(banco).find((n) => n.pedidoId === pedidoId && n.status === 'gerada')
-      if (jaTem) return falha(`O pedido nº ${pedido.numero} já tem a nota nº ${jaTem.numero}. Cancele-a para gerar outra.`, 409)
-      const emitente = emitenteDoBanco(banco)
-      if (!emitente) return falha('Cadastre a empresa emitente em Cadastros › Empresas.')
-      const cliente = colecao(banco, 'clientes').find((c) => c.id === pedido.clienteId)
-      if (!cliente) return falha(`O pedido nº ${pedido.numero} não tem cliente cadastrado (${pedido.clienteNome}). Use “Gerar nota manual”.`)
-      const produtos = colecao(banco, 'produtos')
-      const itens: ItemEntradaNota[] = ((pedido.itens as Record<string, unknown>[] | undefined) ?? []).map((i) => {
-        const produto = produtos.find((p) => p.sku === i.codigo || p.id === i.produtoId)
-        return {
-          produtoId: (produto?.id as string) ?? null,
-          codigo: String(i.codigo ?? ''),
-          descricao: String(i.descricao ?? produto?.nomeVenda ?? ''),
-          ncm: String(produto?.ncm ?? i.ncm ?? ''),
-          origem: String(produto?.codigoOrigem ?? '0'),
-          unidade: String(i.unidade ?? produto?.unidade ?? 'UN'),
-          quantidade: Number(i.quantidade) || 0,
-          valorUnitario: Number(i.precoUnitario) || 0,
-          valorTotal: Number(i.total) || undefined,
-        }
-      })
-      const destinatario = participanteDoCliente(cliente)
-      const natureza = naturezaPorCodigo('venda')!
-      const erros = validarNota({ natureza, destinatario, itens })
-      if (erros.length) return falha(`Não dá para gerar a nota do pedido nº ${pedido.numero}: ${erros.join(' ')}`)
-      const nota = criarNota(banco, {
-        natureza,
-        emitente,
-        destinatario,
-        itens,
-        valorFrete: Number(pedido.valorFrete) || 0,
-        origem: 'pedido',
-        pedidoId: String(pedido.id),
-        pedidoNumero: String(pedido.numero),
-        informacoesComplementares: `Pedido de venda nº ${pedido.numero}.`,
-        geradaPor: quem,
-      })
-      return { corpo: { nota }, status: 201 }
+      const r = gerarNotaDoPedido(banco, pedido, quem)
+      return 'nota' in r ? { corpo: { nota: r.nota }, status: 201 } : falha(r.aviso, r.status ?? 400)
     })
-    return r
   }
 
   if (metodo === 'POST' && id === 'manual') {
@@ -331,6 +341,10 @@ export async function tratarNotasFiscais(
       nota.status = 'cancelada'
       nota.motivoCancelamento = motivo.trim()
       nota.canceladaEm = new Date().toISOString()
+      if (nota.pedidoId) {
+        const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === nota.pedidoId)
+        if (pedido && (pedido.notaFiscal as { id?: string } | undefined)?.id === nota.id) pedido.notaFiscal = null
+      }
       return { corpo: { nota } }
     })
   }
