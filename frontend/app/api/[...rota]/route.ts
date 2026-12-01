@@ -25,7 +25,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
-import { tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
+import { gerarNotaDeDevolucao, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -559,6 +559,10 @@ async function rotaEspecial(
         createdAt: agora,
       }
       devolucoes.push(nova)
+      // Nota de entrada da devolução (crédito na apuração); se faltar dado, a devolução vale e fica o aviso.
+      const nota = gerarNotaDeDevolucao(banco, nova, nova.registradoPor ?? '')
+      if ('nota' in nota) nova.notaFiscal = { id: nota.nota.id, numero: nota.nota.numero }
+      else nova.avisoNota = nota.aviso
       return { devolucao: nova }
     })
     if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))

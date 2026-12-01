@@ -25,6 +25,7 @@ import {
   type NotaFiscal,
   type ParticipanteNota,
 } from '@/lib/notas-fiscais'
+import type { DevolucaoVenda } from '@/lib/devolucoes'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -113,6 +114,60 @@ function criarNota(
 }
 
 const numero = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
+
+/**
+ * Nota de entrada da devolução de venda (CFOP 1202/2202): itens devolvidos pelo valor pago
+ * e o frete, se devolvido. Entra como crédito de ICMS/PIS/COFINS na apuração.
+ * Devolve a nota ou o motivo de não ter gerado (a devolução vale mesmo assim).
+ */
+export function gerarNotaDeDevolucao(
+  banco: Banco,
+  devolucao: DevolucaoVenda,
+  geradaPor: string
+): { nota: NotaFiscal } | { aviso: string } {
+  const emitente = emitenteDoBanco(banco)
+  if (!emitente) return { aviso: 'Nota de entrada não gerada: cadastre a empresa emitente.' }
+  const cliente = colecao(banco, 'clientes').find((c) => c.id === devolucao.clienteId)
+  if (!cliente) return { aviso: `Nota de entrada não gerada: ${devolucao.clienteNome} não tem cadastro de cliente. Gere em Notas Fiscais › Gerar nota manual.` }
+  const produtos = colecao(banco, 'produtos')
+  const itens: ItemEntradaNota[] = devolucao.itens.map((i) => {
+    const produto = produtos.find((p) => p.sku === i.codigo)
+    return {
+      produtoId: (produto?.id as string) ?? null,
+      codigo: i.codigo,
+      descricao: i.descricao,
+      ncm: String(produto?.ncm ?? ''),
+      origem: String(produto?.codigoOrigem ?? '0'),
+      unidade: i.unidade || 'UN',
+      quantidade: i.quantidade,
+      valorUnitario: i.valorUnitario,
+      valorTotal: i.total,
+    }
+  })
+  const natureza = naturezaPorCodigo('devolucao-venda')!
+  const destinatario = participanteDoCliente(cliente)
+  // Devolução só de frete (sem itens) não tem mercadoria: não há nota de produto.
+  if (!itens.length) return { aviso: 'Devolução só de frete: não há nota de entrada de mercadoria.' }
+  const erros = validarNota({ natureza, destinatario, itens })
+  if (erros.length) return { aviso: `Nota de entrada não gerada: ${erros.join(' ')} Gere em Notas Fiscais › Gerar nota manual.` }
+  const doPedido = notas(banco).find((n) => n.pedidoId === devolucao.pedidoId && n.status === 'gerada' && n.tipo === 'saida')
+  const nota = criarNota(banco, {
+    natureza,
+    emitente,
+    destinatario,
+    itens,
+    valorFrete: devolucao.valorFrete,
+    origem: 'manual',
+    pedidoId: null,
+    pedidoNumero: devolucao.pedidoNumero,
+    informacoesComplementares: `Devolução nº ${devolucao.numero} do pedido de venda nº ${devolucao.pedidoNumero}${
+      doPedido ? `, referente à NF nº ${doPedido.numero}` : ''
+    }.`,
+    geradaPor,
+  })
+  nota.devolucaoId = devolucao.id
+  return { nota }
+}
 
 export async function tratarNotasFiscais(
   metodo: string,

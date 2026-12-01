@@ -121,6 +121,8 @@ export type NotaFiscal = {
   origem: 'pedido' | 'manual'
   pedidoId?: string | null
   pedidoNumero?: string | null
+  /** Nota de entrada gerada por uma devolução de venda. */
+  devolucaoId?: string | null
   dataEmissao: string
   natureza: string
   naturezaRotulo: string

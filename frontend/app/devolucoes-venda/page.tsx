@@ -53,6 +53,7 @@ function ConteudoDevolucoes() {
   const [salvando, setSalvando] = useState(false)
   const [erroSalvar, setErroSalvar] = useState('')
   const [mensagem, setMensagem] = useState('')
+  const [avisoNota, setAvisoNota] = useState('')
 
   const documentoDoCliente = useMemo(() => {
     const mapa = new Map<string, string>()
@@ -94,6 +95,7 @@ function ConteudoDevolucoes() {
     setTentou(false)
     setErroSalvar('')
     setMensagem('')
+    setAvisoNota('')
   }
 
   async function registrar(e: FormEvent) {
@@ -113,9 +115,12 @@ function ConteudoDevolucoes() {
         devolverFrete,
         motivo,
       })
+      const d = data.devolucao
       setMensagem(
-        `Devolução nº ${data.devolucao.numero} registrada: ${formatarMoeda(data.devolucao.total)} do pedido nº ${data.devolucao.pedidoNumero} (${data.devolucao.clienteNome}).`
+        `Devolução nº ${d.numero} registrada: ${formatarMoeda(d.total)} do pedido nº ${d.pedidoNumero} (${d.clienteNome}).` +
+          (d.notaFiscal ? ` Nota de entrada nº ${d.notaFiscal.numero} gerada.` : '')
       )
+      setAvisoNota(d.avisoNota ?? '')
       setPedidoId(null)
       setQuantidades({})
       setDevolverFrete(false)
@@ -135,6 +140,7 @@ function ConteudoDevolucoes() {
     <div className="min-w-0 space-y-6">
       <TituloPagina caminho="Vendas > Devolução de vendas">Devolução de vendas</TituloPagina>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
+      {avisoNota && <Aviso tipo="alerta">{avisoNota}</Aviso>}
 
       <CardPadrao titulo="1. Buscar o pedido" descricao="Digite o nome do cliente, o CNPJ/CPF ou o número do pedido.">
         <div className="space-y-3">
@@ -369,11 +375,12 @@ function ConteudoDevolucoes() {
                 <Th>Itens devolvidos</Th>
                 <Th className="text-right">Frete</Th>
                 <Th className="text-right">Total</Th>
+                <Th>Nota de entrada</Th>
               </tr>
             </thead>
             <tbody>
-              {devolucoes.carregando && <LinhasCarregando colunas={7} />}
-              {!devolucoes.carregando && ordenadas.length === 0 && <LinhaVazia colunas={7}>Nenhuma devolução registrada.</LinhaVazia>}
+              {devolucoes.carregando && <LinhasCarregando colunas={8} />}
+              {!devolucoes.carregando && ordenadas.length === 0 && <LinhaVazia colunas={8}>Nenhuma devolução registrada.</LinhaVazia>}
               {ordenadas.map((d) => (
                 <tr key={d.id} className="border-b border-border align-top last:border-0">
                   <td className="px-2 py-2 font-medium">{d.numero}</td>
@@ -386,6 +393,13 @@ function ConteudoDevolucoes() {
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">{d.devolveuFrete ? formatarMoeda(d.valorFrete) : '—'}</td>
                   <td className="px-2 py-2 text-right font-medium tabular-nums">{formatarMoeda(d.total)}</td>
+                  <td className="px-2 py-2">
+                    {d.notaFiscal ? (
+                      <span>nº {d.notaFiscal.numero}</span>
+                    ) : (
+                      <span className="text-xs text-amber-700">{d.avisoNota ? 'Não gerada — ' + d.avisoNota.replace(/^Nota de entrada não gerada: /, '') : '—'}</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -52,6 +52,10 @@ export type DevolucaoVenda = {
   total: number
   motivo: string
   registradoPor?: string
+  /** Nota de entrada gerada automaticamente (devolução de venda). */
+  notaFiscal?: { id: string; numero: number } | null
+  /** Motivo de a nota de entrada não ter sido gerada. */
+  avisoNota?: string | null
   createdAt?: string
 }
 
