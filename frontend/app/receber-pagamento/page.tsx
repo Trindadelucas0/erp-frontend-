@@ -28,7 +28,8 @@ import {
   type OrcamentoListaReceber,
   type OrcamentoRecebimento,
 } from '@/lib/receber-pagamento-orcamento'
-import { OPCOES_VENDEDOR_ORCAMENTO } from '@/lib/orcamento-layout'
+import { nomeDoVendedor } from '@/lib/orcamento-layout'
+import { useVendedores } from '@/hooks/use-vendedores'
 import { clienteHttp } from '@/services/api'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 
@@ -41,13 +42,9 @@ type VendaPaga = {
   separacoes: number[]
 }
 
-function rotuloVendedor(id: string) {
-  const rotulo = OPCOES_VENDEDOR_ORCAMENTO.find((item) => item.value === id)?.label
-  return rotulo ?? (id || '—')
-}
-
 function ConteudoDaPagina() {
   const roteador = useRouter()
+  const vendedores = useVendedores()
   const { perfil } = useSessaoDoUsuario()
   const podeCriar = usePermissao('vendas:create')
   const [lista, setLista] = useState<OrcamentoListaReceber[]>([])
@@ -285,7 +282,7 @@ function ConteudoDaPagina() {
               <div className="print:hidden">
                 <p className="font-medium">{detalhe.clienteNome}</p>
                 <p className="text-sm text-muted-foreground">
-                  {detalhe.data} · {rotuloVendedor(detalhe.vendedorId)}
+                  {detalhe.data} · {nomeDoVendedor(detalhe.vendedorId, vendedores)}
                 </p>
                 <ul className="mt-4 space-y-2 text-sm">
                   {detalhe.itens.map((item) => (

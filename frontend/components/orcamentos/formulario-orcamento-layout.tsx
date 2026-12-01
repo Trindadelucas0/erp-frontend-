@@ -69,6 +69,7 @@ import { notificarAberturaDropdownCatalogo, useFecharAoSairComMouse, useInstanci
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { usePermissao } from '@/hooks/use-permissao'
+import { useVendedores } from '@/hooks/use-vendedores'
 
 const LIMITE_MENSAGEM = 1000
 const LIMITE_CLIENTES = 80
@@ -208,9 +209,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     () => opcoesTipoEntregaOrcamento(orcamento.prazoEntrega),
     [orcamento.prazoEntrega]
   )
+  const vendedores = useVendedores()
   const opcoesVendedor = useMemo(
-    () => opcoesVendedorOrcamento(perfil?.usuario, orcamento.vendedorId),
-    [perfil?.usuario, orcamento.vendedorId]
+    () => opcoesVendedorOrcamento(perfil?.usuario, orcamento.vendedorId, vendedores),
+    [perfil?.usuario, orcamento.vendedorId, vendedores]
   )
   const idsItens = useMemo(() => orcamento.itens.map((item) => item.id), [orcamento.itens])
   const todosItensSelecionados =

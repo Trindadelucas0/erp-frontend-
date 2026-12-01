@@ -77,12 +77,23 @@ describe('avisoQuantidadeForaDoMultiplo', () => {
 })
 
 describe('opcoesVendedorOrcamento', () => {
-  it('mantém o vendedor 199 e acrescenta o usuário logado', () => {
-    const opcoes = opcoesVendedorOrcamento({ id: 'u-1', name: 'Gustavo Braga' }, '199')
-    expect(opcoes).toEqual([
-      { value: '199', label: '199 - Edson Feliciano' },
+  it('lista vendedores e administradores ativos pelo nome e acrescenta o logado', () => {
+    const vendedores = [
+      { id: 'usr-ana', name: 'Ana Souza', cargo: 'Vendedor' },
+      { id: 'usr-bruno', name: 'Bruno Lima', cargo: 'Financeiro' },
+      { id: 'usr-admin', name: 'Administrador', cargo: 'Administrador' },
+      { id: 'usr-x', name: 'Desligado', cargo: 'Vendedor', active: false },
+    ]
+    expect(opcoesVendedorOrcamento({ id: 'u-1', name: 'Gustavo Braga' }, 'usr-ana', vendedores)).toEqual([
+      { value: 'usr-admin', label: 'Administrador' },
+      { value: 'usr-ana', label: 'Ana Souza' },
       { value: 'u-1', label: 'Gustavo Braga' },
     ])
+  })
+
+  it('vendedor gravado fora da lista aparece pelo nome', () => {
+    const vendedores = [{ id: 'usr-x', name: 'Desligado', cargo: 'Vendedor', active: false }]
+    expect(opcoesVendedorOrcamento(null, 'usr-x', vendedores)).toEqual([{ value: 'usr-x', label: 'Desligado' }])
   })
 })
 

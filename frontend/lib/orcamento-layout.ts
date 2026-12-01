@@ -20,9 +20,19 @@ export const OPCOES_STATUS_ORCAMENTO: readonly OpcaoFixa[] = [
   { value: 'convertido', label: 'Convertido' },
 ]
 
-export const OPCOES_VENDEDOR_ORCAMENTO: readonly OpcaoFixa[] = [
-  { value: '199', label: '199 - Edson Feliciano' },
-]
+/** Pessoa que pode aparecer como vendedor (vem de GET /users: funcionários com acesso). */
+export type VendedorOpcao = { id: string; name: string; cargo?: string | null; active?: boolean }
+
+/** Vendedor e Administrador vendem. */
+export function ehCargoVendedor(cargo?: string | null): boolean {
+  return /vendedor|administrador/i.test(cargo ?? '')
+}
+
+/** Nome do vendedor pelo id (ou o próprio id, se não estiver na lista). */
+export function nomeDoVendedor(id: string | null | undefined, vendedores: VendedorOpcao[]): string {
+  if (!id) return '—'
+  return vendedores.find((v) => v.id === id)?.name ?? id
+}
 
 export const OPCOES_CONDICAO_PAGAMENTO: readonly OpcaoFixa[] = [
   { value: 'dinheiro', label: 'Dinheiro' },
@@ -201,18 +211,25 @@ export function resumirOrcamento(
   }
 }
 
-export function opcoesVendedorOrcamento(usuario?: {
-  id: string
-  name: string
-} | null, valorAtual?: string): OpcaoFixa[] {
-  const opcoes: OpcaoFixa[] = [...OPCOES_VENDEDOR_ORCAMENTO]
+/**
+ * Opções do campo Vendedor: pessoas ativas com cargo de Vendedor/Administrador, o usuário
+ * logado e o vendedor já gravado no orçamento (sempre com o nome, nunca o id).
+ */
+export function opcoesVendedorOrcamento(
+  usuario?: { id: string; name: string } | null,
+  valorAtual?: string,
+  vendedores: VendedorOpcao[] = []
+): OpcaoFixa[] {
+  const opcoes: OpcaoFixa[] = vendedores
+    .filter((v) => v.active !== false && ehCargoVendedor(v.cargo))
+    .map((v) => ({ value: v.id, label: v.name }))
   if (usuario?.id && !opcoes.some((opcao) => opcao.value === usuario.id)) {
     opcoes.push({ value: usuario.id, label: usuario.name })
   }
   if (valorAtual && !opcoes.some((opcao) => opcao.value === valorAtual)) {
-    opcoes.push({ value: valorAtual, label: valorAtual })
+    opcoes.push({ value: valorAtual, label: nomeDoVendedor(valorAtual, vendedores) })
   }
-  return opcoes
+  return opcoes.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
 }
 
 export function vendedorIdNovoOrcamento(usuario?: {
@@ -220,7 +237,7 @@ export function vendedorIdNovoOrcamento(usuario?: {
   cargo?: string | null
 } | null): string {
   // Vendedor e Administrador vendem: o orçamento já nasce no nome deles.
-  if (usuario?.id && /vendedor|administrador/i.test(usuario.cargo ?? '')) return usuario.id
+  if (usuario?.id && ehCargoVendedor(usuario.cargo)) return usuario.id
   return ''
 }
 
