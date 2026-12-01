@@ -73,6 +73,9 @@ export type ResultadoFrete = {
   custoPorKm: number
 }
 
+/** Equipe padrão de toda viagem de frete: 1 motorista + 1 ajudante. */
+export const AJUDANTES_PADRAO = 1
+
 /** Registro do cálculo salvo no orçamento (e levado ao pedido). */
 export type CalculoFreteSalvo = {
   tipoVeiculoId: string

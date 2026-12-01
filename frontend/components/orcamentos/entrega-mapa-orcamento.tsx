@@ -3,7 +3,7 @@
 /**
  * Orçamento › Endereço de entrega: o vendedor marca no mapa o local exato da entrega
  * (fica salvo para o motorista) e calcula o frete pela rota a partir do ponto de saída,
- * com o veículo e os ajudantes da entrega.
+ * com o veículo da entrega (equipe padrão: 1 motorista + 1 ajudante).
  */
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { LocateFixed, MapPinned, Route } from 'lucide-react'
@@ -11,13 +11,13 @@ import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { SeletorLocalMapa } from '@/components/mapa/seletor-local-mapa'
-import { TabelaFrete } from '@/components/configuracoes/painel-frete'
 import { Aviso, SelectNativo } from '@/components/pessoas/comum'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { formatarMoeda } from '@/lib/rh/folha'
 import {
   CONFIG_FRETE_PADRAO,
+  AJUDANTES_PADRAO,
   calcularFrete,
   pendenciaVeiculo,
   pontoValido,
@@ -56,8 +56,6 @@ export function EntregaMapaOrcamento({
   const [config, setConfig] = useState<ConfigFrete>(CONFIG_FRETE_PADRAO)
   const [veiculos, setVeiculos] = useState<Veiculo[]>([])
   const [veiculoId, setVeiculoId] = useState(calculo?.tipoVeiculoId ?? '')
-  const [ajudantes, setAjudantes] = useState(String(calculo?.ajudantes ?? 1))
-  const [pedagio, setPedagio] = useState('')
   const [rota, setRota] = useState<Rota | null>(
     calculo ? { distanciaKm: calculo.distanciaKm, tempoMin: calculo.tempoViagemMin, fonte: calculo.fonteRota, tracado: [] } : null
   )
@@ -96,10 +94,9 @@ export function EntregaMapaOrcamento({
     return calcularFrete(config, veiculo, {
       distanciaKm: rota.distanciaKm,
       tempoViagemMin: rota.tempoMin,
-      ajudantes: Number(ajudantes) || 0,
-      pedagio: Number(pedagio.replace(',', '.')) || 0,
+      ajudantes: AJUDANTES_PADRAO,
     })
-  }, [rota, veiculo, faltaVeiculo, faltaConfig, config, ajudantes, pedagio])
+  }, [rota, veiculo, faltaVeiculo, faltaConfig, config])
 
   function marcar(p: (PontoMapa & { descricao?: string }) | null) {
     aoMudarEndereco((atual) => ({ ...atual, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null }))
@@ -181,7 +178,7 @@ export function EntregaMapaOrcamento({
     aoMudarCalculo({
       tipoVeiculoId: veiculo.id,
       tipoVeiculoNome: veiculo.nome,
-      ajudantes: Number(ajudantes) || 0,
+      ajudantes: AJUDANTES_PADRAO,
       distanciaKm: rota.distanciaKm,
       tempoViagemMin: rota.tempoMin,
       fonteRota: rota.fonte,
@@ -239,19 +236,17 @@ export function EntregaMapaOrcamento({
           <p className="text-sm font-semibold">Frete pela rota</p>
         </div>
         {faltaConfig && <Aviso tipo="alerta">{faltaConfig}</Aviso>}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <SelectNativo
-            rotulo="Veículo"
-            name="entrega-veiculo"
-            valor={veiculoId}
-            disabled={bloqueado}
-            aoMudar={(v) => setVeiculoId(v)}
-            opcoes={veiculos.map((v) => ({ valor: v.id, rotulo: v.nome }))}
-            placeholder={veiculos.length ? 'Selecione...' : 'Cadastre em Tipos de Veículos'}
-          />
-          <InputPadrao rotulo="Ajudantes" name="entrega-ajudantes" type="number" min={0} max={5} disabled={bloqueado} value={ajudantes} onChange={(e) => setAjudantes(e.target.value)} />
-          <InputPadrao rotulo="Pedágio (R$)" name="entrega-pedagio" inputMode="decimal" disabled={bloqueado} value={pedagio} onChange={(e) => setPedagio(e.target.value)} />
-        </div>
+        <SelectNativo
+          className="sm:w-1/3"
+          rotulo="Veículo"
+          name="entrega-veiculo"
+          valor={veiculoId}
+          disabled={bloqueado}
+          aoMudar={(v) => setVeiculoId(v)}
+          opcoes={veiculos.map((v) => ({ valor: v.id, rotulo: v.nome }))}
+          placeholder={veiculos.length ? 'Selecione...' : 'Cadastre em Tipos de Veículos'}
+          dica="Toda entrega considera 1 motorista e 1 ajudante."
+        />
         {veiculo && faltaVeiculo && <Aviso tipo="alerta">{faltaVeiculo}</Aviso>}
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
         <Button type="button" variant="outline" onClick={() => void calcular()} disabled={bloqueado || calculando || !destino}>
@@ -272,7 +267,9 @@ export function EntregaMapaOrcamento({
         )}
         {resultado && (
           <div className="space-y-3">
-            <TabelaFrete resultado={resultado} config={config} />
+            <p className="text-sm">
+              Frete calculado: <strong className="text-base">{formatarMoeda(resultado.preco)}</strong>
+            </p>
             <div className="flex flex-wrap items-center gap-3">
               <BotaoPrimario type="button" onClick={usarValor} disabled={bloqueado}>
                 Usar {formatarMoeda(resultado.preco)} como frete do orçamento

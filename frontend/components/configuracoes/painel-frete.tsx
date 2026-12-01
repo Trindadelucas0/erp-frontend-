@@ -14,6 +14,7 @@ import { SeletorLocalMapa } from '@/components/mapa/seletor-local-mapa'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda, formatarValor, interpretarValor } from '@/lib/rh/folha'
 import {
+  AJUDANTES_PADRAO,
   CONFIG_FRETE_PADRAO,
   calcularFrete,
   custoHora,
@@ -71,7 +72,7 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
   const [salvando, setSalvando] = useState(false)
   const [tentou, setTentou] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
-  const [sim, setSim] = useState({ veiculoId: '', distancia: '25', tempo: '', ajudantes: '1', pedagio: '' })
+  const [sim, setSim] = useState({ veiculoId: '', distancia: '25', tempo: '' })
 
   useEffect(() => {
     Promise.all([
@@ -99,8 +100,7 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
         ? calcularFrete(config, veiculo, {
             distanciaKm: numero(sim.distancia),
             tempoViagemMin: sim.tempo.trim() ? numero(sim.tempo) : null,
-            ajudantes: numero(sim.ajudantes),
-            pedagio: sim.pedagio.trim() ? numero(sim.pedagio) : 0,
+            ajudantes: AJUDANTES_PADRAO,
           })
         : null,
     [config, configValida, veiculo, faltaVeiculo, sim]
@@ -189,7 +189,7 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
         </form>
       </CardPadrao>
 
-      <CardPadrao titulo="Simular frete" descricao="Teste a fórmula com uma entrega.">
+      <CardPadrao titulo="Simular frete" descricao="Teste a fórmula com uma entrega (equipe padrão: 1 motorista + 1 ajudante).">
         <div className="space-y-3">
           <SelectNativo
             rotulo="Veículo"
@@ -202,8 +202,6 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
           <div className="grid grid-cols-2 gap-3">
             <InputPadrao rotulo="Distância (km, só ida)" name="simDistancia" inputMode="decimal" value={sim.distancia} onChange={(e) => setSim((s) => ({ ...s, distancia: e.target.value }))} />
             <InputPadrao rotulo="Tempo (min, só ida)" name="simTempo" inputMode="numeric" placeholder="Vazio = estimar" value={sim.tempo} onChange={(e) => setSim((s) => ({ ...s, tempo: e.target.value }))} />
-            <InputPadrao rotulo="Ajudantes" name="simAjudantes" type="number" min={0} max={5} value={sim.ajudantes} onChange={(e) => setSim((s) => ({ ...s, ajudantes: e.target.value }))} />
-            <InputPadrao rotulo="Pedágio (R$)" name="simPedagio" inputMode="decimal" value={sim.pedagio} onChange={(e) => setSim((s) => ({ ...s, pedagio: e.target.value }))} />
           </div>
           {!configValida ? (
             <Aviso tipo="alerta">Preencha o valor do diesel para simular.</Aviso>
