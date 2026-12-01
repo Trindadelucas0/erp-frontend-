@@ -57,6 +57,79 @@ export async function buscarEndereco(texto: string): Promise<ResultadoEndereco[]
     .filter((d) => pontoValido(d))
 }
 
+// ─── Localizar o endereço digitado no orçamento ──────────────────────────────
+
+export type PartesEndereco = { cep?: string; logradouro?: string; numero?: string; bairro?: string; cidade?: string; uf?: string }
+export type PrecisaoLocal = 'endereco' | 'rua' | 'bairro' | 'cidade'
+export type ResultadoLocalizacao = ResultadoEndereco & { precisao: PrecisaoLocal }
+
+const ESTADOS: Record<string, string> = {
+  AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal',
+  ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais',
+  PA: 'Pará', PB: 'Paraíba', PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte',
+  RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins',
+}
+
+function normalizar(t: string) {
+  return t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/** "Setor Habitacional Vicente Pires - Trecho 3" → "Vicente Pires" (o nome que o mapa conhece). */
+export function nucleoBairro(bairro: string): string {
+  return bairro
+    .replace(/\s*[-–]\s*trecho\s*\d+.*$/i, '')
+    .replace(/^(setor habitacional|setor|condom[ií]nio|residencial|loteamento|parque)\s+/i, '')
+    .trim()
+}
+
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Tenta do mais preciso ao menos preciso e só aceita um ponto que caia no bairro/cidade
+ * informados (evita marcar uma "Quadra 1" de outra cidade). O serviço pede no máximo
+ * 1 consulta por segundo, por isso as tentativas são espaçadas.
+ */
+export async function localizarEndereco(e: PartesEndereco): Promise<ResultadoLocalizacao | null> {
+  const logradouro = (e.logradouro ?? '').trim()
+  const numero = (e.numero ?? '').trim()
+  const bairro = (e.bairro ?? '').trim()
+  const cidade = (e.cidade ?? '').trim()
+  const uf = (e.uf ?? '').trim().toUpperCase()
+  const estado = ESTADOS[uf] ?? uf
+  const bairroCurto = nucleoBairro(bairro)
+  if (!cidade && !bairro) throw new ErroMapa('Preencha pelo menos a cidade do endereço de entrega.')
+
+  const pertence = (descricao: string, exigeBairro: boolean) => {
+    const d = normalizar(descricao)
+    const temBairro = !!bairroCurto && d.includes(normalizar(bairroCurto))
+    const temCidade = !!cidade && d.includes(normalizar(cidade))
+    const temEstado = !!estado && d.includes(normalizar(estado))
+    if (exigeBairro && bairroCurto) return temBairro && (temCidade || temEstado)
+    return (temCidade || temBairro) && (!estado || temEstado)
+  }
+
+  const tentativas: { texto: string; precisao: PrecisaoLocal; exigeBairro: boolean }[] = []
+  const local = [bairroCurto, cidade, estado].filter(Boolean).join(', ')
+  if (logradouro && numero) tentativas.push({ texto: `${logradouro}, ${numero}, ${local}`, precisao: 'endereco', exigeBairro: false })
+  if (logradouro) tentativas.push({ texto: `${logradouro}, ${local}`, precisao: 'rua', exigeBairro: !!bairroCurto })
+  if (bairroCurto) tentativas.push({ texto: [bairroCurto, cidade !== bairroCurto ? cidade : '', estado].filter(Boolean).join(', '), precisao: 'bairro', exigeBairro: true })
+  if (bairroCurto && cidade) tentativas.push({ texto: `${bairroCurto}, ${estado}`, precisao: 'bairro', exigeBairro: true })
+  if (cidade) tentativas.push({ texto: `${cidade}, ${estado}`, precisao: 'cidade', exigeBairro: false })
+
+  for (const [i, t] of tentativas.entries()) {
+    if (i > 0) await esperar(1100)
+    let achados: ResultadoEndereco[] = []
+    try {
+      achados = await buscarEndereco(t.texto)
+    } catch {
+      continue
+    }
+    const valido = achados.find((a) => pertence(a.descricao, t.exigeBairro))
+    if (valido) return { ...valido, precisao: t.precisao }
+  }
+  return null
+}
+
 export type ResultadoRota = {
   distanciaKm: number
   tempoMin: number

@@ -72,7 +72,7 @@ export function CardEntregaPedido({
                 Abrir no Waze
               </a>
               <span className="self-center text-xs text-muted-foreground">
-                Coordenadas: {ponto.latitude.toFixed(6)}, {ponto.longitude.toFixed(6)}
+                Coordenadas: {ponto.latitude.toFixed(6)}, {ponto.longitude.toFixed(6)} (mesmo formato do Google Maps)
               </span>
             </div>
           </>

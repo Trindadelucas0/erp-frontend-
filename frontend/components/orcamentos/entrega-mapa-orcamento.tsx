@@ -5,8 +5,8 @@
  * (fica salvo para o motorista) e calcula o frete pela rota a partir do ponto de saída,
  * com o veículo e os ajudantes da entrega.
  */
-import { useEffect, useMemo, useState } from 'react'
-import { MapPinned, Route } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { LocateFixed, MapPinned, Route } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { InputPadrao } from '@/components/ui/input-padrao'
@@ -46,7 +46,7 @@ export function EntregaMapaOrcamento({
   bloqueado,
 }: {
   endereco: EnderecoOrcamento
-  aoMudarEndereco: (e: EnderecoOrcamento) => void
+  aoMudarEndereco: Dispatch<SetStateAction<EnderecoOrcamento>>
   calculo: CalculoFreteSalvo | null | undefined
   aoMudarCalculo: (c: CalculoFreteSalvo | null) => void
   valorFreteAtual: number
@@ -63,6 +63,9 @@ export function EntregaMapaOrcamento({
   )
   const [calculando, setCalculando] = useState(false)
   const [erro, setErro] = useState('')
+  const [localizando, setLocalizando] = useState(false)
+  const [avisoLocal, setAvisoLocal] = useState<{ tipo: 'sucesso' | 'alerta' | 'erro'; texto: string } | null>(null)
+  const ultimaTentativa = useRef('')
 
   useEffect(() => {
     Promise.all([
@@ -99,10 +102,62 @@ export function EntregaMapaOrcamento({
   }, [rota, veiculo, faltaVeiculo, faltaConfig, config, ajudantes, pedagio])
 
   function marcar(p: (PontoMapa & { descricao?: string }) | null) {
-    aoMudarEndereco({ ...endereco, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null })
+    aoMudarEndereco((atual) => ({ ...atual, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null }))
     setRota(null)
     aoMudarCalculo(null)
+    setAvisoLocal(null)
   }
+
+  const enderecoPreenchido = !!(endereco.cidade.trim() && (endereco.logradouro.trim() || endereco.bairro.trim()))
+  const chaveEndereco = [endereco.cep, endereco.logradouro, endereco.numero, endereco.bairro, endereco.cidade, endereco.uf]
+    .map((x) => x.trim().toLowerCase())
+    .join('|')
+
+  /** Marca no mapa o endereço digitado nos campos de cima (sem precisar digitar de novo). */
+  async function localizarEnderecoDigitado() {
+    if (!enderecoPreenchido) {
+      setAvisoLocal({ tipo: 'alerta', texto: 'Preencha logradouro (ou bairro) e cidade acima para localizar no mapa.' })
+      return
+    }
+    ultimaTentativa.current = chaveEndereco
+    setLocalizando(true)
+    setAvisoLocal(null)
+    try {
+      const { data } = await clienteHttp.post<{
+        resultado: (PontoMapa & { descricao: string; precisao: 'endereco' | 'rua' | 'bairro' | 'cidade' }) | null
+      }>('/frete/localizar-endereco', {
+        endereco: { cep: endereco.cep, logradouro: endereco.logradouro, numero: endereco.numero, bairro: endereco.bairro, cidade: endereco.cidade, uf: endereco.uf },
+      })
+      const r = data.resultado
+      if (!r) {
+        setAvisoLocal({ tipo: 'alerta', texto: 'Não encontrei este endereço no mapa. Clique no mapa no local da entrega.' })
+        return
+      }
+      aoMudarEndereco((atual) => ({ ...atual, latitude: r.latitude, longitude: r.longitude }))
+      setRota(null)
+      aoMudarCalculo(null)
+      const textos = {
+        endereco: { tipo: 'sucesso' as const, texto: 'Endereço localizado no mapa. Confira o marcador e arraste se precisar.' },
+        rua: { tipo: 'alerta' as const, texto: 'Localizei a rua, mas não o número. Arraste o marcador até a casa/portão.' },
+        bairro: { tipo: 'alerta' as const, texto: 'Localizei só o bairro (ponto aproximado). Arraste o marcador até o local exato da entrega.' },
+        cidade: { tipo: 'alerta' as const, texto: 'Localizei só a cidade. Aproxime o mapa e clique no local exato da entrega.' },
+      }
+      setAvisoLocal(textos[r.precisao])
+    } catch (e) {
+      setAvisoLocal({ tipo: 'erro', texto: extrairMensagemApi(e, 'Não foi possível localizar o endereço.') })
+    } finally {
+      setLocalizando(false)
+    }
+  }
+
+  // Sem ponto marcado: assim que o endereço de cima estiver preenchido, localiza sozinho (uma vez por endereço).
+  useEffect(() => {
+    if (bloqueado || destino || !enderecoPreenchido || localizando) return
+    if (ultimaTentativa.current === chaveEndereco) return
+    const timer = setTimeout(() => void localizarEnderecoDigitado(), 1500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveEndereco, enderecoPreenchido, bloqueado, destino === null])
 
   async function calcular() {
     if (!destino || !pontoValido(destino)) return setErro('Marque no mapa o local da entrega.')
@@ -144,8 +199,18 @@ export function EntregaMapaOrcamento({
         <p className="text-sm font-semibold">Local da entrega no mapa</p>
       </div>
       <p className="text-xs text-muted-foreground">
-        Marque o ponto exato (portão, doca). Ele vai junto para o pedido e aparece para o motorista com rota no Google Maps e Waze.
+        O endereço digitado acima é localizado no mapa automaticamente. Ajuste o marcador até o ponto exato (portão, doca) — ele vai
+        junto para o pedido e aparece para o motorista com rota no Google Maps e Waze.
       </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <BotaoPrimario type="button" onClick={() => void localizarEnderecoDigitado()} disabled={bloqueado || localizando || !enderecoPreenchido}>
+          <LocateFixed className="size-4" />
+          {localizando ? 'Localizando endereço...' : destino ? 'Localizar de novo o endereço acima' : 'Localizar no mapa o endereço acima'}
+        </BotaoPrimario>
+        {!enderecoPreenchido && <span className="text-xs text-muted-foreground">Preencha logradouro e cidade acima (ou use “Usar endereço do cadastro”).</span>}
+        {localizando && <span className="text-xs text-muted-foreground">Procurando do mais preciso ao aproximado… pode levar alguns segundos.</span>}
+      </div>
+      {avisoLocal && <Aviso tipo={avisoLocal.tipo}>{avisoLocal.texto}</Aviso>}
       <SeletorLocalMapa
         nome="entrega"
         rotulo="Local da entrega"
@@ -162,7 +227,10 @@ export function EntregaMapaOrcamento({
         placeholder="Ex.: portão azul, ao lado da padaria; entrar pela rua de trás"
         value={endereco.referencia ?? ''}
         disabled={bloqueado}
-        onChange={(e) => aoMudarEndereco({ ...endereco, referencia: e.target.value })}
+        onChange={(e) => {
+          const referencia = e.target.value
+          aoMudarEndereco((atual) => ({ ...atual, referencia }))
+        }}
       />
 
       <div className="space-y-3 border-t border-border pt-3">

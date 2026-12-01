@@ -27,7 +27,7 @@ import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
-import { ErroMapa, buscarEndereco, calcularRota } from '@/lib/servidor/mapas'
+import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -577,10 +577,13 @@ async function rotaEspecial(
   }
 
   // Mapa do frete: busca de endereço e rota (distância/tempo) a partir do ponto de saída.
-  if ((caminho === 'frete/buscar-endereco' || caminho === 'frete/rota') && metodo === 'POST') {
+  if ((caminho === 'frete/buscar-endereco' || caminho === 'frete/rota' || caminho === 'frete/localizar-endereco') && metodo === 'POST') {
     try {
       if (caminho === 'frete/buscar-endereco') {
         return json({ resultados: await buscarEndereco(String(corpo.texto ?? '')) })
+      }
+      if (caminho === 'frete/localizar-endereco') {
+        return json({ resultado: await localizarEndereco((corpo.endereco ?? {}) as PartesEndereco) })
       }
       const banco = await lerBanco()
       const config = { ...CONFIG_FRETE_PADRAO, ...((banco.configFrete as Partial<ConfigFrete>) ?? {}) }

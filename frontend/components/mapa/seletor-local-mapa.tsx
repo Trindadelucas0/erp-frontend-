@@ -12,7 +12,7 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { cn } from '@/lib/utils'
-import { pontoValido, type PontoMapa } from '@/lib/frete'
+import { interpretarCoordenadas, pontoValido, type PontoMapa } from '@/lib/frete'
 
 const MapaEntrega = dynamic(() => import('./mapa-entrega').then((m) => m.MapaEntrega), {
   ssr: false,
@@ -21,8 +21,9 @@ const MapaEntrega = dynamic(() => import('./mapa-entrega').then((m) => m.MapaEnt
 
 type Resultado = PontoMapa & { descricao: string }
 
-function textoCoord(v: number | undefined) {
-  return v == null || !Number.isFinite(v) ? '' : v.toFixed(6)
+/** Mesmo formato do Google Maps: "-15.825498, -48.030801". */
+function textoCoordenadas(p: PontoMapa | null | undefined) {
+  return p && pontoValido(p) ? `${p.latitude.toFixed(6)}, ${p.longitude.toFixed(6)}` : ''
 }
 
 export function SeletorLocalMapa({
@@ -47,21 +48,21 @@ export function SeletorLocalMapa({
   desabilitado?: boolean
 }) {
   const [busca, setBusca] = useState(enderecoSugerido ?? '')
+  /** Enquanto o vendedor não digita aqui, a busca acompanha o endereço preenchido em cima. */
+  const [buscaEditada, setBuscaEditada] = useState(false)
   const [buscando, setBuscando] = useState(false)
   const [resultados, setResultados] = useState<Resultado[]>([])
   const [erro, setErro] = useState('')
-  const [lat, setLat] = useState(textoCoord(ponto?.latitude))
-  const [lng, setLng] = useState(textoCoord(ponto?.longitude))
+  const [coordenadas, setCoordenadas] = useState(textoCoordenadas(ponto))
 
   useEffect(() => {
-    setLat(textoCoord(ponto?.latitude))
-    setLng(textoCoord(ponto?.longitude))
+    setCoordenadas(textoCoordenadas(ponto))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ponto?.latitude, ponto?.longitude])
 
   useEffect(() => {
-    if (enderecoSugerido && !busca) setBusca(enderecoSugerido)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enderecoSugerido])
+    if (enderecoSugerido !== undefined && !buscaEditada) setBusca(enderecoSugerido)
+  }, [enderecoSugerido, buscaEditada])
 
   async function buscar() {
     setErro('')
@@ -79,10 +80,11 @@ export function SeletorLocalMapa({
     }
   }
 
-  function aplicarCoordenadas() {
-    const p = { latitude: Number(lat.replace(',', '.')), longitude: Number(lng.replace(',', '.')) }
-    if (!pontoValido(p)) return setErro('Coordenadas inválidas. Ex.: -23.550520 e -46.633308')
+  function aplicarCoordenadas(texto: string) {
+    const p = interpretarCoordenadas(texto)
+    if (!p) return setErro('Coordenadas inválidas. Cole como o Google Maps mostra, ex.: -15.825498, -48.030801')
     setErro('')
+    setCoordenadas(textoCoordenadas(p))
     aoMudar(p)
   }
 
@@ -96,7 +98,10 @@ export function SeletorLocalMapa({
             name={`${nome}-busca`}
             value={busca}
             disabled={desabilitado}
-            onChange={(e) => setBusca(e.target.value)}
+            onChange={(e) => {
+              setBusca(e.target.value)
+              setBuscaEditada(true)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
@@ -145,15 +150,34 @@ export function SeletorLocalMapa({
       </p>
 
       <div className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1.5">
-          <label htmlFor={`${nome}-lat`} className="text-xs font-medium">Latitude</label>
-          <input id={`${nome}-lat`} name={`${nome}-lat`} value={lat} disabled={desabilitado} onChange={(e) => setLat(e.target.value)} className={cn(classesCampo, 'w-40')} inputMode="decimal" />
+        <div className="min-w-72 space-y-1.5">
+          <label htmlFor={`${nome}-coordenadas`} className="text-xs font-medium">
+            Coordenadas (latitude, longitude — cole do Google Maps)
+          </label>
+          <input
+            id={`${nome}-coordenadas`}
+            name={`${nome}-coordenadas`}
+            value={coordenadas}
+            disabled={desabilitado}
+            placeholder="-15.825498, -48.030801"
+            onChange={(e) => setCoordenadas(e.target.value)}
+            onPaste={(e) => {
+              const colado = e.clipboardData.getData('text')
+              if (interpretarCoordenadas(colado)) {
+                e.preventDefault()
+                aplicarCoordenadas(colado)
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                aplicarCoordenadas(coordenadas)
+              }
+            }}
+            className={cn(classesCampo, 'w-80')}
+          />
         </div>
-        <div className="space-y-1.5">
-          <label htmlFor={`${nome}-lng`} className="text-xs font-medium">Longitude</label>
-          <input id={`${nome}-lng`} name={`${nome}-lng`} value={lng} disabled={desabilitado} onChange={(e) => setLng(e.target.value)} className={cn(classesCampo, 'w-40')} inputMode="decimal" />
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={aplicarCoordenadas} disabled={desabilitado}>
+        <Button type="button" variant="outline" size="sm" onClick={() => aplicarCoordenadas(coordenadas)} disabled={desabilitado}>
           Usar coordenadas
         </Button>
         {ponto && !desabilitado && (

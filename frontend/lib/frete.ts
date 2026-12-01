@@ -221,6 +221,29 @@ export function distanciaLinhaRetaKm(a: PontoMapa, b: PontoMapa): number {
   return 2 * raio * Math.asin(Math.sqrt(h))
 }
 
+/**
+ * Lê coordenadas coladas do Google Maps ("-15.8254984, -48.0308011") e variações:
+ * "lat lng", "lat; lng", vírgula decimal com ponto-e-vírgula ("-15,82; -48,03").
+ */
+export function interpretarCoordenadas(texto: string): PontoMapa | null {
+  const t = String(texto ?? '')
+    .replace(/[()°]/g, ' ')
+    .trim()
+  if (!t) return null
+  let partes: string[]
+  if (t.includes(';')) {
+    partes = t.split(';').map((p) => p.trim().replace(',', '.'))
+  } else if (t.includes('.')) {
+    partes = t.split(/[\s,]+/).filter(Boolean)
+  } else {
+    // Sem ponto decimal: "-15,82, -48,03" (vírgula decimal separada por ", ") ou inteiros.
+    partes = t.split(/,\s+|\s+/).map((p) => p.trim().replace(',', '.')).filter(Boolean)
+  }
+  if (partes.length !== 2) return null
+  const ponto = { latitude: Number(partes[0]), longitude: Number(partes[1]) }
+  return pontoValido(ponto) ? ponto : null
+}
+
 /** Estrada costuma ser ~30% mais longa que a linha reta (usado quando a rota não responde). */
 export const FATOR_ESTRADA = 1.3
 

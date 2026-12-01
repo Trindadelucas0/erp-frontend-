@@ -4,6 +4,7 @@ import {
   calcularFrete,
   custoHora,
   distanciaLinhaRetaKm,
+  interpretarCoordenadas,
   linkGoogleMaps,
   pendenciaVeiculo,
   pontoValido,
@@ -70,6 +71,19 @@ describe('frete', () => {
     expect(pendenciaVeiculo(caminhao)).toBe('')
     expect(validarConfigFrete(CONFIG_FRETE_PADRAO).precoDieselLitro).toBeTruthy()
     expect(validarConfigFrete(config)).toEqual({})
+  })
+
+  it('lê coordenadas coladas do Google Maps', () => {
+    expect(interpretarCoordenadas('-15.825498433258751, -48.03080111160497')).toEqual({
+      latitude: -15.825498433258751,
+      longitude: -48.03080111160497,
+    })
+    expect(interpretarCoordenadas('  -23.5505 -46.6333 ')).toEqual({ latitude: -23.5505, longitude: -46.6333 })
+    expect(interpretarCoordenadas('-15,82; -48,03')).toEqual({ latitude: -15.82, longitude: -48.03 })
+    expect(interpretarCoordenadas('(-15.8, -48.0)')).toEqual({ latitude: -15.8, longitude: -48 })
+    expect(interpretarCoordenadas('-15.8')).toBeNull()
+    expect(interpretarCoordenadas('200, 10')).toBeNull()
+    expect(interpretarCoordenadas('abc, def')).toBeNull()
   })
 
   it('distância em linha reta e links de navegação', () => {
