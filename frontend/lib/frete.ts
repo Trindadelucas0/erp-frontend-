@@ -11,6 +11,9 @@
  *   equipe         = horas × (custo/hora do motorista + ajudantes × custo/hora do ajudante)
  *   custo          = combustível + desgaste + equipe + pedágio
  *   preço do frete = máximo(frete mínimo, custo × (1 + margem%))
+ *
+ * Com mais de um veículo (ex.: 2 × Caminhão 3/4 no lugar de 1 Baú), cada um faz a
+ * viagem com a sua equipe: o preço de um veículo × quantidade.
  */
 
 export type PontoMapa = { latitude: number; longitude: number }
@@ -57,6 +60,8 @@ export type EntradaFrete = {
   tempoViagemMin?: number | null
   ajudantes: number
   pedagio?: number
+  /** Quantos veículos iguais fazem a entrega (padrão 1). */
+  quantidadeVeiculos?: number
 }
 
 export type LinhaFrete = { chave: string; descricao: string; detalhe: string; valor: number }
@@ -72,6 +77,9 @@ export type ResultadoFrete = {
   aplicouMinimo: boolean
   preco: number
   custoPorKm: number
+  quantidadeVeiculos: number
+  /** Preço de um veículo (preco ÷ quantidade). */
+  precoPorVeiculo: number
 }
 
 /** Equipe padrão de toda viagem de frete: 1 motorista + 1 ajudante. */
@@ -81,6 +89,10 @@ export const AJUDANTES_PADRAO = 1
 export type CalculoFreteSalvo = {
   tipoVeiculoId: string
   tipoVeiculoNome: string
+  /** Quantos veículos desse tipo (ausente = 1). */
+  quantidadeVeiculos?: number
+  /** Peso do pedido quando o frete foi calculado. */
+  pesoTotalKg?: number
   ajudantes: number
   distanciaKm: number
   tempoViagemMin: number
@@ -128,6 +140,48 @@ export function validarConfigFrete(c: ConfigFrete): Record<string, string> {
 export function ordenarVeiculosPorPeso<T extends { nome: string; pesoMaximoKg?: number | null }>(lista: T[]): T[] {
   const peso = (v: T) => (Number.isFinite(Number(v.pesoMaximoKg)) ? Number(v.pesoMaximoKg) : Infinity)
   return [...lista].sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome, 'pt-BR'))
+}
+
+const capacidade = (v: { pesoMaximoKg?: number | null }) => (Number(v.pesoMaximoKg) > 0 ? Number(v.pesoMaximoKg) : 0)
+
+/** Quantos veículos deste tipo são precisos para o peso (mínimo 1; sem peso cadastrado = 1). */
+export function quantidadeMinimaVeiculos(v: { pesoMaximoKg?: number | null }, pesoKg: number): number {
+  const cap = capacidade(v)
+  if (!cap || !(pesoKg > 0)) return 1
+  return Math.max(1, Math.ceil(pesoKg / cap))
+}
+
+/**
+ * Melhor veículo para o peso: o mais leve que leva tudo numa viagem só.
+ * Se nenhum leva sozinho, o de maior capacidade, na quantidade necessária.
+ */
+export function sugerirVeiculo<T extends { nome: string; pesoMaximoKg?: number | null }>(
+  veiculos: T[],
+  pesoKg: number
+): { veiculo: T; quantidade: number } | null {
+  const comPeso = ordenarVeiculosPorPeso(veiculos.filter((v) => capacidade(v) > 0))
+  if (!comPeso.length) return veiculos[0] ? { veiculo: veiculos[0], quantidade: 1 } : null
+  const cabe = comPeso.find((v) => capacidade(v) >= pesoKg)
+  if (cabe) return { veiculo: cabe, quantidade: 1 }
+  const maior = comPeso[comPeso.length - 1]
+  return { veiculo: maior, quantidade: quantidadeMinimaVeiculos(maior, pesoKg) }
+}
+
+/** Texto do erro quando os veículos escolhidos não levam o peso do pedido; '' se levam. */
+export function faltaCapacidade(v: { nome: string; pesoMaximoKg?: number | null }, quantidade: number, pesoKg: number): string {
+  const cap = capacidade(v)
+  if (!cap || !(pesoKg > 0)) return ''
+  const total = cap * Math.max(1, quantidade)
+  if (total >= pesoKg) return ''
+  const kg = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kg`
+  const minimo = quantidadeMinimaVeiculos(v, pesoKg)
+  return `${quantidade} × ${v.nome} leva(m) até ${kg(total)}, mas o pedido pesa ${kg(pesoKg)}. Use pelo menos ${minimo} veículo(s) deste tipo ou escolha um maior.`
+}
+
+/** "2 × Caminhão 3/4" ou só o nome quando é um veículo. */
+export function descricaoVeiculos(nome: string, quantidade?: number | null): string {
+  const n = Math.max(1, Math.floor(Number(quantidade) || 1))
+  return n > 1 ? `${n} × ${nome}` : nome
 }
 
 /** O que falta no veículo para calcular o frete. */
@@ -191,21 +245,28 @@ export function calcularFrete(c: ConfigFrete, veiculo: VeiculoFrete, entrada: En
     linhas.push({ chave: 'pedagio', descricao: 'Pedágio', detalhe: 'informado', valor: arred(entrada.pedagio) })
   }
 
-  const custo = arred(linhas.reduce((s, l) => s + l.valor, 0))
-  const margem = arred(custo * (c.margemPercentual / 100))
-  const precoCalculado = arred(custo + margem)
-  const aplicouMinimo = c.freteMinimo > 0 && precoCalculado < c.freteMinimo
+  // Um veículo; depois multiplica pela quantidade (cada um faz a viagem com a sua equipe).
+  const quantidade = Math.max(1, Math.floor(Number(entrada.quantidadeVeiculos) || 1))
+  const custoUm = arred(linhas.reduce((s, l) => s + l.valor, 0))
+  const margemUm = arred(custoUm * (c.margemPercentual / 100))
+  const precoCalculadoUm = arred(custoUm + margemUm)
+  const aplicouMinimo = c.freteMinimo > 0 && precoCalculadoUm < c.freteMinimo
+  const precoUm = aplicouMinimo ? c.freteMinimo : precoCalculadoUm
+  const vezesQtd = (l: LinhaFrete): LinhaFrete =>
+    quantidade > 1 ? { ...l, detalhe: `${l.detalhe} · × ${quantidade} veículos`, valor: arred(l.valor * quantidade) } : l
   return {
     kmTotal,
     horasTotal,
     tempoEstimado: !tempoInformado,
-    linhas,
-    custo,
-    margem,
-    precoCalculado,
+    linhas: linhas.map(vezesQtd),
+    custo: arred(custoUm * quantidade),
+    margem: arred(margemUm * quantidade),
+    precoCalculado: arred(precoCalculadoUm * quantidade),
     aplicouMinimo,
-    preco: aplicouMinimo ? c.freteMinimo : precoCalculado,
-    custoPorKm: kmTotal > 0 ? arred(custo / kmTotal) : 0,
+    preco: arred(precoUm * quantidade),
+    custoPorKm: kmTotal > 0 ? arred(custoUm / kmTotal) : 0,
+    quantidadeVeiculos: quantidade,
+    precoPorVeiculo: precoUm,
   }
 }
 

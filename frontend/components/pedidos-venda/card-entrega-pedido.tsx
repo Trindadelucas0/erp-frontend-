@@ -7,7 +7,7 @@
 import dynamic from 'next/dynamic'
 import { Navigation } from 'lucide-react'
 import { CardPadrao } from '@/components/ui/card-padrao'
-import { linkGoogleMaps, linkWaze, pontoValido, type CalculoFreteSalvo, type PontoMapa } from '@/lib/frete'
+import { descricaoVeiculos, linkGoogleMaps, linkWaze, pontoValido, type CalculoFreteSalvo, type PontoMapa } from '@/lib/frete'
 import { formatarMoeda } from '@/lib/rh/folha'
 import type { EnderecoOrcamento } from '@/lib/orcamento-api'
 
@@ -53,7 +53,8 @@ export function CardEntregaPedido({
             <div className="sm:col-span-2">
               <span className="text-xs text-muted-foreground">Frete calculado</span>
               <p className="text-sm">
-                {calculoFrete.tipoVeiculoNome} · {calculoFrete.ajudantes} ajudante(s) · {calculoFrete.distanciaKm.toLocaleString('pt-BR')} km · ~{calculoFrete.tempoViagemMin} min de viagem
+                {descricaoVeiculos(calculoFrete.tipoVeiculoNome, calculoFrete.quantidadeVeiculos)} · {calculoFrete.ajudantes} ajudante(s) por veículo
+                {calculoFrete.pesoTotalKg ? ` · ${calculoFrete.pesoTotalKg.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kg` : ''} · {calculoFrete.distanciaKm.toLocaleString('pt-BR')} km · ~{calculoFrete.tempoViagemMin} min de viagem
                 {valorFrete ? ` · ${formatarMoeda(valorFrete)}` : ''}
               </p>
             </div>

@@ -1208,6 +1208,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             />
             </div>
             <EntregaMapaOrcamento
+              itens={orcamento.itens}
               endereco={endereco}
               aoMudarEndereco={setEndereco}
               calculo={orcamento.calculoFrete}

@@ -3,6 +3,10 @@ import {
   CONFIG_FRETE_PADRAO,
   calcularFrete,
   custoHora,
+  descricaoVeiculos,
+  faltaCapacidade,
+  quantidadeMinimaVeiculos,
+  sugerirVeiculo,
   distanciaLinhaRetaKm,
   interpretarCoordenadas,
   ordenarVeiculosPorPeso,
@@ -89,6 +93,34 @@ describe('frete', () => {
       'Truck',
       'Sem peso',
     ])
+  })
+
+  it('mais de um veículo multiplica o frete (cada um com sua equipe)', () => {
+    const um = calcularFrete(config, caminhao, { distanciaKm: 50, ajudantes: 1 })
+    const dois = calcularFrete(config, caminhao, { distanciaKm: 50, ajudantes: 1, quantidadeVeiculos: 2 })
+    expect(dois.preco).toBe(um.preco * 2)
+    expect(dois.custo).toBe(520)
+    expect(dois.precoPorVeiculo).toBe(312)
+    expect(dois.quantidadeVeiculos).toBe(2)
+    const minimo = calcularFrete({ ...config, freteMinimo: 80 }, caminhao, { distanciaKm: 2, ajudantes: 0, quantidadeVeiculos: 2 })
+    expect(minimo.preco).toBe(160)
+  })
+
+  it('sugere o veículo pelo peso e aceita 2 menores no lugar de 1 maior', () => {
+    const frota = [
+      { nome: 'Caminhão 3/4', pesoMaximoKg: 4000 },
+      { nome: 'Caminhão Baú', pesoMaximoKg: 8000 },
+      { nome: 'Truck', pesoMaximoKg: 14000 },
+    ]
+    expect(sugerirVeiculo(frota, 7000)).toEqual({ veiculo: frota[1], quantidade: 1 })
+    expect(sugerirVeiculo(frota, 3000)?.veiculo.nome).toBe('Caminhão 3/4')
+    expect(sugerirVeiculo(frota, 30000)).toEqual({ veiculo: frota[2], quantidade: 3 })
+    expect(quantidadeMinimaVeiculos(frota[0], 7000)).toBe(2)
+    expect(faltaCapacidade(frota[0], 1, 7000)).toMatch(/pelo menos 2/)
+    expect(faltaCapacidade(frota[0], 2, 7000)).toBe('')
+    expect(faltaCapacidade({ nome: 'Sem peso' }, 1, 7000)).toBe('')
+    expect(descricaoVeiculos('Caminhão 3/4', 2)).toBe('2 × Caminhão 3/4')
+    expect(descricaoVeiculos('Caminhão 3/4', undefined)).toBe('Caminhão 3/4')
   })
 
   it('lê coordenadas coladas do Google Maps', () => {

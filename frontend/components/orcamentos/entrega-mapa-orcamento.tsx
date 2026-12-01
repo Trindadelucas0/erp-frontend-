@@ -3,7 +3,11 @@
 /**
  * Orçamento › Endereço de entrega: o vendedor marca no mapa o local exato da entrega
  * (fica salvo para o motorista) e calcula o frete pela rota a partir do ponto de saída,
- * com o veículo da entrega (equipe padrão: 1 motorista + 1 ajudante).
+ * com o veículo da entrega (equipe padrão: 1 motorista + 1 ajudante por veículo).
+ *
+ * O peso do pedido (peso do produto × quantidade) indica o veículo: o mais leve que leva
+ * tudo. O vendedor pode trocar e usar mais de um veículo igual (ex.: 2 × Caminhão 3/4
+ * quando o cliente não recebe caminhão baú); o frete multiplica pela quantidade.
  */
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { LocateFixed, MapPinned, Route } from 'lucide-react'
@@ -19,9 +23,13 @@ import {
   CONFIG_FRETE_PADRAO,
   AJUDANTES_PADRAO,
   calcularFrete,
+  descricaoVeiculos,
+  faltaCapacidade,
   ordenarVeiculosPorPeso,
   pendenciaVeiculo,
   pontoValido,
+  quantidadeMinimaVeiculos,
+  sugerirVeiculo,
   validarConfigFrete,
   type CalculoFreteSalvo,
   type ConfigFrete,
@@ -33,11 +41,17 @@ import type { EnderecoOrcamento } from '@/lib/orcamento-api'
 type Veiculo = VeiculoFrete & { id: string; ativo?: boolean }
 type Rota = { distanciaKm: number; tempoMin: number; fonte: 'rota' | 'linha_reta'; tracado: [number, number][] }
 
+type ItemPeso = { produtoId: string | null; quantidade: number; descricao?: string }
+type PesoPedido = { pesoTotalKg: number; itensSemPeso: string[] }
+
 function enderecoEmTexto(e: EnderecoOrcamento) {
   return [e.logradouro && `${e.logradouro}${e.numero ? `, ${e.numero}` : ''}`, e.bairro, e.cidade, e.uf].filter(Boolean).join(', ')
 }
 
+const formatarKg = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} kg`
+
 export function EntregaMapaOrcamento({
+  itens,
   endereco,
   aoMudarEndereco,
   calculo,
@@ -46,6 +60,7 @@ export function EntregaMapaOrcamento({
   aoUsarValorFrete,
   bloqueado,
 }: {
+  itens: ItemPeso[]
   endereco: EnderecoOrcamento
   aoMudarEndereco: Dispatch<SetStateAction<EnderecoOrcamento>>
   calculo: CalculoFreteSalvo | null | undefined
@@ -57,6 +72,10 @@ export function EntregaMapaOrcamento({
   const [config, setConfig] = useState<ConfigFrete>(CONFIG_FRETE_PADRAO)
   const [veiculos, setVeiculos] = useState<Veiculo[]>([])
   const [veiculoId, setVeiculoId] = useState(calculo?.tipoVeiculoId ?? '')
+  const [quantidade, setQuantidade] = useState(Math.max(1, calculo?.quantidadeVeiculos ?? 1))
+  const [peso, setPeso] = useState<PesoPedido | null>(null)
+  // Com frete já salvo ou troca feita pelo vendedor, a sugestão por peso não mexe na escolha.
+  const escolhaManual = useRef(!!calculo)
   const [rota, setRota] = useState<Rota | null>(
     calculo ? { distanciaKm: calculo.distanciaKm, tempoMin: calculo.tempoViagemMin, fonte: calculo.fonteRota, tracado: [] } : null
   )
@@ -82,7 +101,55 @@ export function EntregaMapaOrcamento({
 
   const destino: PontoMapa | null =
     endereco.latitude != null && endereco.longitude != null ? { latitude: endereco.latitude, longitude: endereco.longitude } : null
+  // Peso do pedido: recalcula quando os itens mudam (com uma pequena espera enquanto digita).
+  const chaveItens = itens
+    .filter((i) => i.produtoId && i.quantidade > 0)
+    .map((i) => `${i.produtoId}:${i.quantidade}`)
+    .join('|')
+  useEffect(() => {
+    if (!chaveItens) {
+      setPeso({ pesoTotalKg: 0, itensSemPeso: [] })
+      return
+    }
+    const timer = setTimeout(() => {
+      clienteHttp
+        .post<PesoPedido>('/frete/peso', {
+          itens: itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, descricao: i.descricao })),
+        })
+        .then((r) => setPeso(r.data))
+        .catch(() => setPeso(null))
+    }, 400)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveItens])
+
+  const pesoKg = peso?.pesoTotalKg ?? 0
+  const sugestao = useMemo(() => (pesoKg > 0 ? sugerirVeiculo(veiculos, pesoKg) : null), [veiculos, pesoKg])
+
+  // Sem escolha do vendedor, segue o veículo indicado pelo peso.
+  useEffect(() => {
+    if (escolhaManual.current || !sugestao) return
+    setVeiculoId(sugestao.veiculo.id)
+    setQuantidade(sugestao.quantidade)
+  }, [sugestao])
+
+  function escolherVeiculo(id: string) {
+    escolhaManual.current = true
+    setVeiculoId(id)
+    const v = veiculos.find((x) => x.id === id)
+    setQuantidade(v ? quantidadeMinimaVeiculos(v, pesoKg) : 1)
+  }
+
+  function usarSugestao() {
+    if (!sugestao) return
+    escolhaManual.current = false
+    setVeiculoId(sugestao.veiculo.id)
+    setQuantidade(sugestao.quantidade)
+  }
+
   const veiculo = veiculos.find((v) => v.id === veiculoId)
+  const semCapacidade = veiculo ? faltaCapacidade(veiculo, quantidade, pesoKg) : ''
+  const ehSugestao = !!sugestao && sugestao.veiculo.id === veiculoId && sugestao.quantidade === quantidade
   const faltaConfig = Object.keys(validarConfigFrete(config)).length
     ? 'Preencha os custos em Configurações › Logística › Frete.'
     : !config.origem
@@ -96,8 +163,9 @@ export function EntregaMapaOrcamento({
       distanciaKm: rota.distanciaKm,
       tempoViagemMin: rota.tempoMin,
       ajudantes: AJUDANTES_PADRAO,
+      quantidadeVeiculos: quantidade,
     })
-  }, [rota, veiculo, faltaVeiculo, faltaConfig, config])
+  }, [rota, veiculo, faltaVeiculo, faltaConfig, config, quantidade])
 
   function marcar(p: (PontoMapa & { descricao?: string }) | null) {
     aoMudarEndereco((atual) => ({ ...atual, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null }))
@@ -174,11 +242,13 @@ export function EntregaMapaOrcamento({
   }
 
   function usarValor() {
-    if (!resultado || !rota || !veiculo) return
+    if (!resultado || !rota || !veiculo || semCapacidade) return
     aoUsarValorFrete(resultado.preco)
     aoMudarCalculo({
       tipoVeiculoId: veiculo.id,
       tipoVeiculoNome: veiculo.nome,
+      quantidadeVeiculos: quantidade,
+      pesoTotalKg: pesoKg,
       ajudantes: AJUDANTES_PADRAO,
       distanciaKm: rota.distanciaKm,
       tempoViagemMin: rota.tempoMin,
@@ -237,17 +307,67 @@ export function EntregaMapaOrcamento({
           <p className="text-sm font-semibold">Frete pela rota</p>
         </div>
         {faltaConfig && <Aviso tipo="alerta">{faltaConfig}</Aviso>}
-        <SelectNativo
-          className="sm:w-1/3"
-          rotulo="Veículo"
-          name="entrega-veiculo"
-          valor={veiculoId}
-          disabled={bloqueado}
-          aoMudar={(v) => setVeiculoId(v)}
-          opcoes={veiculos.map((v) => ({ valor: v.id, rotulo: v.nome }))}
-          placeholder={veiculos.length ? 'Selecione...' : 'Cadastre em Tipos de Veículos'}
-          dica="Toda entrega considera 1 motorista e 1 ajudante."
-        />
+        <div className="space-y-1 text-sm">
+          <p>
+            Peso do pedido: <strong>{peso ? formatarKg(pesoKg) : '—'}</strong>
+            {sugestao && (
+              <>
+                {' '}· Veículo indicado: <strong>{descricaoVeiculos(sugestao.veiculo.nome, sugestao.quantidade)}</strong>
+              </>
+            )}
+          </p>
+          {peso && peso.itensSemPeso.length > 0 && (
+            <p className="text-xs text-amber-700">
+              Sem peso cadastrado (não entram na soma): {peso.itensSemPeso.join(', ')}. Cadastre o peso em Produtos.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <SelectNativo
+            className="min-w-[16rem] sm:w-1/3"
+            rotulo="Veículo"
+            name="entrega-veiculo"
+            valor={veiculoId}
+            disabled={bloqueado}
+            aoMudar={escolherVeiculo}
+            opcoes={veiculos.map((v) => ({
+              valor: v.id,
+              rotulo: Number(v.pesoMaximoKg) > 0 ? `${v.nome} (até ${formatarKg(Number(v.pesoMaximoKg))})` : v.nome,
+            }))}
+            placeholder={veiculos.length ? 'Selecione...' : 'Cadastre em Tipos de Veículos'}
+          />
+          <div className="w-40 space-y-1">
+            <label htmlFor="entrega-quantidade-veiculos" className="text-sm font-medium">
+              Quantidade de veículos
+            </label>
+            <input
+              id="entrega-quantidade-veiculos"
+              name="entrega-quantidade-veiculos"
+              type="number"
+              min={1}
+              max={20}
+              step={1}
+              inputMode="numeric"
+              disabled={bloqueado}
+              value={quantidade}
+              onChange={(e) => {
+                escolhaManual.current = true
+                setQuantidade(Math.min(20, Math.max(1, Math.floor(Number(e.target.value) || 1))))
+              }}
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            />
+          </div>
+          {sugestao && !ehSugestao && (
+            <Button type="button" variant="outline" onClick={usarSugestao} disabled={bloqueado}>
+              Voltar ao indicado ({descricaoVeiculos(sugestao.veiculo.nome, sugestao.quantidade)})
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Cada veículo leva 1 motorista e 1 ajudante. Se o cliente não recebe o veículo indicado (ex.: falta de espaço para baú),
+          escolha um menor e aumente a quantidade.
+        </p>
+        {semCapacidade && <Aviso tipo="erro">{semCapacidade}</Aviso>}
         {veiculo && faltaVeiculo && <Aviso tipo="alerta">{faltaVeiculo}</Aviso>}
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
         <Button type="button" variant="outline" onClick={() => void calcular()} disabled={bloqueado || calculando || !destino}>
@@ -270,13 +390,21 @@ export function EntregaMapaOrcamento({
           <div className="space-y-3">
             <p className="text-sm">
               Frete calculado: <strong className="text-base">{formatarMoeda(resultado.preco)}</strong>
+              {resultado.quantidadeVeiculos > 1 && (
+                <span className="text-muted-foreground">
+                  {' '}({resultado.quantidadeVeiculos} × {formatarMoeda(resultado.precoPorVeiculo)} por veículo)
+                </span>
+              )}
             </p>
             <div className="flex flex-wrap items-center gap-3">
-              <BotaoPrimario type="button" onClick={usarValor} disabled={bloqueado}>
+              <BotaoPrimario type="button" onClick={usarValor} disabled={bloqueado || !!semCapacidade}>
                 Usar {formatarMoeda(resultado.preco)} como frete do orçamento
               </BotaoPrimario>
+              {semCapacidade && <span className="text-xs text-destructive">Ajuste veículo ou quantidade para o peso do pedido.</span>}
               {calculo && Math.abs(valorFreteAtual - calculo.valorCalculado) < 0.005 && (
-                <span className="text-xs text-emerald-700">✓ Frete do orçamento = valor calculado ({calculo.tipoVeiculoNome})</span>
+                <span className="text-xs text-emerald-700">
+                  ✓ Frete do orçamento = valor calculado ({descricaoVeiculos(calculo.tipoVeiculoNome, calculo.quantidadeVeiculos)})
+                </span>
               )}
             </div>
           </div>

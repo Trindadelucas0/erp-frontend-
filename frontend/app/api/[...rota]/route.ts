@@ -551,6 +551,24 @@ async function rotaEspecial(
     return null
   }
 
+  // Peso do pedido: soma peso do produto × quantidade (para escolher o veículo).
+  if (caminho === 'frete/peso' && metodo === 'POST') {
+    const banco = await lerBanco()
+    const produtos = colecao(banco, 'produtos')
+    const itens = Array.isArray(corpo.itens) ? (corpo.itens as { produtoId?: string | null; quantidade?: number; descricao?: string }[]) : []
+    let pesoTotalKg = 0
+    const itensSemPeso: string[] = []
+    for (const item of itens) {
+      const quantidade = Number(item.quantidade) || 0
+      if (!item.produtoId || quantidade <= 0) continue
+      const produto = produtos.find((p) => p.id === item.produtoId)
+      const peso = Number(produto?.pesoKg)
+      if (Number.isFinite(peso) && peso > 0) pesoTotalKg += peso * quantidade
+      else itensSemPeso.push(String(item.descricao || produto?.descricao || produto?.nome || item.produtoId))
+    }
+    return json({ pesoTotalKg: Math.round(pesoTotalKg * 1000) / 1000, itensSemPeso })
+  }
+
   // Mapa do frete: busca de endereço e rota (distância/tempo) a partir do ponto de saída.
   if ((caminho === 'frete/buscar-endereco' || caminho === 'frete/rota' || caminho === 'frete/localizar-endereco') && metodo === 'POST') {
     try {
