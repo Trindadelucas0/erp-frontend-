@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Vendas › Confirmar devolução (logística). O cliente entrega a mercadoria; aqui aparece só
+ * Logística › Confirmar devolução. O cliente entrega a mercadoria; aqui aparece só
  * o que volta (sem valores). Bipa cada unidade pelo código de barras, registra a condição
  * com foto e dá a baixa (com senha): sai a nota de entrada, o estoque volta e é gerada a
  * requisição de guardar — que outra pessoa precisa executar.
@@ -162,7 +162,7 @@ function Conteudo() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <TituloPagina caminho="Vendas > Confirmar devolução">Confirmar devolução</TituloPagina>
+      <TituloPagina caminho="Logística > Confirmar devolução">Confirmar devolução</TituloPagina>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
 

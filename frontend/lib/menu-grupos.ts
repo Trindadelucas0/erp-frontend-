@@ -64,7 +64,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
   {
     id: 'vendas',
     rotulo: 'Vendas',
-    chaves: ['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'confirmar-devolucao', 'receber-pagamento'],
+    chaves: ['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'receber-pagamento'],
   },
   {
     id: 'notas-fiscais',
@@ -88,6 +88,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'separacao',
       'entregas',
       'totem-retirada',
+      'confirmar-devolucao',
     ],
   },
   {

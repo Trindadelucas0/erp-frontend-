@@ -4,7 +4,7 @@
  * Vendas › Devolução de vendas — o vendedor busca o pedido pelo cliente, escolhe o que volta e
  * solicita. Cada devolução consome o saldo dos itens do pedido (vendeu 3, devolveu 1 →
  * sobram 2 para devolver). Frete só volta se marcado (padrão: não devolver).
- * A logística confere e dá a baixa em Vendas › Confirmar devolução.
+ * A logística confere e dá a baixa em Logística › Confirmar devolução.
  */
 import { FormEvent, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -139,7 +139,7 @@ function ConteudoDevolucoes() {
       const d = data.devolucao
       setMensagem(
         statusDaDevolucao(d) === 'solicitada'
-          ? `Solicitação de devolução nº ${d.numero} registrada (${formatarMoeda(d.total)}, pedido nº ${d.pedidoNumero}). O cliente entrega a mercadoria na logística, que confere e dá a baixa em Vendas › Confirmar devolução; a nota de entrada sai na baixa.`
+          ? `Solicitação de devolução nº ${d.numero} registrada (${formatarMoeda(d.total)}, pedido nº ${d.pedidoNumero}). O cliente entrega a mercadoria na logística, que confere e dá a baixa em Logística › Confirmar devolução; a nota de entrada sai na baixa.`
           : `Devolução nº ${d.numero} registrada: ${formatarMoeda(d.total)} do pedido nº ${d.pedidoNumero} (${d.clienteNome}). O pedido ainda não tinha saído do estoque, então vale na hora.` +
               (d.notaFiscal ? ` Nota de entrada nº ${d.notaFiscal.numero} gerada.` : '')
       )

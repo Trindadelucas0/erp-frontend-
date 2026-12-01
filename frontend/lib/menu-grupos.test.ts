@@ -27,6 +27,7 @@ describe('GRUPOS_DO_MENU', () => {
       'separacao',
       'entregas',
       'totem-retirada',
+      'confirmar-devolucao',
     ])
   })
 
@@ -39,7 +40,7 @@ describe('GRUPOS_DO_MENU', () => {
   it('Vendas agrupa orçamentos, pedidos, devolução e receber pagamento', () => {
     const vendas = GRUPOS_DO_MENU.find((grupo) => grupo.id === 'vendas')
     expect(vendas?.rotulo).toBe('Vendas')
-    expect(vendas?.chaves).toEqual(['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'confirmar-devolucao', 'receber-pagamento'])
+    expect(vendas?.chaves).toEqual(['orcamentos', 'pedidos-venda', 'devolucoes-venda', 'receber-pagamento'])
   })
 
   it('Notas Fiscais vem logo depois de Vendas', () => {
