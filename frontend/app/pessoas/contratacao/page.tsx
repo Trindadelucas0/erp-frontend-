@@ -672,7 +672,7 @@ function ConteudoContratacao() {
             {aba === 'documentos' && (
               <>
                 <p className="text-sm text-muted-foreground">
-                  Confira os anexos do contratado e marque o que foi entregue (inclusive o que chegou em papel, como o ASO). Os marcados com * são obrigatórios para aprovar.
+                  Confira os anexos do contratado e marque o que foi entregue (inclusive o que chegou em papel). Os marcados com * são obrigatórios para aprovar.
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {form.documentos.map((d, i) => (

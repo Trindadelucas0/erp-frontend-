@@ -18,8 +18,11 @@ export type DocumentoAdmissao = {
   arquivos?: ArquivoDocumento[]
 }
 
-/** Documentos que a empresa providencia (o contratado não precisa anexar para enviar). */
-export const DOCUMENTOS_DA_EMPRESA = new Set(['aso'])
+/**
+ * Documentos que a empresa providencia (o contratado não precisa anexar para enviar).
+ * Vazio hoje: o exame admissional (ASO) também é anexado pelo contratado.
+ */
+export const DOCUMENTOS_DA_EMPRESA = new Set<string>()
 
 /** Os documentos vão em foto ou PDF. As fotos são reduzidas e comprimidas no aparelho antes do envio. */
 export const TIPOS_ARQUIVO_ACEITOS = ['application/pdf', 'image/jpeg', 'image/png'] as const
@@ -62,7 +65,7 @@ export const DOCUMENTOS_ADMISSAO: readonly DefinicaoDocumento[] = [
   { chave: 'vacinacao_filhos', nome: 'Cartão de vacinação dos filhos', obrigatorio: false, condicao: 'filhos', dica: 'Dos filhos com menos de 14 anos (salário-família).' },
   { chave: 'residencia', nome: 'Comprovante de residência atualizado', obrigatorio: true, dica: 'Conta de água, luz, telefone ou internet dos últimos 3 meses.' },
   { chave: 'escolaridade', nome: 'Comprovante de escolaridade', obrigatorio: true, dica: 'Diploma, certificado ou histórico escolar.' },
-  { chave: 'aso', nome: 'ASO – Atestado de Saúde Ocupacional (exame admissional)', obrigatorio: true, dica: 'Feito na Clínica Brasil Central, no centro de Taguatinga. A empresa providencia: se já tiver o ASO, pode anexar.' },
+  { chave: 'aso', nome: 'Exame admissional (ASO)', obrigatorio: true, dica: 'Faça o exame na Clínica Brasil Central, no centro de Taguatinga, e anexe o atestado (ASO – Atestado de Saúde Ocupacional) que a clínica entrega.' },
   { chave: 'foto', nome: 'Foto 3x4', obrigatorio: true, dica: 'Foto do rosto, de frente, com fundo claro.' },
 ]
 

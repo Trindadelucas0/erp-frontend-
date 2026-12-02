@@ -46,18 +46,18 @@ describe('Contratação pelo link (contratado)', () => {
   const anexar = (a: Omit<Admissao, 'id'>) => ({
     ...a,
     documentos: a.documentos.map((d) =>
-      documentoExigido(d.chave, a) && d.chave !== 'aso' ? { ...d, arquivos: [{ id: 'a', nome: 'x.pdf', tipo: 'application/pdf', tamanho: 1, enviadoEm: '' }] } : d
+      documentoExigido(d.chave, a) ? { ...d, arquivos: [{ id: 'a', nome: 'x.pdf', tipo: 'application/pdf', tamanho: 1, enviadoEm: '' }] } : d
     ),
   })
   const comAnexos = anexar(preenchida)
 
-  it('pede RG e CPF separados, título (maior de 18) e senha, mas não o ASO (a empresa providencia)', () => {
+  it('pede RG e CPF separados, título (maior de 18), exame admissional e senha', () => {
     const p = pendenciasDoContratado(preenchida, false)
     expect(p).toContain('Senha de acesso ao sistema')
     expect(p).toContain('Anexo: RG')
     expect(p).toContain('Anexo: CPF')
     expect(p).toContain('Anexo: Título de eleitor')
-    expect(p.some((x) => x.includes('ASO'))).toBe(false)
+    expect(p).toContain('Anexo: Exame admissional (ASO)')
     expect(p.some((x) => x.includes('divórcio') || x.includes('filhos'))).toBe(false)
   })
 
