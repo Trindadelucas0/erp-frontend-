@@ -27,6 +27,8 @@ type Aprovacao = {
   jornadaResumo: string
   salario: number | null
   salarioOrigem: string
+  /** Vale-transporte aprovado pelo RH na contratação. */
+  valeTransporte?: { usa: boolean; custoDia?: number | null; trajeto?: string; motivoAjuste?: string }
   dataAdmissao: string
   empresas: string[]
   observacao: string
@@ -170,6 +172,22 @@ function Conteudo() {
                 <dd>
                   {a.jornada || 'Não definida'}
                   {a.jornadaResumo && <span className="block text-xs text-muted-foreground">{a.jornadaResumo}</span>}
+                </dd>
+                <dt className="text-muted-foreground">Vale-transporte</dt>
+                <dd>
+                  {!a.valeTransporte?.usa ? (
+                    'Não usa'
+                  ) : a.valeTransporte.custoDia != null ? (
+                    <>
+                      <span className="font-medium">{formatarMoeda(a.valeTransporte.custoDia)} por dia</span>
+                      <span className="block text-xs text-muted-foreground">Trajeto aprovado pelo RH: {a.valeTransporte.trajeto}</span>
+                      {a.valeTransporte.motivoAjuste && (
+                        <span className="block text-xs text-muted-foreground">Ajustado pelo RH: {a.valeTransporte.motivoAjuste}</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-destructive">Usa, mas sem trajeto aprovado</span>
+                  )}
                 </dd>
                 <dt className="text-muted-foreground">Data de admissão</dt>
                 <dd>{dataBr(a.dataAdmissao)}</dd>

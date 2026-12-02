@@ -50,7 +50,7 @@ import { montarContratoTrabalho, pendenciasContrato, type DadosContratoTrabalho 
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { limparTrechos, type LinhaTransporte } from '@/lib/rh/vale-transporte'
+import { completarVt, custoDia, descreverTrajeto, limparTrechos, type LinhaTransporte, type ValeTransporteFuncionario } from '@/lib/rh/vale-transporte'
 
 type Resposta = { corpo: unknown; status?: number }
 type AdmissaoBanco = Registro & Admissao & { senhaHash?: string | null }
@@ -422,6 +422,7 @@ async function tratarAprovacoes(
     const jornadas = colecao(banco, 'jornadas')
     const empresas = colecao(banco, 'empresas')
     const admissoes = colecao(banco, 'admissoes')
+    const linhasVt = colecao(banco, 'linhasTransporte') as unknown as LinhaTransporte[]
     return {
       corpo: {
         aprovacoes: pendentes.map((f) => {
@@ -440,6 +441,13 @@ async function tratarAprovacoes(
             ...(() => {
               const s = salarioDoFuncionario(banco, f)
               return { salario: s.salario, salarioOrigem: s.origem }
+            })(),
+            // Vale-transporte aprovado pelo RH na contratação (custo por dia e trajeto).
+            valeTransporte: (() => {
+              if (!f.optaValeTransporte) return { usa: false }
+              const vt = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
+              if (!vt.aprovado?.length) return { usa: true, custoDia: null, trajeto: '', motivoAjuste: '' }
+              return { usa: true, custoDia: custoDia(vt.aprovado, linhasVt), trajeto: descreverTrajeto(vt.aprovado, linhasVt), motivoAjuste: vt.motivoAjuste }
             })(),
             dataAdmissao: f.dataAdmissao,
             empresas: ((f.empresaIds as string[]) ?? []).map((e) => String(empresas.find((x) => x.id === e)?.name ?? e)),

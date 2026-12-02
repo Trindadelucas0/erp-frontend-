@@ -309,15 +309,16 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
             <div className="space-y-2 rounded-md border border-border p-3">
               <p className="text-sm font-semibold">Como você vai de casa para o trabalho e volta</p>
               <p className="text-xs text-muted-foreground">
-                Escolha as linhas que usa (a tarifa já vem da lista da empresa). O RH confere o trajeto e pode indicar uma linha mais barata que faça o mesmo
-                caminho. Informar trajeto falso ou usar o vale para outra coisa é falta grave.
+                Se souber, escolha as linhas que usa (a tarifa já vem da lista da empresa). Não é obrigatório: se não souber agora, o RH define com você. O RH
+                confere o trajeto e pode indicar uma linha mais barata que faça o mesmo caminho. Informar trajeto falso ou usar o vale para outra coisa é falta
+                grave.
               </p>
               {linhasVt === null ? (
                 <p className="text-sm text-muted-foreground">Carregando as linhas...</p>
               ) : (
                 <EditorTrajetoVt
                   prefixo="admissao-vt"
-                  rotulo="Conduções (obrigatório)"
+                  rotulo="Conduções (opcional)"
                   trechos={limparTrechos(dados.vtTrajeto)}
                   linhas={linhasVt}
                   aoMudar={(t) => setDados((d) => ({ ...d, vtTrajeto: t }))}
@@ -325,7 +326,7 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
                 />
               )}
               {linhasVt !== null && !linhasVt.length && (
-                <p className="text-sm text-destructive">A empresa ainda não cadastrou as linhas de ônibus/metrô. Fale com o RH: sem escolher as conduções não dá para enviar com o vale-transporte marcado.</p>
+                <p className="text-sm text-destructive">A empresa ainda não cadastrou as linhas de ônibus/metrô. Pode enviar assim: o RH define o trajeto com você.</p>
               )}
             </div>
           )}

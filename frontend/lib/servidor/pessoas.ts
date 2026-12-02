@@ -207,7 +207,11 @@ export async function tratarPessoas(
 
   // ─── Vale-transporte: linhas e tarifas ─────────────────────────────────────
   if (recurso === 'linhas-transporte') {
-    if (metodo === 'GET') return { corpo: { linhas: linhasTransporte(await lerBanco()) } }
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      // O teto vai junto para a aprovação da contratação avisar quando o trajeto passa dele.
+      return { corpo: { linhas: linhasTransporte(banco), tetoDia: configVt(banco).tetoDia } }
+    }
     const dados = {
       nome: String(corpo.nome ?? '').trim().slice(0, 80),
       tipo: String(corpo.tipo ?? '') as TipoConducao,
@@ -545,6 +549,9 @@ export async function tratarPessoas(
     const senhaDoRh = pedidoAcesso.habilitado ? String(pedidoAcesso.senha ?? '') : ''
     if (pedidoAcesso.habilitado && senhaDoRh.length < 6) return falha('A senha de acesso precisa ter pelo menos 6 caracteres.')
     const observacaoAprovacao = String(corpo.observacaoAprovacao ?? '').trim().slice(0, 1000)
+    // Vale-transporte: o RH aprova o trajeto junto com a contratação.
+    const vtAprovado = limparTrechos(corpo.vtAprovado)
+    const vtMotivo = String(corpo.vtMotivo ?? '').trim().slice(0, 300)
     const resultado = await alterarBanco((banco) => {
       const adm = colecao(banco, 'admissoes').find((a) => a.id === id) as (Registro & Admissao & { senhaHash?: string | null }) | undefined
       if (!adm) {
@@ -571,6 +578,19 @@ export async function tratarPessoas(
       if (pendencias.length) {
         mensagemErro = `Falta: ${pendencias.join(', ')}.`
         return null
+      }
+      const vtDeclarado = limparTrechos(adm.vtTrajeto)
+      if (adm.optaValeTransporte) {
+        const erroVt = validarTrechos(vtAprovado, linhasTransporte(banco), false)
+        if (erroVt) {
+          mensagemErro = `Vale-transporte: ${vtAprovado.length ? erroVt : 'defina o trajeto aprovado (ou desmarque o vale-transporte).'}`
+          return null
+        }
+        // Motivo só quando o contratado declarou um trajeto e o RH aprovou outro.
+        if (vtDeclarado.length && trajetoAjustado(vtDeclarado, vtAprovado) && !vtMotivo) {
+          mensagemErro = 'Vale-transporte: o trajeto aprovado é diferente do declarado pelo contratado. Informe o motivo.'
+          return null
+        }
       }
       const cpf = somenteDigitos(adm.cpf)
       const funcionarios = colecao(banco, 'funcionarios')
@@ -606,16 +626,30 @@ export async function tratarPessoas(
         nacionalidade: adm.nacionalidade || null,
         dependentesIrrf: Number(adm.dependentesIrrf) || 0,
         optaValeTransporte: !!adm.optaValeTransporte,
-        // Trajeto declarado no link de admissão: aguarda a aprovação do RH em Pessoas › Vale-transporte.
-        valeTransporte:
-          adm.optaValeTransporte && limparTrechos(adm.vtTrajeto).length
-            ? {
+        // Trajeto aprovado pelo RH junto com a contratação (o declarado fica registrado para conferência).
+        valeTransporte: adm.optaValeTransporte
+          ? (() => {
+              const por = String(usuario.nome ?? usuario.id)
+              const ajustado = vtDeclarado.length > 0 && trajetoAjustado(vtDeclarado, vtAprovado)
+              const custo = custoDia(vtAprovado, linhasTransporte(banco)).toFixed(2).replace('.', ',')
+              return {
                 ...vtVazio(),
-                declarado: limparTrechos(adm.vtTrajeto),
+                // Sem declaração do contratado, o declarado é o que o RH definiu com ele.
+                declarado: vtDeclarado.length ? vtDeclarado : vtAprovado,
                 declaradoEm: agora,
-                historico: [{ em: agora, por: adm.nome.trim() || 'Contratado', texto: 'Trajeto declarado no link de admissão.' }],
+                aprovado: vtAprovado,
+                aprovadoEm: agora,
+                aprovadoPor: por,
+                motivoAjuste: ajustado ? vtMotivo : '',
+                historico: [
+                  vtDeclarado.length
+                    ? { em: agora, por: adm.nome.trim() || 'Contratado', texto: 'Trajeto declarado no link de admissão.' }
+                    : { em: agora, por, texto: 'O contratado não informou o trajeto; definido pelo RH na contratação.' },
+                  { em: agora, por, texto: `Trajeto aprovado na contratação: R$ ${custo} por dia${ajustado ? ` (ajustado: ${vtMotivo})` : ''}.` },
+                ],
               }
-            : null,
+            })()
+          : null,
         filhosMenores14: Number(adm.filhosMenores14) || 0,
         contatoEmergencia: adm.emergenciaNome
           ? { nome: adm.emergenciaNome, telefone: adm.emergenciaTelefone || '', parentesco: adm.emergenciaParentesco || '' }
@@ -674,6 +708,9 @@ export async function tratarPessoas(
         gravarContasDaPessoa(banco, cpf, [contaSalario, ...atuais.filter((c) => !mesmaConta(c)).map((c) => ({ ...c, principal: false }))])
       }
       adm.status = 'concluida'
+      // Registro do que o RH aprovou de vale-transporte na contratação.
+      adm.vtAprovado = adm.optaValeTransporte ? vtAprovado : null
+      adm.vtMotivoAjuste = adm.optaValeTransporte && vtDeclarado.length && trajetoAjustado(vtDeclarado, vtAprovado) ? vtMotivo : ''
       adm.funcionarioId = funcionario.id
       adm.concluidaEm = agora
       adm.aprovadaPor = String(usuario.nome ?? usuario.id)

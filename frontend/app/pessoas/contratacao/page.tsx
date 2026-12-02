@@ -49,6 +49,8 @@ import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
 import { urlPublicaDoApp } from '@/lib/url-publica'
 import { validarCpf } from '@/lib/documentos'
+import { EditorTrajetoVt } from '@/components/pessoas/editor-trajeto-vt'
+import { acimaDoTeto, custoDia, descreverTrajeto, limparTrechos, trajetoAjustado, validarTrechos, type LinhaTransporte, type TrechoVT } from '@/lib/rh/vale-transporte'
 
 /** O link precisa abrir no celular do contratado: "localhost" só funciona neste computador. */
 function avisoEnderecoLocal(link: string): string {
@@ -95,6 +97,11 @@ function ConteudoContratacao() {
   // Aprovar pede antes a confirmação de cargo, jornada e data de admissão (com o salário do cargo).
   const [confirmandoAprovacao, setConfirmandoAprovacao] = useState(false)
   const [salarioCargo, setSalarioCargo] = useState<{ salario: number | null; origem: string } | null>(null)
+  // Vale-transporte: o RH aprova (ou define) o trajeto junto com a contratação.
+  const [linhasVt, setLinhasVt] = useState<LinhaTransporte[] | null>(null)
+  const [tetoVt, setTetoVt] = useState<number | null>(null)
+  const [vtAprovado, setVtAprovado] = useState<TrechoVT[]>([])
+  const [vtMotivo, setVtMotivo] = useState('')
   const [linkCopiado, setLinkCopiado] = useState(false)
   const formRef = useRef(form)
   formRef.current = form
@@ -205,7 +212,31 @@ function ConteudoContratacao() {
     setErro('')
     setDevolvendo(false)
     setConfirmandoAprovacao(true)
+    // A aprovação do VT começa pelo que o contratado declarou (pode estar vazio).
+    setVtAprovado(limparTrechos(form.vtTrajeto))
+    setVtMotivo('')
+    if (!linhasVt) {
+      clienteHttp
+        .get<{ linhas?: LinhaTransporte[]; tetoDia?: number | null }>('/linhas-transporte')
+        .then(({ data }) => {
+          setLinhasVt(data.linhas ?? [])
+          setTetoVt(data.tetoDia ?? null)
+        })
+        .catch(() => setLinhasVt([]))
+    }
     await carregarSalarioCargo(form.cargoId)
+  }
+
+  const vtDeclarado = limparTrechos(form.vtTrajeto)
+  const vtAjustado = vtDeclarado.length > 0 && trajetoAjustado(vtDeclarado, vtAprovado)
+  /** Erro do VT para aprovar (vazio = ok). */
+  function erroVt(): string {
+    if (!form.optaValeTransporte) return ''
+    if (!vtAprovado.length) return 'Vale-transporte: defina o trajeto aprovado (ou desmarque o vale-transporte na aba Dados pessoais).'
+    const e = validarTrechos(vtAprovado, linhasVt ?? [], false)
+    if (e) return `Vale-transporte: ${e}`
+    if (vtAjustado && !vtMotivo.trim()) return 'Vale-transporte: o trajeto aprovado é diferente do declarado. Informe o motivo.'
+    return ''
   }
 
   async function concluir() {
@@ -213,6 +244,8 @@ function ConteudoContratacao() {
     if (pendencias.length) return setErro(`Para aprovar, falta: ${pendencias.join(', ')}.`)
     if (cpfDuplicado) return setErro(avisoCpf?.texto ?? 'CPF já é funcionário.')
     if (criarAcesso && senhaAcesso.length < 6) return setErro('A senha de acesso precisa ter pelo menos 6 caracteres.')
+    const problemaVt = erroVt()
+    if (problemaVt) return setErro(problemaVt)
     setSalvando(true)
     setErro('')
     try {
@@ -221,6 +254,8 @@ function ConteudoContratacao() {
       await clienteHttp.post(`/admissoes/${id}/concluir`, {
         acesso: { habilitado: criarAcesso, senha: criarAcesso ? senhaAcesso : '' },
         observacaoAprovacao: observacaoAprovacao.trim(),
+        vtAprovado: form.optaValeTransporte ? vtAprovado : [],
+        vtMotivo: vtAjustado ? vtMotivo.trim() : '',
       })
       const pedeAcesso = criarAcesso || !!form.temSenha
       setMensagem(
@@ -501,6 +536,58 @@ function ConteudoContratacao() {
                   )}
                 </p>
               </div>
+              <section aria-labelledby="titulo-confirmar-vt" className="space-y-2 rounded-md border border-border p-3">
+                <h4 id="titulo-confirmar-vt" className="text-sm font-semibold">
+                  Vale-transporte
+                </h4>
+                {!form.optaValeTransporte ? (
+                  <p className="text-sm text-muted-foreground">Não usa: o contratado não pediu vale-transporte.</p>
+                ) : linhasVt === null ? (
+                  <p className="text-sm text-muted-foreground">Carregando as linhas...</p>
+                ) : (
+                  <>
+                    <p className="text-sm">
+                      {vtDeclarado.length ? (
+                        <>
+                          Declarado pelo contratado: <strong>{descreverTrajeto(vtDeclarado, linhasVt)}</strong> — {formatarMoeda(custoDia(vtDeclarado, linhasVt))} por dia.
+                        </>
+                      ) : (
+                        <span className="text-destructive">O contratado não informou o trajeto: defina abaixo (combine com ele).</span>
+                      )}
+                    </p>
+                    <EditorTrajetoVt
+                      prefixo="contratacao-vt"
+                      rotulo="Trajeto aprovado (é o que vale no contracheque; troque por linhas mais baratas, se houver)"
+                      trechos={vtAprovado}
+                      linhas={linhasVt}
+                      aoMudar={setVtAprovado}
+                      soAtivas={false}
+                    />
+                    {acimaDoTeto(custoDia(vtAprovado, linhasVt), { tetoDia: tetoVt }) && (
+                      <Aviso tipo="alerta">
+                        {formatarMoeda(custoDia(vtAprovado, linhasVt))} por dia, acima do teto de {formatarMoeda(tetoVt ?? 0)}: confira se há linha mais barata.
+                      </Aviso>
+                    )}
+                    {vtAjustado && (
+                      <>
+                        <p className="text-sm">
+                          {custoDia(vtAprovado, linhasVt) < custoDia(vtDeclarado, linhasVt)
+                            ? `Economia de ${formatarMoeda(custoDia(vtDeclarado, linhasVt) - custoDia(vtAprovado, linhasVt))} por dia em relação ao declarado.`
+                            : 'O aprovado é diferente do declarado.'}
+                        </p>
+                        <AreaTexto
+                          rotulo="Motivo do ajuste (obrigatório)"
+                          name="contratacao-vt-motivo"
+                          valor={vtMotivo}
+                          placeholder="Ex.: linha 0.112 faz o mesmo trajeto e é mais barata"
+                          aoMudar={(v) => setVtMotivo(v.slice(0, 300))}
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+              {erroVt() && confirmandoAprovacao && form.optaValeTransporte && linhasVt !== null && <p className="text-sm text-destructive">{erroVt()}</p>}
               <div className="flex flex-wrap gap-2">
                 <BotaoPrimario type="button" name="confirmar-aprovacao" onClick={() => void concluir()} disabled={salvando || !form.cargoId || !form.jornadaId || !form.dataAdmissao}>
                   {salvando ? 'Aprovando...' : 'Confirmar e aprovar'}
