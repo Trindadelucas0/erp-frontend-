@@ -142,6 +142,8 @@ type FormCliente = {
   codigoIbge: string
   indicadorIe: string
   observacoes: string
+  /** "Calcula comissão sobre este cliente?" — não: as vendas para ele não pagam comissão. */
+  calculaComissao: boolean
   // Arrays dinâmicos (2B)
   contatos: ContatoForm[]
   enderecos: EnderecoForm[]
@@ -190,6 +192,7 @@ const FORM_VAZIO: FormCliente = {
   codigoIbge: '',
   indicadorIe: '9',
   observacoes: '',
+  calculaComissao: true,
   contatos: [],
   enderecos: [],
 }
@@ -240,6 +243,8 @@ function clienteParaForm(c: Cliente): FormCliente {
     codigoIbge: c.codigoIbge || '',
     indicadorIe: c.indicadorIe || '9',
     observacoes: c.observacoes || '',
+    // Sem a marcação (clientes antigos): calcula comissão.
+    calculaComissao: c.calculaComissao !== false,
     // Arrays dinâmicos — montados a partir dos dados da API quando disponíveis
     contatos: Array.isArray((c as any).contatos)
       ? (c as any).contatos.map((ct: any) => ({
@@ -1047,6 +1052,7 @@ function ConteudoDaPaginaDeClientes() {
       codigoIbge: form.codigoIbge || undefined,
       indicadorIe: form.indicadorIe || '9',
       observacoes: form.observacoes || undefined,
+      calculaComissao: form.calculaComissao,
     }
 
     // Se há contatos/endereços dinâmicos, enviá-los; senão, campos achatados como fallback
@@ -1704,9 +1710,30 @@ function ConteudoDaPaginaDeClientes() {
                 </button>
               )}
 
+              <div className="flex items-start gap-2 rounded-md border border-border p-3">
+                <input
+                  id="cliente-calcula-comissao"
+                  name="calculaComissao"
+                  type="checkbox"
+                  checked={form.calculaComissao}
+                  onChange={(e) => set('calculaComissao', e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
+                />
+                <label htmlFor="cliente-calcula-comissao" className="cursor-pointer text-sm">
+                  <span className="font-medium">Calcula comissão sobre este cliente?</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {form.calculaComissao
+                      ? 'Sim: as vendas para este cliente pagam comissão pelas regras de Pessoas › Salários.'
+                      : 'Não: as vendas para este cliente não pagam comissão a nenhum vendedor.'}
+                  </span>
+                </label>
+              </div>
+
               <div className="space-y-1">
-                <label className="text-sm font-semibold leading-none">Observações</label>
+                <label htmlFor="cliente-observacoes" className="text-sm font-semibold leading-none">Observações</label>
                 <textarea
+                  id="cliente-observacoes"
+                  name="observacoes"
                   className={cn(classesCampoBase, 'min-h-[80px] resize-y py-2')}
                   value={form.observacoes}
                   onChange={(e) => set('observacoes', e.target.value)}
