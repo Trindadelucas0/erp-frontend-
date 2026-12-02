@@ -20,6 +20,15 @@ type Props = {
   disabled?: boolean
   mensagemDeErro?: string
   rotulo?: string
+  /** name do campo (fica no botão e no campo de busca). */
+  nome?: string
+  /** Mostra "(obrigatório)" no rótulo. */
+  obrigatorio?: boolean
+  /**
+   * De onde vem a lista. Padrão: /integracoes/bancos (precisa de login).
+   * Páginas sem login (ex.: link do contratado) passam a própria busca.
+   */
+  carregarLista?: () => Promise<BancoBrasilApi[]>
 }
 
 const LIMITE_DROPDOWN = 80
@@ -30,6 +39,9 @@ export function ComboboxBanco({
   disabled,
   mensagemDeErro,
   rotulo = 'Banco',
+  nome = 'banco',
+  obrigatorio,
+  carregarLista,
 }: Props) {
   const [aberto, setAberto] = useState(false)
   const [busca, setBusca] = useState('')
@@ -51,15 +63,15 @@ export function ComboboxBanco({
   const carregarBancos = useCallback(async () => {
     setCarregando(true)
     try {
-      const lista = await listarBancos()
+      const lista = await (carregarLista ?? listarBancos)()
       setBancos(lista)
       setErro('')
     } catch {
-      setErro('Não foi possível carregar os bancos')
+      setErro('Não foi possível carregar os bancos. Clique para tentar de novo.')
     } finally {
       setCarregando(false)
     }
-  }, [])
+  }, [carregarLista])
 
   const filtrados = busca.trim()
     ? bancos
@@ -108,12 +120,16 @@ export function ComboboxBanco({
 
   return (
     <div className="space-y-1.5" ref={containerRef}>
-      <Label htmlFor={`banco-combobox-${instanciaId}`}>{rotulo}</Label>
+      <Label htmlFor={`banco-combobox-${instanciaId}`}>
+        {rotulo}
+        {obrigatorio && <span className="text-destructive"> (obrigatório)</span>}
+      </Label>
       <div className="relative" {...zonaHover}>
         {aberto ? (
           <input
             ref={inputRef}
             id={`banco-combobox-${instanciaId}`}
+            name={`${nome}-busca`}
             autoFocus
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
@@ -128,6 +144,7 @@ export function ComboboxBanco({
         ) : (
           <button
             id={`banco-combobox-${instanciaId}`}
+            name={nome}
             type="button"
             disabled={disabled || carregando}
             onClick={abrir}

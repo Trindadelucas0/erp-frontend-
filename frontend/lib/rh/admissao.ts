@@ -35,7 +35,7 @@ export const DIAS_VALIDADE_LINK = 15
  * Quando o documento é exigido:
  *   maior18     → só a partir de 18 anos (título de eleitor)
  *   divorciado  → só se o estado civil for divorciado(a)
- *   filhos      → só se tiver filhos com menos de 14 anos
+ *   filhos      → só se tiver filhos com menos de 14 anos (certidão, escolaridade e vacinação deles)
  *   dependentes → se tiver filhos menores de 14 ou dependentes para o IR
  */
 export type CondicaoDocumento = 'maior18' | 'divorciado' | 'filhos' | 'dependentes'
@@ -58,8 +58,8 @@ export const DOCUMENTOS_ADMISSAO: readonly DefinicaoDocumento[] = [
   { chave: 'divorcio', nome: 'Certidão de divórcio', obrigatorio: false, condicao: 'divorciado', dica: 'Só para quem é divorciado(a).' },
   { chave: 'certidao_filhos', nome: 'Certidão de nascimento dos filhos', obrigatorio: false, condicao: 'filhos', dica: 'Dos filhos com menos de 14 anos.' },
   { chave: 'cpf_dependentes', nome: 'CPF dos dependentes', obrigatorio: false, condicao: 'dependentes', dica: 'Dos filhos e de quem for dependente no Imposto de Renda.' },
-  { chave: 'escolaridade_filhos', nome: 'Comprovante de escolaridade dos filhos (salário-família)', obrigatorio: false, dica: 'Declaração de matrícula ou frequência dos filhos de 7 a 14 anos.' },
-  { chave: 'vacinacao_filhos', nome: 'Cartão de vacinação dos filhos', obrigatorio: false, dica: 'Dos filhos até 7 anos (salário-família).' },
+  { chave: 'escolaridade_filhos', nome: 'Comprovante de escolaridade dos filhos (salário-família)', obrigatorio: false, condicao: 'filhos', dica: 'Declaração de matrícula ou frequência escolar dos filhos com menos de 14 anos.' },
+  { chave: 'vacinacao_filhos', nome: 'Cartão de vacinação dos filhos', obrigatorio: false, condicao: 'filhos', dica: 'Dos filhos com menos de 14 anos (salário-família).' },
   { chave: 'residencia', nome: 'Comprovante de residência atualizado', obrigatorio: true, dica: 'Conta de água, luz, telefone ou internet dos últimos 3 meses.' },
   { chave: 'escolaridade', nome: 'Comprovante de escolaridade', obrigatorio: true, dica: 'Diploma, certificado ou histórico escolar.' },
   { chave: 'aso', nome: 'ASO – Atestado de Saúde Ocupacional (exame admissional)', obrigatorio: true, dica: 'Feito na Clínica Brasil Central, no centro de Taguatinga. A empresa providencia: se já tiver o ASO, pode anexar.' },

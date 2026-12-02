@@ -88,14 +88,19 @@ describe('Contratação pelo link (contratado)', () => {
     expect(documentoExigido('cpf_dependentes', { filhosMenores14: 0, dependentesIrrf: 0 })).toBe(false)
     expect(documentoExigido('titulo', { dataNascimento: '2009-06-01', dataAdmissao: '2026-12-10' })).toBe(false)
     expect(documentoExigido('titulo', { dataNascimento: '2008-06-01', dataAdmissao: '2026-12-10' })).toBe(true)
-    // Opcionais e documentos que saíram da lista.
-    expect(documentoExigido('vacinacao_filhos', { filhosMenores14: 3 })).toBe(false)
+    // Escolaridade e vacinação dos filhos: obrigatórias só com filhos menores de 14.
+    expect(documentoExigido('vacinacao_filhos', { filhosMenores14: 3 })).toBe(true)
+    expect(documentoExigido('escolaridade_filhos', { filhosMenores14: 1 })).toBe(true)
+    expect(documentoExigido('vacinacao_filhos', { filhosMenores14: 0 })).toBe(false)
+    // Documento que saiu da lista.
     expect(documentoExigido('reservista', {})).toBe(false)
     const comFilhos = { ...comAnexos, estadoCivil: 'divorciado', filhosMenores14: 1 }
     expect(pendenciasDoContratado(comFilhos, true)).toEqual([
       'Anexo: Certidão de divórcio',
       'Anexo: Certidão de nascimento dos filhos',
       'Anexo: CPF dos dependentes',
+      'Anexo: Comprovante de escolaridade dos filhos (salário-família)',
+      'Anexo: Cartão de vacinação dos filhos',
     ])
   })
 

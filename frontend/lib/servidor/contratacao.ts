@@ -3,6 +3,7 @@
  *
  *   Com login (tela Contratação):
  *     POST /admissoes/gerar-link             → { cpf, cargoId, ... } cria a admissão e o link
+ *     POST /admissoes                        → recusado: toda admissão começa pelo link
  *     POST /admissoes/:id/novo-link          → gera outro link (o anterior deixa de valer)
  *     POST /admissoes/:id/devolver           → { motivo } volta para o contratado corrigir
  *     GET  /admissoes/:id/arquivos/:arquivo  → arquivo anexado (base64)
@@ -13,6 +14,7 @@
  *     POST /aprovacoes-pendentes/:id/recusar → { motivo } mantém sem acesso
  *   Sem login (página do contratado, /admissao/<token>), sempre com o CPF no cabeçalho x-cpf:
  *     GET    /portal-contratado/:token
+ *     GET    /portal-contratado/:token/bancos          → lista de bancos (campo "Banco")
  *     PUT    /portal-contratado/:token                 → dados pessoais
  *     POST   /portal-contratado/:token/documentos      → { chave, nome, tipo, base64 }
  *     DELETE /portal-contratado/:token/documentos/:id
@@ -40,6 +42,7 @@ import {
   type DocumentoAdmissao,
 } from '@/lib/rh/admissao'
 import { validarCpf } from '@/lib/documentos'
+import { tratarIntegracoes } from '@/lib/servidor/integracoes'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -144,6 +147,9 @@ export async function tratarContratacao(
     if (!criada) return falha(erro, 409)
     return { corpo: { admissao: semSegredos(criada), token: criada.linkToken }, status: 201 }
   }
+
+  // Toda admissão começa pelo link do contratado: não se cria admissão só pelo RH.
+  if (!id && metodo === 'POST') return falha('A admissão começa pelo link do contratado: use “Gerar link para o contratado”.', 409)
 
   if (id && acao === 'novo-link' && metodo === 'POST') {
     const r = await alterarAdmissao(id, (adm) => {
@@ -370,6 +376,10 @@ export async function tratarPortalContratado(metodo: string, segmentos: string[]
   tentativasCpf.delete(token)
 
   if (metodo === 'GET' && !acao) return { corpo: dadosParaContratado(banco, adm) }
+  // Lista de bancos para o campo "Banco" (a mesma do cadastro de fornecedores, sem precisar de login).
+  if (metodo === 'GET' && acao === 'bancos') {
+    return (await tratarIntegracoes('GET', ['integracoes', 'bancos'])) ?? falha('Não foi possível carregar a lista de bancos agora.', 502)
+  }
 
   if (adm.status !== 'aguardando_contratado') return falha('Seus dados já foram enviados e estão em conferência pelo RH.', 409)
 

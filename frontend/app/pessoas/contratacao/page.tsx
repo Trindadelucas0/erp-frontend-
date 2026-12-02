@@ -6,7 +6,7 @@
  * Fluxo principal: o RH gera um link (CPF + cargo) → o contratado preenche os dados,
  * anexa os documentos e cria a senha → o RH confere e aprova (ou devolve com motivo)
  * → o funcionário é cadastrado e o acesso vai para "Aprovações pendentes", onde o
- * Administrador libera. Também dá para fazer a admissão toda pelo RH ("Admissão manual").
+ * Administrador libera. Toda admissão começa pelo link: não há admissão feita só pelo RH.
  * O CPF segue o cadastro compartilhado: se a pessoa já existe, os dados são reaproveitados.
  */
 import { FormEvent, useMemo, useRef, useState } from 'react'
@@ -18,6 +18,7 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
+import { ComboboxBanco } from '@/components/ui/combobox-banco'
 import { Modal } from '@/components/ui/modal'
 import { clienteHttp } from '@/services/api'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
@@ -157,13 +158,10 @@ function ConteudoContratacao() {
 
   async function salvarRascunho(): Promise<string | null> {
     const corpo = paraCorpo(form)
-    if (idEdicao) {
-      await clienteHttp.put(`/admissoes/${idEdicao}`, corpo)
-      return idEdicao
-    }
-    const { data } = await clienteHttp.post<{ id: string }>('/admissoes', corpo)
-    setIdEdicao(data.id)
-    return data.id
+    // Toda admissão nasce do link do contratado, então aqui sempre é edição.
+    if (!idEdicao) throw new Error('Gere o link para o contratado para começar a admissão.')
+    await clienteHttp.put(`/admissoes/${idEdicao}`, corpo)
+    return idEdicao
   }
 
   async function salvar(e?: FormEvent) {
@@ -295,9 +293,6 @@ function ConteudoContratacao() {
         descricao="Gere o link para o contratado preencher os dados e anexar os documentos. Depois confira e aprove: o funcionário é cadastrado e o acesso vai para o Administrador liberar."
         acoes={
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" name="admissao-manual" onClick={() => abrir()}>
-              + Admissão manual
-            </Button>
             <BotaoPrimario type="button" name="gerar-link-contratado" onClick={() => setGerandoLink(true)}>
               + Gerar link para o contratado
             </BotaoPrimario>
@@ -506,8 +501,8 @@ function ConteudoContratacao() {
                 <fieldset className="space-y-2 rounded-md border border-border p-3">
                   <legend className="px-1 text-sm font-semibold">Conta para o salário</legend>
                   <p className="text-xs text-muted-foreground">Ao aprovar, a conta e o PIX vão para o cadastro de contas da pessoa (o mesmo de cliente e fornecedor).</p>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <InputPadrao rotulo="Banco" name="banco" value={form.banco ?? ''} onChange={(e) => set('banco', e.target.value)} />
+                  <div className="grid gap-3 sm:grid-cols-3 sm:items-end">
+                    <ComboboxBanco valor={form.banco ?? ''} aoMudar={(v) => set('banco', v)} disabled={travado || salvando || comContratado} />
                     <InputPadrao rotulo="Agência" name="agencia" value={form.agencia ?? ''} onChange={(e) => set('agencia', e.target.value)} />
                     <div className="grid grid-cols-[1fr_5rem] gap-2">
                       <InputPadrao rotulo="Conta" name="conta" value={form.conta ?? ''} onChange={(e) => set('conta', e.target.value)} />
