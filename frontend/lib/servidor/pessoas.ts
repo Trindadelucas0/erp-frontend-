@@ -3,6 +3,7 @@
  * O CRUD simples (jornadas, cargos, regras, ponto, férias...) fica no genérico.
  *
  *   GET|PUT /configuracoes-rh            → salário mínimo, tabela do INSS
+ *   GET|PUT /feriados/:ano               → calendário de feriados (trabalha/folga e feriados locais)
  *   GET      /meu-ponto                  → marcações de hoje (o ponto é registrado só no terminal de ponto)
  *   POST    /registros-ponto/ajustar     → gestor inclui/desconsidera marcações ou abona, com motivo
  *   POST    /admissoes/:id/concluir      → valida e cria o funcionário
@@ -23,6 +24,7 @@ import {
   type RegraSalario,
 } from '@/lib/rh/folha'
 import { JORNADA_VAZIA, validarJornada, type Jornada } from '@/lib/rh/jornadas'
+import { datasDeFolga, feriadosDoAno, validarFeriadoLocal, type CalendarioAno, type DecisaoFeriado } from '@/lib/rh/feriados'
 import {
   TIPOS_ABONO,
   apurarMes,
@@ -57,6 +59,17 @@ export function configFolha(banco: Banco): ConfigFolha {
   return completarConfigFolha(banco.configFolha as Partial<ConfigFolha> | undefined)
 }
 
+function calendarioDoAno(banco: Banco, ano: number): CalendarioAno {
+  const salvo = ((banco.calendarioFeriados ?? {}) as Record<string, CalendarioAno>)[String(ano)]
+  return { decisoes: salvo?.decisoes ?? {}, locais: salvo?.locais ?? [] }
+}
+
+/** Feriados de folga da competência (AAAA-MM), para o ponto e o VA/VT. */
+export function feriadosFolgaDoMes(banco: Banco, competencia: string): string[] {
+  const ano = Number(competencia.slice(0, 4))
+  return datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))).filter((d) => d.startsWith(competencia))
+}
+
 function somenteDigitos(v: unknown) {
   return String(v ?? '').replace(/\D/g, '')
 }
@@ -69,6 +82,38 @@ export async function tratarPessoas(
   ehAdmin: boolean
 ): Promise<Resposta | null> {
   const [recurso, id, acao] = segmentos
+
+  // Calendário de feriados do ano: decisões (trabalha/folga) e feriados estaduais/municipais.
+  if (recurso === 'feriados' && id && !acao) {
+    const ano = Number(id)
+    if (!Number.isInteger(ano) || ano < 2000 || ano > 2100) return falha('Ano inválido.')
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      const cal = calendarioDoAno(banco, ano)
+      return { corpo: { ano, feriados: feriadosDoAno(ano, cal), calendario: cal } }
+    }
+    if (metodo === 'PUT') {
+      const decisoes: Record<string, DecisaoFeriado> = {}
+      for (const [data, d] of Object.entries((corpo.decisoes ?? {}) as Record<string, unknown>)) {
+        if (data.startsWith(`${ano}-`) && (d === 'folga' || d === 'trabalha')) decisoes[data] = d
+      }
+      const locais: CalendarioAno['locais'] = []
+      for (const f of Array.isArray(corpo.locais) ? (corpo.locais as Record<string, unknown>[]) : []) {
+        const local = { data: String(f.data ?? ''), nome: String(f.nome ?? '').trim().slice(0, 80), tipo: f.tipo === 'municipal' ? ('municipal' as const) : ('estadual' as const) }
+        const erro = validarFeriadoLocal(local, ano)
+        if (erro) return falha(`${local.nome || 'Feriado local'}: ${erro}`)
+        locais.push(local)
+      }
+      const cal: CalendarioAno = { decisoes, locais }
+      await alterarBanco((banco) => {
+        const todos = (banco.calendarioFeriados ?? {}) as Record<string, CalendarioAno>
+        todos[String(ano)] = cal
+        banco.calendarioFeriados = todos
+      })
+      return { corpo: { ano, feriados: feriadosDoAno(ano, cal), calendario: cal, ok: true } }
+    }
+    return null
+  }
 
   if (recurso === 'configuracoes-rh') {
     if (metodo === 'GET') {
@@ -365,7 +410,7 @@ export async function tratarPessoas(
                 .filter((r) => r.funcionarioId === f.id && String(r.data).startsWith(competencia))
                 .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [], abono: (r.abono as RegistroPonto['abono']) ?? null })),
               jornada,
-              { hoje, admissao, desligamento }
+              { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia) }
             )
           : null
         const anterior = rascunhosAnteriores.get(f.id)

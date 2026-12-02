@@ -11,7 +11,7 @@
  * periculosidade de 30% do salário (art. 193); INSS progressivo; IRRF com dependentes,
  * desconto simplificado e o redutor da Lei 15.270/2025; vale-transporte até 6% do
  * salário (Lei 7.418/1985); FGTS de 8% (só informativo: é encargo da empresa).
- * Feriados não entram no DSR (o sistema ainda não tem calendário de feriados).
+ * Feriados (Pessoas › Feriados) entram no ponto e no VA/VT, mas ainda não no cálculo do DSR.
  */
 import { domingosDaCompetencia, type ApuracaoMes } from './ponto'
 
@@ -332,6 +332,20 @@ export function diasDeContratoNoMes(competencia: string, admissao?: string | nul
   return dias >= total ? 30 : Math.min(30, dias)
 }
 
+/** Dias de VA/VT no mês: dias úteis (sem os feriados de folga) − faltas + dias trabalhados em folga. */
+export function diasDeBeneficio(a: Pick<ApuracaoMes, 'diasUteis' | 'faltas' | 'diasTrabalhoEmFolga'>): number {
+  return Math.max(0, (a.diasUteis ?? 0) - (a.faltas ?? 0) + (a.diasTrabalhoEmFolga ?? 0))
+}
+
+/** Texto da referência no contracheque, ex.: "20 dias (21 úteis − 1 falta; 1 feriado no mês)". */
+export function referenciaDiasBeneficio(a: Pick<ApuracaoMes, 'diasUteis' | 'faltas' | 'diasTrabalhoEmFolga' | 'feriadosNoMes'>): string {
+  const partes = [`${a.diasUteis} úteis`]
+  if (a.faltas) partes.push(`− ${a.faltas} falta${a.faltas > 1 ? 's' : ''}`)
+  if (a.diasTrabalhoEmFolga) partes.push(`+ ${a.diasTrabalhoEmFolga} em folga`)
+  const feriados = a.feriadosNoMes ? `; ${a.feriadosNoMes} feriado${a.feriadosNoMes > 1 ? 's' : ''} no mês` : ''
+  return `${diasDeBeneficio(a)} dias (${partes.join(' ')}${feriados})`
+}
+
 export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque, 'id' | 'status' | 'geradoEm'> {
   const avisos: string[] = []
   const proventos: LinhaContracheque[] = []
@@ -476,12 +490,16 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     })
   }
 
+  // VA e VT pelo calendário: dias úteis do mês (escala menos feriados de folga) − faltas + dias trabalhados em folga.
+  const diasBeneficio = apuracao ? diasDeBeneficio(apuracao) : 0
+  const refDias = apuracao ? referenciaDiasBeneficio(apuracao) : ''
+
   // Vale-transporte: a empresa paga o que passar de 6% do salário base.
   if (e.funcionario.optaValeTransporte && regra?.valeTransporteDia && apuracao) {
-    const custo = apuracao.diasTrabalhados * regra.valeTransporteDia
+    const custo = diasBeneficio * regra.valeTransporteDia
     const desconto = arredondar(Math.min(custo, (salarioMes * config.percentualValeTransporte) / 100))
     if (desconto > 0) {
-      descontos.push({ codigo: '120', descricao: `Vale-transporte (até ${config.percentualValeTransporte}%)`, referencia: `${apuracao.diasTrabalhados} dias`, valor: desconto })
+      descontos.push({ codigo: '120', descricao: `Vale-transporte (até ${config.percentualValeTransporte}%)`, referencia: refDias, valor: desconto })
     }
   }
 
@@ -491,12 +509,12 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
   }
 
   // V.A. não integra a base do INSS (benefício), entra depois do cálculo.
-  if (regra?.valeAlimentacaoDia && apuracao) {
+  if (regra?.valeAlimentacaoDia && apuracao && diasBeneficio > 0) {
     proventos.push({
       codigo: '040',
       descricao: 'Vale-alimentação',
-      referencia: `${apuracao.diasTrabalhados} dias × ${formatarMoeda(regra.valeAlimentacaoDia)}`,
-      valor: arredondar(apuracao.diasTrabalhados * regra.valeAlimentacaoDia),
+      referencia: `${refDias} × ${formatarMoeda(regra.valeAlimentacaoDia)}`,
+      valor: arredondar(diasBeneficio * regra.valeAlimentacaoDia),
     })
   }
 

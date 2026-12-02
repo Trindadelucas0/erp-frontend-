@@ -60,7 +60,7 @@ export function faltasNoPeriodo(
   jornada: Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'> | null,
   inicio: string,
   fim: string,
-  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null }
+  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; feriadosFolga?: readonly string[] }
 ): number {
   if (!jornada) return 0
   let faltas = 0

@@ -22,6 +22,7 @@ import {
   nomeCompetencia,
   useColecao,
 } from '@/components/pessoas/comum'
+import { useFeriados } from '@/components/pessoas/use-feriados'
 import { avaliarFuncionario, faixaDeNota, type Cargo, type LancamentoDesempenho, type MetricaCargo } from '@/lib/rh/desempenho'
 import { apurarMes, type RegistroPonto } from '@/lib/rh/ponto'
 import type { Jornada } from '@/lib/rh/jornadas'
@@ -125,6 +126,7 @@ function ConteudoDesempenho() {
   const registros = useColecao<RegistroPonto>('/registros-ponto', 'registros')
   const lancamentos = useColecao<LancamentoDesempenho>(`/desempenho-lancamentos?competencia=${competencia}`, 'lancamentos')
   const hoje = hojeIsoLocal()
+  const { folgaNoMes } = useFeriados(competencia)
 
   const avaliacoes = useMemo(() => {
     return funcionarios.itens
@@ -138,12 +140,13 @@ function ConteudoDesempenho() {
               hoje,
               admissao: f.dataAdmissao,
               desligamento: f.dataDesligamento,
+              feriadosFolga: folgaNoMes,
             })
           : null
         const doFuncionario = lancamentos.itens.filter((l) => l.funcionarioId === f.id)
         return { f, cargo, ...avaliarFuncionario(cargo, apuracao, doFuncionario), lancamentos: doFuncionario, semJornada: !jornada }
       })
-  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, lancamentos.itens, competencia, cargoFiltro, hoje])
+  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, lancamentos.itens, competencia, cargoFiltro, hoje, folgaNoMes])
 
   const comNota = avaliacoes.filter((a) => a.nota != null)
   const media = comNota.length ? Math.round((comNota.reduce((s, a) => s + (a.nota ?? 0), 0) / comNota.length) * 10) / 10 : null

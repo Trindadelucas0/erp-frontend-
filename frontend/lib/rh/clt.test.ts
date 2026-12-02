@@ -211,6 +211,22 @@ describe('jornada (CLT)', () => {
     // As faltas (qua a sex sem marcação) continuam faltas.
     expect(banco.faltas).toBe(hora.faltas)
   })
+
+  it('feriado de folga: não é falta, não é dia útil (VA/VT) e trabalhar nele é extra a 100%', () => {
+    // Novembro/2026: 21 dias úteis de seg a sex; dia 2 (Finados) e 20 (Consciência Negra) caem em segunda e sexta.
+    const opcoes = { hoje: '2026-11-30', admissao: '2026-11-01', feriadosFolga: ['2026-11-02', '2026-11-20'] }
+    const registros = [{ data: '2026-11-20', batidas: ['08:00', '12:00'] }]
+    const m = apurarMes('2026-11', registros, jornada, opcoes)
+    const dia2 = m.dias.find((d) => d.data === '2026-11-02')!
+    expect(dia2).toMatchObject({ feriado: true, previsto: 0, falta: false })
+    expect(m.diasUteis).toBe(19)
+    expect(m.feriadosNoMes).toBe(2)
+    expect(m.extras100).toBe(240)
+    expect(m.diasTrabalhoEmFolga).toBe(1)
+    const sem = apurarMes('2026-11', registros, jornada, { ...opcoes, feriadosFolga: [] })
+    expect(sem.diasUteis).toBe(21)
+    expect(sem.dias.find((d) => d.data === '2026-11-02')!.falta).toBe(true)
+  })
   it('avisa trabalho noturno', () => {
     const noturna = { ...jornada, periodos: [
       { tipo: 'trabalho' as const, nome: '', inicio: '18:00', fim: '22:00' },
@@ -241,7 +257,7 @@ describe('folha (CLT)', () => {
     const apuracao = {
       dias: [], previsto: 0, trabalhado: 0, saldo: 0, extras: 0, extras100: 0, debito: 0, faltas: 0,
       semanasComFalta: 0, abonos: 0, noturno: 105, diasTrabalhados: 20, diasComAtraso: 0, incompletos: 0, diasComAlerta: 0,
-      bancoHoras: 0, compensacao: 'hora_extra',
+      bancoHoras: 0, compensacao: 'hora_extra', diasUteis: 20, feriadosNoMes: 0, diasTrabalhoEmFolga: 0,
     } satisfies ApuracaoMes
     const cc = calcularContracheque({
       competencia: '2026-11',

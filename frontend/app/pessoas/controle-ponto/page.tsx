@@ -47,6 +47,7 @@ import {
 } from '@/lib/rh/ponto'
 import type { Funcionario } from '@/lib/funcionarios'
 import { PainelPortaria671 } from '@/components/pessoas/painel-portaria-671'
+import { useFeriados } from '@/components/pessoas/use-feriados'
 
 type Variante = 'ativo' | 'inativo' | 'pendente' | 'reprovado' | 'sucesso' | 'info'
 
@@ -62,8 +63,8 @@ function situacaoDoDia(d: ApuracaoDia, hoje: string, tolerancia: number): { rotu
   if (d.abonado) return { rotulo: 'Abonado', variante: 'sucesso' }
   if (d.falta) return { rotulo: 'Falta', variante: 'reprovado' }
   if (d.incompleto) return { rotulo: 'Marcação faltando', variante: 'pendente' }
-  if (d.previsto === 0 && !d.batidas.length) return { rotulo: 'Folga', variante: 'inativo' }
-  if (d.trabalhoEmFolga) return { rotulo: `Trabalho na folga (100%) ${formatarMinutos(d.saldo)}`, variante: 'info' }
+  if (d.previsto === 0 && !d.batidas.length) return { rotulo: d.feriado ? 'Feriado (folga)' : 'Folga', variante: 'inativo' }
+  if (d.trabalhoEmFolga) return { rotulo: `Trabalho ${d.feriado ? 'no feriado' : 'na folga'} (100%) ${formatarMinutos(d.saldo)}`, variante: 'info' }
   if (d.atraso > 0) return { rotulo: `Atraso ${d.atraso} min`, variante: 'pendente' }
   if (d.saldo < -tolerancia) return { rotulo: `Faltaram ${formatarMinutos(-d.saldo)}`, variante: 'pendente' }
   if (d.saldo > tolerancia) return { rotulo: `Extra ${formatarMinutos(d.saldo)}`, variante: 'info' }
@@ -102,6 +103,7 @@ function ConteudoPonto() {
   const [erroEdicao, setErroEdicao] = useState('')
 
   const hoje = hojeIsoLocal()
+  const feriadosDoMes = useFeriados(competencia)
   const ativos = useMemo(
     () =>
       funcionarios.itens
@@ -127,11 +129,12 @@ function ConteudoPonto() {
           admissao: f.dataAdmissao,
           desligamento: f.dataDesligamento,
           ultimaSaidaMesAnterior: anteriores.length % 2 === 0 ? anteriores[anteriores.length - 1] ?? null : null,
+          feriadosFolga: feriadosDoMes.folgaNoMes,
         })
         return [f.id, { jornada, apuracao, registrosDoMes: doMes }] as const
       })
     )
-  }, [ativos, jornadas.itens, registros.itens, competencia, hoje])
+  }, [ativos, jornadas.itens, registros.itens, competencia, hoje, feriadosDoMes.folgaNoMes])
 
   const pendencias: Pendencia[] = useMemo(() => {
     const lista: Pendencia[] = []

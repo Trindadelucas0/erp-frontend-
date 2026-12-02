@@ -4,6 +4,7 @@ import {
   Briefcase,
   Calculator,
   CalendarClock,
+  CalendarDays,
   FilePen,
   Clock,
   Plane,
@@ -117,6 +118,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
     rotulo: 'Pessoas',
     chaves: [
       'jornadas',
+      'feriados',
       'cargos',
       'controle-ponto',
       'contratacao',
@@ -173,6 +175,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'movimentacoes-financeiras': ScrollText,
   'extratos-bancarios': FileText,
   jornadas: CalendarClock,
+  feriados: CalendarDays,
   cargos: Briefcase,
   'controle-ponto': Clock,
   contratacao: UserPlus,

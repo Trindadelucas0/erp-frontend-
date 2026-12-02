@@ -32,6 +32,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/notas-fiscais/manual': 'Gerar nota manual',
   '/notas-fiscais/apuracao': 'Apuração de impostos',
   '/pessoas/jornadas': 'Jornadas',
+  '/pessoas/feriados': 'Feriados',
   '/pessoas/cargos': 'Cargos',
   '/pessoas/controle-ponto': 'Controle de ponto',
   '/pessoas/contratacao': 'Contratação',

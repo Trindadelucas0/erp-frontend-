@@ -62,8 +62,10 @@ export type ApuracaoDia = {
   foraDoContrato: boolean
   /** Falta ou atraso justificado (não desconta). */
   abonado: boolean
-  /** Dia de folga da jornada com trabalho: as horas são extras a 100%. */
+  /** Dia de folga da jornada (ou feriado de folga) com trabalho: as horas são extras a 100%. */
   trabalhoEmFolga: boolean
+  /** Feriado em que a empresa não trabalha (calendário de feriados): não é dia previsto. */
+  feriado: boolean
   /** Minutos de relógio trabalhados entre 22h e 5h. */
   noturno: number
   /** Avisos legais do dia, escritos por extenso. */
@@ -88,6 +90,15 @@ export type ApuracaoMes = {
   bancoHoras: number
   /** Regime da jornada usado na apuração. */
   compensacao: 'hora_extra' | 'banco_horas'
+  /**
+   * Dias úteis do mês inteiro (dentro do contrato): dias da escala menos os feriados de folga.
+   * Base do VA e do VT: dias úteis − faltas + dias trabalhados em folga.
+   */
+  diasUteis: number
+  /** Feriados de folga que caíram em dia da escala no mês. */
+  feriadosNoMes: number
+  /** Dias de folga (ou feriado) em que houve trabalho. */
+  diasTrabalhoEmFolga: number
   faltas: number
   /** Semanas (segunda a domingo) com falta não justificada: perdem o DSR (Lei 605/1949). */
   semanasComFalta: number
@@ -194,13 +205,15 @@ export function apurarDia(
   data: string,
   registro: Pick<RegistroPonto, 'batidas' | 'abono'> | undefined,
   jornada: JornadaApuracao | null,
-  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; ultimaSaidaAnterior?: string | null }
+  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; ultimaSaidaAnterior?: string | null; feriado?: boolean }
 ): ApuracaoDia {
   const batidas = ordenarBatidas(registro?.batidas ?? [])
   const foraDoContrato =
     (!!opcoes.admissao && data < opcoes.admissao) || (!!opcoes.desligamento && data > opcoes.desligamento)
   const futuro = data > opcoes.hoje
-  const previsto = jornada && !foraDoContrato ? minutosPrevistosNoDia(jornada, data) : 0
+  // Feriado de folga: não é dia previsto (não conta falta); trabalhar nele vira extra a 100%.
+  const feriado = !!opcoes.feriado
+  const previsto = jornada && !foraDoContrato && !feriado ? minutosPrevistosNoDia(jornada, data) : 0
   const trabalhado = minutosTrabalhados(batidas)
   const entrada = jornada ? entradaPrevista(jornada) : null
   const tolerancia = jornada?.toleranciaMinutos ?? 0
@@ -227,6 +240,7 @@ export function apurarDia(
     foraDoContrato,
     abonado,
     trabalhoEmFolga: contaSaldo && previsto === 0 && trabalhado > 0,
+    feriado,
     noturno: minutosNoturnos(batidas),
     alertas: contaSaldo && !incompleto ? alertasDoDia(batidas, trabalhado, saldo, opcoes.ultimaSaidaAnterior ?? null) : [],
   }
@@ -245,13 +259,21 @@ export function apurarMes(
   competencia: string,
   registros: Pick<RegistroPonto, 'data' | 'batidas' | 'abono'>[],
   jornada: JornadaApuracao | null,
-  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; ultimaSaidaMesAnterior?: string | null }
+  opcoes: {
+    hoje: string
+    admissao?: string | null
+    desligamento?: string | null
+    ultimaSaidaMesAnterior?: string | null
+    /** Datas de feriado em que a empresa não trabalha (Pessoas › Feriados). */
+    feriadosFolga?: readonly string[]
+  }
 ): ApuracaoMes {
   const porData = new Map(registros.map((r) => [r.data.slice(0, 10), r]))
   const tolerancia = jornada?.toleranciaMinutos ?? 0
+  const feriados = new Set(opcoes.feriadosFolga ?? [])
   let ultimaSaida: string | null = opcoes.ultimaSaidaMesAnterior ?? null
   const dias = diasDaCompetencia(competencia).map((d) => {
-    const dia = apurarDia(d, porData.get(d), jornada, { ...opcoes, ultimaSaidaAnterior: ultimaSaida })
+    const dia = apurarDia(d, porData.get(d), jornada, { ...opcoes, ultimaSaidaAnterior: ultimaSaida, feriado: feriados.has(d) })
     ultimaSaida = dia.batidas.length && !dia.incompleto ? dia.batidas[dia.batidas.length - 1] : null
     return dia
   })
@@ -265,6 +287,9 @@ export function apurarMes(
     debito: 0,
     bancoHoras: 0,
     compensacao: jornada?.compensacao === 'banco_horas' ? 'banco_horas' : 'hora_extra',
+    diasUteis: 0,
+    feriadosNoMes: 0,
+    diasTrabalhoEmFolga: 0,
     faltas: 0,
     semanasComFalta: 0,
     abonos: 0,
@@ -276,7 +301,13 @@ export function apurarMes(
   }
   const semanas = new Set<string>()
   for (const d of dias) {
+    // Dias úteis do mês inteiro (inclusive os que ainda vão chegar): base do VA/VT.
+    if (!d.foraDoContrato && jornada && minutosPrevistosNoDia(jornada, d.data) > 0) {
+      if (d.feriado) resumo.feriadosNoMes++
+      else resumo.diasUteis++
+    }
     if (d.futuro || d.foraDoContrato) continue
+    if (d.trabalhoEmFolga) resumo.diasTrabalhoEmFolga++
     resumo.previsto += d.previsto
     resumo.trabalhado += d.trabalhado
     resumo.saldo += d.saldo

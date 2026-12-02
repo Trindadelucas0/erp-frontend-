@@ -124,7 +124,8 @@ describe('folha', () => {
     expect(valor('016')).toBe(40) // DSR da comissão: 200 ÷ 25 úteis × 5 domingos
     expect(valor('101')).toBe(54.03) // 1 falta (dia 3)
     expect(valor('103')).toBe(54.03) // perde o DSR da semana da falta
-    expect(valor('040')).toBe(25)
+    // VA pelos dias úteis do mês: 21 (seg a sex de novembro) − 1 falta = 20 dias × R$ 25
+    expect(valor('040')).toBe(500)
     expect(cc.baseInss).toBe(1752.94)
     expect(valor('111')).toBeUndefined() // isento de IRRF
     expect(cc.fgts).toBe(140.24)

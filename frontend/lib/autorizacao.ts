@@ -72,6 +72,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
   contracheques: { telasGravar: ['contra-cheques'], telasLer: ['contra-cheques'] },
   ferias: { telasGravar: ['ferias'], telasLer: ['ferias'] },
+  // Calendário de feriados: grava quem tem a tela; o ponto, o contracheque e as férias leem.
+  feriados: { telasGravar: ['feriados'], telasLer: ['feriados', 'controle-ponto', 'contra-cheques', 'ferias', 'desempenho'] },
   'desempenho-lancamentos': { telasGravar: ['desempenho'], telasLer: ['desempenho'] },
 }
 

@@ -40,6 +40,7 @@ export const paginasPermitidas = [
   { chave: 'movimentacoes-financeiras', caminho: '/movimentacoes-financeiras', rotulo: 'Movimentações' },
   { chave: 'extratos-bancarios', caminho: '/extratos-bancarios', rotulo: 'Extratos' },
   { chave: 'jornadas', caminho: '/pessoas/jornadas', rotulo: 'Jornadas' },
+  { chave: 'feriados', caminho: '/pessoas/feriados', rotulo: 'Feriados' },
   { chave: 'cargos', caminho: '/pessoas/cargos', rotulo: 'Cargos' },
   { chave: 'controle-ponto', caminho: '/pessoas/controle-ponto', rotulo: 'Controle de ponto' },
   { chave: 'contratacao', caminho: '/pessoas/contratacao', rotulo: 'Contratação' },
