@@ -1,8 +1,12 @@
 'use client'
 
 /**
- * Pessoas › Contratação — dados e documentos de admissão do colaborador.
- * Ao concluir, o funcionário é cadastrado automaticamente (Cadastros › Funcionários).
+ * Pessoas › Contratação — admissão do colaborador.
+ *
+ * Fluxo principal: o RH gera um link (CPF + cargo) → o contratado preenche os dados,
+ * anexa os documentos e cria a senha → o RH confere e aprova (ou devolve com motivo)
+ * → o funcionário é cadastrado e o acesso vai para "Aprovações pendentes", onde o
+ * Administrador libera. Também dá para fazer a admissão toda pelo RH ("Admissão manual").
  * O CPF segue o cadastro compartilhado: se a pessoa já existe, os dados são reaproveitados.
  */
 import { FormEvent, useMemo, useRef, useState } from 'react'
@@ -37,6 +41,15 @@ import { formatarValor, interpretarValor } from '@/lib/rh/folha'
 import { CONTRATOS_EXPERIENCIA_SUGERIDOS } from '@/lib/funcionarios'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
+import { urlPublicaDoApp } from '@/lib/url-publica'
+import { validarCpf } from '@/lib/documentos'
+
+/** O link precisa abrir no celular do contratado: "localhost" só funciona neste computador. */
+function avisoEnderecoLocal(link: string): string {
+  return /\/\/(localhost|127\.0\.0\.1)[:/]/.test(link)
+    ? 'Atenção: este endereço (localhost) só abre neste computador. Para o contratado abrir de casa, o sistema precisa estar publicado na internet; na mesma rede, use o IP deste computador (ex.: http://192.168.0.222:3333).'
+    : ''
+}
 
 type Empresa = { id: string; name: string; active?: boolean }
 type FormAdmissao = Omit<Admissao, 'id' | 'salario'> & { salario: string }
@@ -69,10 +82,18 @@ function ConteudoContratacao() {
   const [criarAcesso, setCriarAcesso] = useState(false)
   const [senhaAcesso, setSenhaAcesso] = useState('')
   const [mensagem, setMensagem] = useState('')
+  const [observacaoAprovacao, setObservacaoAprovacao] = useState('')
+  const [gerandoLink, setGerandoLink] = useState(false)
+  const [motivoDevolucao, setMotivoDevolucao] = useState('')
+  const [devolvendo, setDevolvendo] = useState(false)
+  const [linkCopiado, setLinkCopiado] = useState(false)
   const formRef = useRef(form)
   formRef.current = form
   const concluida = form.status === 'concluida'
   const travado = concluida || form.status === 'cancelada'
+  const comContratado = form.status === 'aguardando_contratado'
+  const emConferencia = form.status === 'em_conferencia'
+  const linkDoContratado = form.linkToken ? `${urlPublicaDoApp()}/admissao/${form.linkToken}` : ''
 
   const { aoSairDocumento, verificandoDocumento, resetarConsulta } = useConsultaDocumento({
     getForm: () => ({ documento: formRef.current.cpf, tipo: 'PF' }),
@@ -117,6 +138,10 @@ function ConteudoContratacao() {
     setIdEdicao(a?.id ?? null)
     setCriarAcesso(false)
     setSenhaAcesso('')
+    setObservacaoAprovacao('')
+    setMotivoDevolucao('')
+    setDevolvendo(false)
+    setLinkCopiado(false)
     const f = paraForm(a)
     if (!a && empresas.itens.length === 1) f.empresaIds = [empresas.itens[0].id]
     setForm(f)
@@ -155,24 +180,29 @@ function ConteudoContratacao() {
   }
 
   async function concluir() {
-    if (pendencias.length) return setErro(`Para concluir, falta: ${pendencias.join(', ')}.`)
+    if (comContratado) return setErro('O contratado ainda não enviou os dados pelo link.')
+    if (pendencias.length) return setErro(`Para aprovar, falta: ${pendencias.join(', ')}.`)
     if (cpfDuplicado) return setErro(avisoCpf?.texto ?? 'CPF já é funcionário.')
     if (criarAcesso && senhaAcesso.length < 6) return setErro('A senha de acesso precisa ter pelo menos 6 caracteres.')
     setSalvando(true)
     setErro('')
     try {
       const id = await salvarRascunho()
-      // A senha vai só na conclusão (não fica gravada na admissão).
-      await clienteHttp.post(`/admissoes/${id}/concluir`, { acesso: { habilitado: criarAcesso, senha: criarAcesso ? senhaAcesso : '' } })
+      // A senha vai só na aprovação (não fica gravada na admissão).
+      await clienteHttp.post(`/admissoes/${id}/concluir`, {
+        acesso: { habilitado: criarAcesso, senha: criarAcesso ? senhaAcesso : '' },
+        observacaoAprovacao: observacaoAprovacao.trim(),
+      })
+      const pedeAcesso = criarAcesso || !!form.temSenha
       setMensagem(
-        `Admissão de ${form.nome} concluída. ${form.nome} já aparece em Cadastros › Funcionários` +
-          (criarAcesso ? ' e já pode entrar no sistema com o CPF.' : '.')
+        `Contratação de ${form.nome} aprovada. ${form.nome} já aparece em Cadastros › Funcionários` +
+          (pedeAcesso ? '. O acesso ao sistema foi para “Aprovações pendentes”, para o Administrador liberar.' : '.')
       )
       setSenhaAcesso('')
       setAberto(false)
       await admissoes.recarregar()
     } catch (err) {
-      setErro(mensagemDeErroApi(err, 'Não foi possível concluir a admissão.'))
+      setErro(mensagemDeErroApi(err, 'Não foi possível aprovar a contratação.'))
       await admissoes.recarregar()
     } finally {
       setSalvando(false)
@@ -192,7 +222,65 @@ function ConteudoContratacao() {
     }
   }
 
-  const lista = [...admissoes.itens].sort((a, b) => (a.status === 'em_andamento' ? 0 : 1) - (b.status === 'em_andamento' ? 0 : 1) || (b.dataAdmissao ?? '').localeCompare(a.dataAdmissao ?? ''))
+  async function devolver() {
+    if (!idEdicao) return
+    if (!motivoDevolucao.trim()) return setErro('Escreva o que o contratado precisa corrigir.')
+    setSalvando(true)
+    setErro('')
+    try {
+      const { data } = await clienteHttp.post<{ admissao: Admissao }>(`/admissoes/${idEdicao}/devolver`, { motivo: motivoDevolucao.trim() })
+      setForm(paraForm(data.admissao))
+      setDevolvendo(false)
+      setMotivoDevolucao('')
+      setMensagem(`Admissão de ${form.nome || form.cpf} devolvida ao contratado. Avise-o para abrir o mesmo link e corrigir.`)
+      await admissoes.recarregar()
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível devolver.'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function gerarNovoLink() {
+    if (!idEdicao || !window.confirm('Gerar um novo link? O link anterior deixa de funcionar.')) return
+    setSalvando(true)
+    setErro('')
+    try {
+      const { data } = await clienteHttp.post<{ admissao: Admissao }>(`/admissoes/${idEdicao}/novo-link`)
+      setForm(paraForm(data.admissao))
+      setLinkCopiado(false)
+      await admissoes.recarregar()
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível gerar o link.'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function copiar(link: string) {
+    try {
+      await navigator.clipboard.writeText(link)
+      setLinkCopiado(true)
+    } catch {
+      setErro('Não foi possível copiar. Selecione o link e copie manualmente.')
+    }
+  }
+
+  async function abrirArquivo(arquivoId: string) {
+    if (!idEdicao) return
+    try {
+      const { data } = await clienteHttp.get<{ nome: string; tipo: string; conteudoBase64: string }>(`/admissoes/${idEdicao}/arquivos/${arquivoId}`)
+      const bytes = Uint8Array.from(atob(data.conteudoBase64), (c) => c.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: data.tipo }))
+      window.open(url, '_blank', 'noopener')
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível abrir o arquivo.'))
+    }
+  }
+
+  const ordemStatus: Record<string, number> = { em_conferencia: 0, aguardando_contratado: 1, em_andamento: 2, concluida: 3, cancelada: 4 }
+  const lista = [...admissoes.itens].sort((a, b) => (ordemStatus[a.status] ?? 9) - (ordemStatus[b.status] ?? 9) || (b.dataAdmissao ?? '').localeCompare(a.dataAdmissao ?? ''))
   const nomeCargo = (id: string) => cargos.itens.find((c) => c.id === id)?.nome ?? '—'
 
   return (
@@ -200,8 +288,17 @@ function ConteudoContratacao() {
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       <CardPadrao
         titulo="Contratação"
-        descricao="Reúna os dados e documentos de admissão. Ao concluir, o funcionário é cadastrado automaticamente."
-        acoes={<BotaoPrimario type="button" onClick={() => abrir()}>+ Nova admissão</BotaoPrimario>}
+        descricao="Gere o link para o contratado preencher os dados e anexar os documentos. Depois confira e aprove: o funcionário é cadastrado e o acesso vai para o Administrador liberar."
+        acoes={
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" name="admissao-manual" onClick={() => abrir()}>
+              + Admissão manual
+            </Button>
+            <BotaoPrimario type="button" name="gerar-link-contratado" onClick={() => setGerandoLink(true)}>
+              + Gerar link para o contratado
+            </BotaoPrimario>
+          </div>
+        }
       >
         {admissoes.erro && <Aviso tipo="erro" className="mb-3">{admissoes.erro}</Aviso>}
         <div className="overflow-x-auto rounded-md border border-border">
@@ -231,8 +328,8 @@ function ConteudoContratacao() {
                       {p.obrigatoriosEntregues}/{p.obrigatorios} obrigatórios · {p.entregues}/{p.total} no total
                     </td>
                     <td className="px-2 py-2">
-                      <BadgeStatus variante={a.status === 'concluida' ? 'sucesso' : a.status === 'cancelada' ? 'inativo' : 'pendente'}>
-                        {ROTULO_STATUS_ADMISSAO[a.status]}
+                      <BadgeStatus variante={a.status === 'concluida' ? 'sucesso' : a.status === 'cancelada' ? 'inativo' : a.status === 'em_conferencia' ? 'info' : 'pendente'}>
+                        {ROTULO_STATUS_ADMISSAO[a.status] ?? a.status}
                       </BadgeStatus>
                     </td>
                   </LinhaTabelaClicavel>
@@ -247,7 +344,15 @@ function ConteudoContratacao() {
         aberto={aberto}
         aoFechar={() => !salvando && setAberto(false)}
         titulo={idEdicao ? `Admissão — ${form.nome || form.cpf}` : 'Nova admissão'}
-        descricao={concluida ? 'Admissão concluída — o funcionário já foi cadastrado.' : 'Salve quando quiser e continue depois. Conclua quando tudo estiver entregue.'}
+        descricao={
+          concluida
+            ? 'Contratação aprovada — o funcionário já foi cadastrado.'
+            : comContratado
+              ? 'Aguardando o contratado preencher pelo link. Você pode ajustar os dados do contrato.'
+              : emConferencia
+                ? 'O contratado enviou os dados. Confira tudo e aprove, ou devolva com o que precisa corrigir.'
+                : 'Salve quando quiser e continue depois. Aprove quando tudo estiver entregue.'
+        }
         largura="4xl"
         alturaMinimaConteudo="lg"
         rodape={
@@ -256,31 +361,78 @@ function ConteudoContratacao() {
           ) : (
             <>
               {idEdicao && (
-                <Button type="button" variant="outline" className="mr-auto text-destructive" onClick={cancelarAdmissao} disabled={salvando}>
+                <Button type="button" variant="outline" className="mr-auto text-destructive" name="cancelar-admissao" onClick={cancelarAdmissao} disabled={salvando}>
                   Cancelar admissão
                 </Button>
               )}
               <Button type="button" variant="outline" onClick={() => setAberto(false)} disabled={salvando}>Fechar</Button>
-              <Button type="submit" form="form-admissao" variant="outline" disabled={salvando}>
-                {salvando ? 'Salvando...' : 'Salvar e continuar depois'}
+              {emConferencia && (
+                <Button type="button" variant="outline" name="devolver-ao-contratado" onClick={() => { setDevolvendo(true); setAba('documentos') }} disabled={salvando}>
+                  Devolver ao contratado
+                </Button>
+              )}
+              <Button type="submit" form="form-admissao" variant="outline" name="salvar-admissao" disabled={salvando}>
+                {salvando ? 'Salvando...' : comContratado ? 'Salvar dados do contrato' : 'Salvar e continuar depois'}
               </Button>
-              <BotaoPrimario type="button" onClick={concluir} disabled={salvando || cpfDuplicado}>
-                Concluir admissão
-              </BotaoPrimario>
+              {!comContratado && (
+                <BotaoPrimario type="button" name="aprovar-contratacao" onClick={concluir} disabled={salvando || cpfDuplicado}>
+                  Aprovar contratação
+                </BotaoPrimario>
+              )}
             </>
           )
         }
       >
         <form id="form-admissao" onSubmit={salvar} noValidate className="space-y-4">
           {erro && <Aviso tipo="erro">{erro}</Aviso>}
-          {!travado && (
+          {(comContratado || emConferencia) && linkDoContratado && (
+            <div className="space-y-2 rounded-md border border-border p-3 text-sm">
+              <label htmlFor="link-contratado" className="font-medium">
+                Link do contratado (vale até {dataBr(form.linkExpiraEm ?? '')})
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input id="link-contratado" name="link-contratado" readOnly value={linkDoContratado} className="min-w-0 flex-1 rounded-md border border-border bg-muted/40 px-2 py-1 font-mono text-xs" onFocus={(e) => e.target.select()} />
+                <Button type="button" size="sm" variant="outline" name="copiar-link" onClick={() => void copiar(linkDoContratado)}>
+                  {linkCopiado ? 'Copiado' : 'Copiar link'}
+                </Button>
+                <Button type="button" size="sm" variant="outline" name="novo-link" onClick={() => void gerarNovoLink()} disabled={salvando}>
+                  Gerar novo link
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">O contratado abre o link, confirma o CPF e preenche. {avisoEnderecoLocal(linkDoContratado)}</p>
+            </div>
+          )}
+          {comContratado && (
+            <Aviso>
+              {form.devolucao
+                ? `Devolvida em ${new Date(form.devolucao.em).toLocaleString('pt-BR')} por ${form.devolucao.por}: “${form.devolucao.motivo}”. Aguardando o contratado corrigir.`
+                : 'Aguardando o contratado preencher os dados e anexar os documentos. Quando ele enviar, a situação muda para “Para conferir”.'}
+            </Aviso>
+          )}
+          {emConferencia && form.enviadaEm && (
+            <Aviso>Enviada pelo contratado em {new Date(form.enviadaEm).toLocaleString('pt-BR')}. Confira os dados e abra os anexos na aba Documentos.</Aviso>
+          )}
+          {devolvendo && emConferencia && (
+            <div className="space-y-2 rounded-md border border-amber-500/50 p-3">
+              <AreaTexto rotulo="O que o contratado precisa corrigir (obrigatório)" name="motivoDevolucao" valor={motivoDevolucao} aoMudar={setMotivoDevolucao} placeholder="Ex.: a foto do RG está ilegível; envie frente e verso" />
+              <div className="flex gap-2">
+                <BotaoPrimario type="button" name="confirmar-devolucao" onClick={() => void devolver()} disabled={salvando}>
+                  Devolver ao contratado
+                </BotaoPrimario>
+                <Button type="button" variant="outline" name="cancelar-devolucao" onClick={() => setDevolvendo(false)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          )}
+          {!travado && !comContratado && (
             <Aviso tipo={pendencias.length ? 'alerta' : 'sucesso'}>
               {pendencias.length ? (
                 <>
-                  <strong>Para concluir, falta ({pendencias.length}):</strong> {pendencias.join(' · ')}
+                  <strong>Para aprovar, falta ({pendencias.length}):</strong> {pendencias.join(' · ')}
                 </>
               ) : (
-                'Tudo pronto. Clique em “Concluir admissão” para cadastrar o funcionário.'
+                'Tudo pronto. Clique em “Aprovar contratação” para cadastrar o funcionário.'
               )}
             </Aviso>
           )}
@@ -293,7 +445,10 @@ function ConteudoContratacao() {
               { id: 'documentos', rotulo: `3. Documentos (${prog.entregues}/${prog.total})` },
             ]}
           />
-          <fieldset disabled={travado || salvando} className="space-y-3">
+          {comContratado && aba !== 'contrato' && (
+            <p className="text-xs text-muted-foreground">Enquanto o contratado preenche, os dados pessoais e os documentos ficam só para leitura. O contrato (aba 2) pode ser ajustado.</p>
+          )}
+          <fieldset disabled={travado || salvando || (comContratado && aba !== 'contrato')} className="space-y-3">
             {aba === 'pessoais' && (
               <>
                 <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
@@ -419,6 +574,13 @@ function ConteudoContratacao() {
                   (ASO) feito antes do início. Contrato de experiência: até 90 dias, com no máximo uma prorrogação (art. 445 e 451 da CLT).
                 </Aviso>
                 <div className="space-y-2 rounded-md border border-border p-3">
+                  {form.temSenha ? (
+                    <p className="text-sm">
+                      Acesso ao sistema: o contratado já criou a senha. Ao aprovar a contratação, o acesso vai para <strong>Aprovações pendentes</strong> e só
+                      funciona depois que o Administrador liberar.
+                    </p>
+                  ) : (
+                  <>
                   <label htmlFor="admissao-criar-acesso" className="flex cursor-pointer items-start gap-2 text-sm">
                     <input
                       id="admissao-criar-acesso"
@@ -431,7 +593,7 @@ function ConteudoContratacao() {
                     <span>
                       Vai usar o sistema
                       <span className="block text-xs text-muted-foreground">
-                        Ao concluir, já cria o acesso: login pelo CPF, com as telas do cargo{' '}
+                        Ao aprovar, pede o acesso ao Administrador (Aprovações pendentes): login pelo CPF, com as telas do cargo{' '}
                         {cargos.itens.find((c) => c.id === form.cargoId)?.nome ?? ''}.
                       </span>
                     </span>
@@ -448,6 +610,17 @@ function ConteudoContratacao() {
                       mensagemDeErro={senhaAcesso && senhaAcesso.length < 6 ? 'Mínimo de 6 caracteres.' : undefined}
                     />
                   )}
+                  </>
+                  )}
+                  {!comContratado && (
+                    <AreaTexto
+                      rotulo="Observação para o Administrador (opcional)"
+                      name="observacaoAprovacao"
+                      valor={observacaoAprovacao}
+                      aoMudar={setObservacaoAprovacao}
+                      placeholder="Ex.: vai operar o caixa da loja 2; liberar a partir do dia da admissão"
+                    />
+                  )}
                 </div>
                 <div className="flex justify-between">
                   <Button type="button" variant="outline" onClick={() => setAba('pessoais')}>← Dados pessoais</Button>
@@ -458,18 +631,30 @@ function ConteudoContratacao() {
 
             {aba === 'documentos' && (
               <>
-                <p className="text-sm text-muted-foreground">Marque o que já foi entregue. Os marcados com * são obrigatórios para concluir.</p>
+                <p className="text-sm text-muted-foreground">
+                  Confira os anexos do contratado e marque o que foi entregue (inclusive o que chegou em papel, como o ASO). Os marcados com * são obrigatórios para aprovar.
+                </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {form.documentos.map((d, i) => (
-                    <label key={d.chave} htmlFor={`doc-${d.chave}`} className={cn('flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm', d.entregue ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-border')}>
-                      <input id={`doc-${d.chave}`} type="checkbox" name={`doc-${d.chave}`} checked={d.entregue} className="size-4"
-                        onChange={() => set('documentos', form.documentos.map((x, idx) => (idx === i ? { ...x, entregue: !x.entregue } : x)))} />
-                      <span className="flex-1">
-                        {d.nome}
-                        {d.obrigatorio && <span className="ml-0.5 text-destructive">*</span>}
-                      </span>
-                      <span className={cn('text-xs', d.entregue ? 'text-emerald-700' : 'text-muted-foreground')}>{d.entregue ? 'Entregue' : 'Pendente'}</span>
-                    </label>
+                    <div key={d.chave} className={cn('space-y-1 rounded-md border px-3 py-2 text-sm', d.entregue ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-border')}>
+                      <div className="flex items-center gap-3">
+                        <input id={`doc-${d.chave}`} type="checkbox" name={`doc-${d.chave}`} checked={d.entregue} className="size-4"
+                          onChange={() => set('documentos', form.documentos.map((x, idx) => (idx === i ? { ...x, entregue: !x.entregue } : x)))} />
+                        <label htmlFor={`doc-${d.chave}`} className="flex-1 cursor-pointer">
+                          {d.nome}
+                          {d.obrigatorio && <span className="ml-0.5 text-destructive">*</span>}
+                        </label>
+                        <span className={cn('text-xs', d.entregue ? 'text-emerald-700' : 'text-muted-foreground')}>{d.entregue ? 'Entregue' : 'Pendente'}</span>
+                      </div>
+                      {(d.arquivos ?? []).map((arq) => (
+                        <div key={arq.id} className="flex items-center justify-between gap-2 pl-7 text-xs">
+                          <span className="truncate">{arq.nome}</span>
+                          <Button type="button" size="sm" variant="outline" name={`abrir-anexo-${arq.id}`} aria-label={`Abrir anexo ${arq.nome}`} onClick={() => void abrirArquivo(arq.id)}>
+                            Abrir
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
                   ))}
                 </div>
                 <AreaTexto rotulo="Observações" name="observacoes" valor={form.observacoes} aoMudar={(v) => set('observacoes', v)} placeholder="Ex.: ASO agendado para 05/12" />
@@ -481,7 +666,130 @@ function ConteudoContratacao() {
           </fieldset>
         </form>
       </Modal>
+
+      <ModalGerarLink
+        aberto={gerandoLink}
+        aoFechar={() => setGerandoLink(false)}
+        cargos={cargos.itens}
+        jornadas={jornadas.itens}
+        aoGerar={async (nome) => {
+          setMensagem(`Link gerado para ${nome}. Copie e envie ao contratado.`)
+          await admissoes.recarregar()
+        }}
+      />
     </div>
+  )
+}
+
+/** Gera o link do contratado: o RH informa o CPF e o cargo (o resto é opcional). */
+function ModalGerarLink({
+  aberto,
+  aoFechar,
+  cargos,
+  jornadas,
+  aoGerar,
+}: {
+  aberto: boolean
+  aoFechar: () => void
+  cargos: Cargo[]
+  jornadas: Jornada[]
+  aoGerar: (cpf: string) => Promise<void>
+}) {
+  const [cpf, setCpf] = useState('')
+  const [cargoId, setCargoId] = useState('')
+  const [jornadaId, setJornadaId] = useState('')
+  const [dataAdmissao, setDataAdmissao] = useState('')
+  const [observacoes, setObservacoes] = useState('')
+  const [erro, setErro] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  const [link, setLink] = useState('')
+  const [copiado, setCopiado] = useState(false)
+
+  function fechar() {
+    setCpf('')
+    setCargoId('')
+    setJornadaId('')
+    setDataAdmissao('')
+    setObservacoes('')
+    setErro('')
+    setLink('')
+    setCopiado(false)
+    aoFechar()
+  }
+
+  async function gerar(e: FormEvent) {
+    e.preventDefault()
+    setErro('')
+    if (!validarCpf(cpf.replace(/\D/g, ''))) return setErro('Informe um CPF válido.')
+    if (!cargoId) return setErro('Escolha o cargo.')
+    setEnviando(true)
+    try {
+      const { data } = await clienteHttp.post<{ token: string }>('/admissoes/gerar-link', { cpf: cpf.replace(/\D/g, ''), cargoId, jornadaId, dataAdmissao, observacoes })
+      setLink(`${urlPublicaDoApp()}/admissao/${data.token}`)
+      await aoGerar(mascaraCpf(cpf))
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível gerar o link.'))
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  return (
+    <Modal aberto={aberto} aoFechar={fechar} titulo="Gerar link para o contratado" descricao="O contratado abre o link, confirma o CPF, preenche os dados, anexa os documentos e envia para você conferir." largura="lg">
+      {link ? (
+        <div className="space-y-3">
+          <Aviso tipo="sucesso">Link gerado. Envie ao contratado (WhatsApp ou e-mail). Ele vale por 15 dias.</Aviso>
+          <label htmlFor="link-gerado" className="text-sm font-medium">
+            Link do contratado
+          </label>
+          <input id="link-gerado" name="link-gerado" readOnly value={link} className="w-full rounded-md border border-border bg-muted/40 px-2 py-2 font-mono text-xs" onFocus={(e) => e.target.select()} />
+          {avisoEnderecoLocal(link) && <Aviso tipo="alerta">{avisoEnderecoLocal(link)}</Aviso>}
+          <div className="flex gap-2">
+            <BotaoPrimario
+              type="button"
+              name="copiar-link-gerado"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(link)
+                  .then(() => setCopiado(true))
+                  .catch(() => setErro('Não foi possível copiar. Selecione o link e copie manualmente.'))
+              }
+            >
+              {copiado ? 'Link copiado' : 'Copiar link'}
+            </BotaoPrimario>
+            <Button type="button" variant="outline" name="fechar-link-gerado" onClick={fechar}>
+              Fechar
+            </Button>
+          </div>
+          {erro && <Aviso tipo="erro">{erro}</Aviso>}
+        </div>
+      ) : (
+        <form className="space-y-3" onSubmit={(e) => void gerar(e)} noValidate>
+          {erro && <Aviso tipo="erro">{erro}</Aviso>}
+          <InputPadrao rotulo="CPF do contratado" name="cpf-contratado" obrigatorio inputMode="numeric" placeholder="000.000.000-00" value={cpf} onChange={(e) => setCpf(mascaraCpf(e.target.value))} />
+          <SelectNativo
+            rotulo="Cargo"
+            name="cargo-contratado"
+            obrigatorio
+            valor={cargoId}
+            aoMudar={setCargoId}
+            opcoes={cargos.map((c) => ({ valor: c.id, rotulo: c.nome }))}
+            placeholder={cargos.length ? 'Selecione o cargo...' : 'Cadastre cargos em Pessoas › Cargos'}
+          />
+          <SelectNativo rotulo="Jornada (pode definir depois)" name="jornada-contratado" valor={jornadaId} aoMudar={setJornadaId} opcoes={jornadas.map((j) => ({ valor: j.id, rotulo: j.nome }))} placeholder="Definir depois" />
+          <InputPadrao rotulo="Data de admissão (pode definir depois)" name="data-admissao-contratado" type="date" value={dataAdmissao} onChange={(e) => setDataAdmissao(e.target.value)} />
+          <AreaTexto rotulo="Observações (opcional, só o RH vê)" name="observacoes-contratado" valor={observacoes} aoMudar={setObservacoes} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={fechar} disabled={enviando}>
+              Cancelar
+            </Button>
+            <BotaoPrimario type="submit" name="confirmar-gerar-link" disabled={enviando}>
+              {enviando ? 'Gerando...' : 'Gerar link'}
+            </BotaoPrimario>
+          </div>
+        </form>
+      )}
+    </Modal>
   )
 }
 

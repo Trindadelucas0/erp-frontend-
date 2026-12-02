@@ -188,19 +188,32 @@ export async function tratarPessoas(
   if (recurso === 'admissoes' && id && acao === 'concluir' && metodo === 'POST') {
     let mensagemErro = ''
     let statusErro = 400
+    // O acesso ao sistema não é liberado aqui: vira um pedido para o Administrador
+    // (tela Aprovações pendentes). A senha é a que o contratado definiu pelo link ou,
+    // na admissão feita pelo RH, a senha inicial informada na tela.
     const pedidoAcesso = (corpo.acesso ?? {}) as { habilitado?: boolean; senha?: string }
-    const comAcesso = !!pedidoAcesso.habilitado
-    const senhaAcesso = String(pedidoAcesso.senha ?? '')
-    if (comAcesso && senhaAcesso.length < 6) return falha('A senha de acesso precisa ter pelo menos 6 caracteres.')
+    const senhaDoRh = pedidoAcesso.habilitado ? String(pedidoAcesso.senha ?? '') : ''
+    if (pedidoAcesso.habilitado && senhaDoRh.length < 6) return falha('A senha de acesso precisa ter pelo menos 6 caracteres.')
+    const observacaoAprovacao = String(corpo.observacaoAprovacao ?? '').trim().slice(0, 1000)
     const resultado = await alterarBanco((banco) => {
-      const adm = colecao(banco, 'admissoes').find((a) => a.id === id) as (Registro & Admissao) | undefined
+      const adm = colecao(banco, 'admissoes').find((a) => a.id === id) as (Registro & Admissao & { senhaHash?: string | null }) | undefined
       if (!adm) {
         mensagemErro = 'Admissão não encontrada.'
         statusErro = 404
         return null
       }
       if (adm.status === 'concluida') {
-        mensagemErro = 'Esta admissão já foi concluída.'
+        mensagemErro = 'Esta admissão já foi aprovada.'
+        statusErro = 409
+        return null
+      }
+      if (adm.status === 'aguardando_contratado') {
+        mensagemErro = 'O contratado ainda não enviou os dados pelo link. Aguarde o envio para conferir e aprovar.'
+        statusErro = 409
+        return null
+      }
+      if (adm.status === 'cancelada') {
+        mensagemErro = 'Esta admissão foi cancelada.'
         statusErro = 409
         return null
       }
@@ -255,12 +268,22 @@ export async function tratarPessoas(
         admissaoId: adm.id,
         externo: false,
         ativo: true,
-        // O funcionário é o usuário: com acesso, entra pelo CPF com as telas do cargo.
+        // O funcionário é o usuário: entra pelo CPF com as telas do cargo, depois que o Administrador aprovar.
         acesso: {
-          habilitado: comAcesso,
-          senhaHash: comAcesso ? hashSenha(senhaAcesso) : null,
+          habilitado: false,
+          senhaHash: senhaDoRh ? hashSenha(senhaDoRh) : adm.senhaHash ?? null,
           paginasExtras: [],
           permissoesExtras: [],
+          ...(senhaDoRh || adm.senhaHash
+            ? {
+                aprovacao: {
+                  status: 'pendente',
+                  solicitadoEm: agora,
+                  solicitadoPor: String(usuario.nome ?? usuario.id),
+                  observacao: observacaoAprovacao,
+                },
+              }
+            : {}),
         },
         createdAt: agora,
         updatedAt: agora,
@@ -269,6 +292,11 @@ export async function tratarPessoas(
       adm.status = 'concluida'
       adm.funcionarioId = funcionario.id
       adm.concluidaEm = agora
+      adm.aprovadaPor = String(usuario.nome ?? usuario.id)
+      // O link e a senha não ficam mais na admissão.
+      adm.linkToken = null
+      adm.linkExpiraEm = null
+      delete adm.senhaHash
       return { admissao: adm, funcionario }
     })
     if (!resultado) return falha(mensagemErro, statusErro)

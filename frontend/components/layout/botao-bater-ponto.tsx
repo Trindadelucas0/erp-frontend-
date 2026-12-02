@@ -23,7 +23,8 @@ type MeuPonto = {
 
 type Comprovante = { nsr: number; nome: string; data: string; hora: string; duplicada?: boolean }
 
-export function BotaoBaterPonto() {
+/** aoNavegar: fecha o menu no celular ao abrir os comprovantes. */
+export function BotaoBaterPonto({ aoNavegar }: { aoNavegar?: () => void } = {}) {
   const [dados, setDados] = useState<MeuPonto | null>(null)
   const [confirmando, setConfirmando] = useState(false)
   const [enviando, setEnviando] = useState(false)
@@ -107,12 +108,12 @@ export function BotaoBaterPonto() {
             Ponto registrado às {comprovante.hora} de {comprovante.data.split('-').reverse().join('/')} · NSR {String(comprovante.nsr).padStart(9, '0')}
             {comprovante.duplicada ? ' (repetida no mesmo minuto: não conta duas vezes)' : ''}
           </p>
-          <Link href={`/comprovante-ponto?nsr=${comprovante.nsr}`} className="font-medium underline">
+          <Link href={`/comprovante-ponto?nsr=${comprovante.nsr}`} className="font-medium underline" onClick={aoNavegar}>
             Ver comprovante
           </Link>
         </div>
       )}
-      <Link href="/comprovante-ponto" className="block text-xs text-muted-foreground underline">
+      <Link href="/comprovante-ponto" className="block text-xs text-muted-foreground underline" onClick={aoNavegar}>
         Meus comprovantes de ponto
       </Link>
       {erro && (

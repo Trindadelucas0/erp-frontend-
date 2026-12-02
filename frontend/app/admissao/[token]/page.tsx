@@ -1,0 +1,370 @@
+'use client'
+
+/**
+ * Página do contratado (sem login): abre pelo link gerado na tela Contratação.
+ * Confirma o CPF, preenche os dados pessoais, anexa os documentos, cria a senha
+ * de acesso e envia para o RH conferir. Pensada para funcionar bem no celular.
+ */
+import { FormEvent, useCallback, useState, use } from 'react'
+import { Button } from '@/components/ui/button'
+import { classesCampo } from '@/components/ui/classes-campo'
+import { ESTADOS_CIVIS, GRAUS_INSTRUCAO, RACAS_COR, SEXOS, TAMANHO_MAXIMO_ARQUIVO } from '@/lib/rh/admissao'
+
+type Dados = Record<string, string | number | boolean>
+type Documento = { chave: string; nome: string; obrigatorio: boolean; daEmpresa: boolean; arquivos: { id: string; nome: string; tamanho: number }[] }
+type Portal = {
+  status: 'aguardando_contratado' | 'em_conferencia'
+  cpf: string
+  empresa: string
+  cargo: string
+  dataAdmissao: string
+  dados: Dados
+  documentos: Documento[]
+  temSenha: boolean
+  devolucao: { motivo: string; por: string; em: string } | null
+  enviadaEm: string | null
+  linkExpiraEm: string
+  pendencias: string[]
+}
+
+const dataBr = (iso: string) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—')
+
+function CampoTexto({ id, rotulo, valor, aoMudar, tipo = 'text', obrigatorio, autoComplete, inputMode, maxLength }: {
+  id: string
+  rotulo: string
+  valor: string
+  aoMudar: (v: string) => void
+  tipo?: string
+  obrigatorio?: boolean
+  autoComplete?: string
+  inputMode?: 'numeric' | 'tel' | 'email' | 'text'
+  maxLength?: number
+}) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="text-sm font-medium">
+        {rotulo}
+        {obrigatorio && <span className="text-destructive"> (obrigatório)</span>}
+      </label>
+      <input id={id} name={id} type={tipo} className={classesCampo} value={valor} onChange={(e) => aoMudar(e.target.value)} autoComplete={autoComplete} inputMode={inputMode} maxLength={maxLength} />
+    </div>
+  )
+}
+
+function CampoLista({ id, rotulo, valor, aoMudar, opcoes }: { id: string; rotulo: string; valor: string; aoMudar: (v: string) => void; opcoes: readonly { valor: string; rotulo: string }[] }) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="text-sm font-medium">
+        {rotulo}
+        <span className="text-destructive"> (obrigatório)</span>
+      </label>
+      <select id={id} name={id} className={classesCampo} value={valor} onChange={(e) => aoMudar(e.target.value)}>
+        <option value="">Escolha</option>
+        {opcoes.map((o) => (
+          <option key={o.valor} value={o.valor}>
+            {o.rotulo}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function lerComoBase64(arquivo: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader()
+    leitor.onload = () => resolve(String(leitor.result).replace(/^data:[^,]+,/, ''))
+    leitor.onerror = () => reject(leitor.error)
+    leitor.readAsDataURL(arquivo)
+  })
+}
+
+export default function PaginaContratado({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = use(params)
+  const [cpf, setCpf] = useState('')
+  const [portal, setPortal] = useState<Portal | null>(null)
+  const [dados, setDados] = useState<Dados>({})
+  const [mensagem, setMensagem] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [senha, setSenha] = useState('')
+  const [confirmacao, setConfirmacao] = useState('')
+
+  const chamar = useCallback(
+    async (metodo: string, sufixo = '', corpo?: unknown, cpfInformado = cpf) => {
+      const r = await fetch(`/api/portal-contratado/${encodeURIComponent(token)}${sufixo}`, {
+        method: metodo,
+        headers: { 'Content-Type': 'application/json', 'x-cpf': cpfInformado.replace(/\D/g, '') },
+        body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      })
+      const json = (await r.json().catch(() => ({}))) as Portal & { mensagem?: string }
+      if (!r.ok) throw new Error(json.mensagem ?? 'Não foi possível concluir. Tente de novo.')
+      return json
+    },
+    [token, cpf]
+  )
+
+  /** Os dados digitados só são trocados pelos do servidor ao abrir e ao salvar (anexar não apaga o que não foi salvo). */
+  function aplicar(p: Portal, substituirDados = false) {
+    setPortal(p)
+    if (substituirDados) setDados(p.dados)
+  }
+
+  async function entrar(e: FormEvent) {
+    e.preventDefault()
+    setMensagem(null)
+    if (cpf.replace(/\D/g, '').length !== 11) return setMensagem({ tipo: 'erro', texto: 'Informe o CPF com 11 números.' })
+    setOcupado(true)
+    try {
+      aplicar(await chamar('GET'), true)
+    } catch (err) {
+      setMensagem({ tipo: 'erro', texto: (err as Error).message })
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  async function executar(acao: () => Promise<Portal>, sucesso: string, substituirDados = false) {
+    setOcupado(true)
+    setMensagem(null)
+    try {
+      aplicar(await acao(), substituirDados)
+      setMensagem({ tipo: 'ok', texto: sucesso })
+    } catch (err) {
+      setMensagem({ tipo: 'erro', texto: (err as Error).message })
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  async function enviarArquivo(chave: string, arquivo: File | undefined) {
+    if (!arquivo) return
+    if (arquivo.size > TAMANHO_MAXIMO_ARQUIVO) return setMensagem({ tipo: 'erro', texto: `${arquivo.name} passa de 10 MB. Envie uma versão menor.` })
+    await executar(async () => chamar('POST', '/documentos', { chave, nome: arquivo.name, tipo: arquivo.type, base64: await lerComoBase64(arquivo) }), `${arquivo.name} anexado.`)
+  }
+
+  const set = (campo: string) => (v: string | boolean) => setDados((d) => ({ ...d, [campo]: v }))
+  const texto = (campo: string) => String(dados[campo] ?? '')
+  const somenteLeitura = portal?.status === 'em_conferencia'
+
+  if (!portal) {
+    return (
+      <main className="mx-auto max-w-md space-y-4 bg-background p-4 sm:p-8">
+        <h1 className="text-xl font-semibold">Seus dados de admissão</h1>
+        <p className="text-sm text-muted-foreground">Para sua segurança, confirme o seu CPF para abrir esta página.</p>
+        <form className="space-y-3" onSubmit={(e) => void entrar(e)}>
+          <CampoTexto id="cpf-confirmacao" rotulo="Seu CPF" valor={cpf} aoMudar={setCpf} inputMode="numeric" autoComplete="off" />
+          <Button type="submit" name="abrir-admissao" className="w-full" disabled={ocupado}>
+            {ocupado ? 'Abrindo...' : 'Abrir'}
+          </Button>
+        </form>
+        {mensagem && (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+            {mensagem.texto}
+          </p>
+        )}
+      </main>
+    )
+  }
+
+  return (
+    <main className="mx-auto max-w-2xl space-y-6 bg-background p-4 pb-16 sm:p-8">
+      <header className="space-y-1">
+        <h1 className="text-xl font-semibold">Seus dados de admissão</h1>
+        <p className="text-sm">
+          {portal.empresa ? `${portal.empresa} · ` : ''}Cargo: <strong>{portal.cargo || '—'}</strong>
+          {portal.dataAdmissao ? ` · Início: ${dataBr(portal.dataAdmissao)}` : ''}
+        </p>
+        <p className="text-xs text-muted-foreground">Este link vale até {dataBr(portal.linkExpiraEm)}. Você pode salvar e voltar depois.</p>
+      </header>
+
+      {somenteLeitura && (
+        <p role="status" className="rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm">
+          Recebemos seus dados em {new Date(portal.enviadaEm ?? '').toLocaleString('pt-BR')}. O RH vai conferir e entrar em contato. Não é preciso fazer mais nada agora.
+        </p>
+      )}
+      {portal.devolucao && !somenteLeitura && (
+        <div role="alert" className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+          <p className="font-medium">O RH pediu uma correção:</p>
+          <p>{portal.devolucao.motivo}</p>
+        </div>
+      )}
+      {mensagem && (
+        <p role={mensagem.tipo === 'erro' ? 'alert' : 'status'} className={mensagem.tipo === 'erro' ? 'rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive' : 'rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm'}>
+          {mensagem.texto}
+        </p>
+      )}
+
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void executar(() => chamar('PUT', '', dados), 'Dados salvos.', true)
+        }}
+      >
+        <fieldset disabled={somenteLeitura || ocupado} className="space-y-4">
+          <legend className="text-base font-semibold">1. Dados pessoais</legend>
+          <CampoTexto id="nome" rotulo="Nome completo" valor={texto('nome')} aoMudar={set('nome')} obrigatorio autoComplete="name" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <CampoTexto id="dataNascimento" rotulo="Data de nascimento" tipo="date" valor={texto('dataNascimento')} aoMudar={set('dataNascimento')} obrigatorio />
+            <CampoTexto id="rg" rotulo="RG" valor={texto('rg')} aoMudar={set('rg')} />
+            <CampoTexto id="pis" rotulo="PIS/NIS (se tiver)" valor={texto('pis')} aoMudar={set('pis')} inputMode="numeric" />
+            <CampoTexto id="nacionalidade" rotulo="Nacionalidade" valor={texto('nacionalidade')} aoMudar={set('nacionalidade')} />
+            <CampoLista id="sexo" rotulo="Sexo" valor={texto('sexo')} aoMudar={set('sexo')} opcoes={SEXOS} />
+            <CampoLista id="racaCor" rotulo="Raça/cor" valor={texto('racaCor')} aoMudar={set('racaCor')} opcoes={RACAS_COR} />
+            <CampoLista id="estadoCivil" rotulo="Estado civil" valor={texto('estadoCivil')} aoMudar={set('estadoCivil')} opcoes={ESTADOS_CIVIS} />
+            <CampoLista id="grauInstrucao" rotulo="Grau de instrução" valor={texto('grauInstrucao')} aoMudar={set('grauInstrucao')} opcoes={GRAUS_INSTRUCAO} />
+            <CampoTexto id="telefone" rotulo="Telefone (WhatsApp)" valor={texto('telefone')} aoMudar={set('telefone')} obrigatorio inputMode="tel" autoComplete="tel" />
+            <CampoTexto id="email" rotulo="E-mail" tipo="email" valor={texto('email')} aoMudar={set('email')} autoComplete="email" />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-[10rem_1fr_7rem]">
+            <CampoTexto id="cep" rotulo="CEP" valor={texto('cep')} aoMudar={set('cep')} obrigatorio inputMode="numeric" autoComplete="postal-code" />
+            <CampoTexto id="logradouro" rotulo="Rua / avenida" valor={texto('logradouro')} aoMudar={set('logradouro')} obrigatorio autoComplete="address-line1" />
+            <CampoTexto id="numero" rotulo="Número" valor={texto('numero')} aoMudar={set('numero')} obrigatorio />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_6rem]">
+            <CampoTexto id="bairro" rotulo="Bairro" valor={texto('bairro')} aoMudar={set('bairro')} />
+            <CampoTexto id="cidade" rotulo="Cidade" valor={texto('cidade')} aoMudar={set('cidade')} obrigatorio />
+            <CampoTexto id="estado" rotulo="UF" valor={texto('estado')} aoMudar={(v) => set('estado')(v.toUpperCase())} obrigatorio maxLength={2} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <CampoTexto id="dependentesIrrf" rotulo="Dependentes para o Imposto de Renda" tipo="number" valor={texto('dependentesIrrf') || '0'} aoMudar={set('dependentesIrrf')} inputMode="numeric" />
+            <div className="flex items-start gap-2 self-end rounded-md border border-border p-3">
+              <input id="optaValeTransporte" name="optaValeTransporte" type="checkbox" className="mt-1 size-4" checked={dados.optaValeTransporte === true} onChange={(e) => set('optaValeTransporte')(e.target.checked)} />
+              <label htmlFor="optaValeTransporte" className="text-sm">
+                Quero vale-transporte
+                <span className="block text-xs text-muted-foreground">Desconto de até 6% do salário.</span>
+              </label>
+            </div>
+          </div>
+          <Button type="submit" name="salvar-dados" variant="outline" disabled={somenteLeitura || ocupado}>
+            Salvar dados pessoais
+          </Button>
+        </fieldset>
+      </form>
+
+      <section aria-labelledby="titulo-documentos" className="space-y-3">
+        <h2 id="titulo-documentos" className="text-base font-semibold">
+          2. Documentos
+        </h2>
+        <p className="text-sm text-muted-foreground">Envie uma foto legível ou PDF de cada documento (até 10 MB cada). Pode enviar mais de um arquivo por documento (ex.: frente e verso).</p>
+        <ul className="space-y-3">
+          {portal.documentos.map((d) => {
+            const situacao = d.daEmpresa ? 'A empresa providencia' : d.arquivos.length ? 'Enviado' : d.obrigatorio ? 'Pendente (obrigatório)' : 'Opcional'
+            return (
+              <li key={d.chave} className="space-y-2 rounded-md border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium">{d.nome}</p>
+                  <p className="text-xs">{situacao}</p>
+                </div>
+                {d.arquivos.length > 0 && (
+                  <ul className="space-y-1">
+                    {d.arquivos.map((a) => (
+                      <li key={a.id} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="truncate">
+                          {a.nome} ({Math.ceil(a.tamanho / 1024)} KB)
+                        </span>
+                        {!somenteLeitura && (
+                          <Button type="button" size="sm" variant="outline" name={`remover-${a.id}`} disabled={ocupado} onClick={() => void executar(() => chamar('DELETE', `/documentos/${a.id}`), `${a.nome} removido.`)}>
+                            Remover
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!somenteLeitura && (
+                  <div className="space-y-1">
+                    <label htmlFor={`arquivo-${d.chave}`} className="text-sm">
+                      {d.arquivos.length ? 'Enviar outro arquivo' : 'Escolher arquivo'} para {d.nome}
+                    </label>
+                    <input
+                      id={`arquivo-${d.chave}`}
+                      name={`arquivo-${d.chave}`}
+                      type="file"
+                      accept="application/pdf,image/jpeg,image/png"
+                      className="block w-full text-sm"
+                      disabled={ocupado}
+                      onChange={(e) => {
+                        void enviarArquivo(d.chave, e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+
+      {!somenteLeitura && (
+        <section aria-labelledby="titulo-senha" className="space-y-3">
+          <h2 id="titulo-senha" className="text-base font-semibold">
+            3. Senha para entrar no sistema
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Você vai entrar com o seu CPF e esta senha, depois que o administrador liberar o acesso. {portal.temSenha ? 'Senha já criada — preencha só se quiser trocar.' : ''}
+          </p>
+          <form
+            className="grid gap-3 sm:grid-cols-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void executar(async () => {
+                const r = await chamar('POST', '/senha', { senha, confirmacao })
+                setSenha('')
+                setConfirmacao('')
+                return r
+              }, 'Senha criada.')
+            }}
+          >
+            <CampoTexto id="senha-nova" rotulo="Senha (mínimo 8 caracteres)" tipo="password" valor={senha} aoMudar={setSenha} autoComplete="new-password" />
+            <CampoTexto id="senha-confirmacao" rotulo="Repita a senha" tipo="password" valor={confirmacao} aoMudar={setConfirmacao} autoComplete="new-password" />
+            <Button type="submit" name="salvar-senha" variant="outline" disabled={ocupado || !senha}>
+              {portal.temSenha ? 'Trocar senha' : 'Criar senha'}
+            </Button>
+          </form>
+        </section>
+      )}
+
+      {!somenteLeitura && (
+        <section aria-labelledby="titulo-enviar" className="space-y-3 border-t border-border pt-4">
+          <h2 id="titulo-enviar" className="text-base font-semibold">
+            4. Enviar para o RH
+          </h2>
+          {portal.pendencias.length ? (
+            <div className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+              <p className="font-medium">Para enviar, ainda falta:</p>
+              <ul className="list-disc pl-5">
+                {portal.pendencias.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs">Lembre de clicar em “Salvar dados pessoais” depois de preencher.</p>
+            </div>
+          ) : (
+            <p className="text-sm">Tudo preenchido. Confira e envie.</p>
+          )}
+          <Button
+            type="button"
+            name="enviar-para-rh"
+            className="w-full"
+            disabled={ocupado}
+            onClick={() =>
+              void executar(
+                async () => {
+                  // Salva o que estiver digitado antes de enviar.
+                  await chamar('PUT', '', dados)
+                  return chamar('POST', '/enviar')
+                },
+                'Enviado! O RH vai conferir seus dados.',
+                true
+              )
+            }
+          >
+            Enviar para o RH
+          </Button>
+        </section>
+      )}
+    </main>
+  )
+}

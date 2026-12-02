@@ -6,7 +6,24 @@
 import { normalizarCpf, validarCpf } from '../documentos'
 import { interpretarContratoExperiencia } from '../funcionarios'
 
-export type DocumentoAdmissao = { chave: string; nome: string; obrigatorio: boolean; entregue: boolean; observacao?: string }
+/** Arquivo anexado pelo contratado (fica em dados/admissoes/<id>/, fora do banco). */
+export type ArquivoDocumento = { id: string; nome: string; tipo: string; tamanho: number; enviadoEm: string }
+
+export type DocumentoAdmissao = {
+  chave: string
+  nome: string
+  obrigatorio: boolean
+  entregue: boolean
+  observacao?: string
+  arquivos?: ArquivoDocumento[]
+}
+
+/** Documentos que a empresa providencia (o contratado não precisa anexar para enviar). */
+export const DOCUMENTOS_DA_EMPRESA = new Set(['aso'])
+
+export const TIPOS_ARQUIVO_ACEITOS = ['application/pdf', 'image/jpeg', 'image/png'] as const
+export const TAMANHO_MAXIMO_ARQUIVO = 10 * 1024 * 1024
+export const DIAS_VALIDADE_LINK = 15
 
 export const DOCUMENTOS_ADMISSAO: readonly Omit<DocumentoAdmissao, 'entregue'>[] = [
   { chave: 'rg_cpf', nome: 'RG e CPF', obrigatorio: true },
@@ -76,13 +93,47 @@ export function idadeEm(nascimento: string, data: string): number {
   const [a, m, d] = data.split('-').map(Number)
   return a - an - (m < mn || (m === mn && d < dn) ? 1 : 0)
 }
-export type StatusAdmissao = 'em_andamento' | 'concluida' | 'cancelada'
+/**
+ * aguardando_contratado → link gerado, o contratado preenche e anexa.
+ * em_conferencia        → o contratado enviou; o RH confere e aprova (ou devolve).
+ * em_andamento          → preenchida pelo próprio RH (sem link).
+ * concluida             → aprovada: o funcionário foi cadastrado.
+ */
+export type StatusAdmissao = 'aguardando_contratado' | 'em_conferencia' | 'em_andamento' | 'concluida' | 'cancelada'
 
 export const ROTULO_STATUS_ADMISSAO: Record<StatusAdmissao, string> = {
+  aguardando_contratado: 'Aguardando o contratado',
+  em_conferencia: 'Para conferir',
   em_andamento: 'Em andamento',
-  concluida: 'Concluída',
+  concluida: 'Aprovada',
   cancelada: 'Cancelada',
 }
+
+/** Campos que o contratado preenche pelo link (o resto é do RH). */
+export const CAMPOS_DO_CONTRATADO = [
+  'nome',
+  'rg',
+  'dataNascimento',
+  'sexo',
+  'racaCor',
+  'estadoCivil',
+  'grauInstrucao',
+  'nacionalidade',
+  'pis',
+  'telefone',
+  'email',
+  'cep',
+  'logradouro',
+  'numero',
+  'bairro',
+  'cidade',
+  'estado',
+  'dependentesIrrf',
+  'optaValeTransporte',
+] as const
+
+/** Campos do contrato: só o RH altera, mesmo enquanto o contratado preenche. */
+export const CAMPOS_DO_RH = ['cargoId', 'jornadaId', 'empresaIds', 'dataAdmissao', 'contratoExperiencia', 'salario', 'observacoes'] as const
 
 export type Admissao = {
   id: string
@@ -119,6 +170,16 @@ export type Admissao = {
   observacoes: string
   funcionarioId?: string | null
   concluidaEm?: string | null
+  /** Link do contratado (token) e validade. */
+  linkToken?: string | null
+  linkExpiraEm?: string | null
+  linkGeradoPor?: string | null
+  /** Quando o contratado enviou para conferência. */
+  enviadaEm?: string | null
+  /** O contratado já definiu a senha de acesso (a senha em si nunca sai da API). */
+  temSenha?: boolean
+  /** O RH devolveu ao contratado para corrigir. */
+  devolucao?: { motivo: string; por: string; em: string } | null
 }
 
 export function novaAdmissao(): Omit<Admissao, 'id'> {
@@ -177,6 +238,26 @@ export function pendenciasDaAdmissao(a: Omit<Admissao, 'id'>): string[] {
   if (!a.dataAdmissao) p.push('Data de admissão')
   if (interpretarContratoExperiencia(a.contratoExperiencia).erro) p.push('Contrato de experiência válido')
   for (const d of a.documentos) if (d.obrigatorio && !d.entregue) p.push(`Documento: ${d.nome}`)
+  return p
+}
+
+/** O que falta para o contratado enviar pelo link. Vazio = pode enviar. */
+export function pendenciasDoContratado(a: Omit<Admissao, 'id'>, temSenha: boolean): string[] {
+  const p: string[] = []
+  if (!a.nome.trim()) p.push('Nome completo')
+  if (!a.dataNascimento) p.push('Data de nascimento')
+  if (!a.sexo) p.push('Sexo')
+  if (!a.racaCor) p.push('Raça/cor')
+  if (!a.estadoCivil) p.push('Estado civil')
+  if (!a.grauInstrucao) p.push('Grau de instrução')
+  if (!a.telefone.trim()) p.push('Telefone')
+  if (!a.cep.trim() || !a.logradouro.trim() || !a.numero.trim() || !a.cidade.trim() || !a.estado.trim()) p.push('Endereço completo')
+  if (a.pis && !validarPis(a.pis)) p.push('PIS/NIS válido (confira os dígitos)')
+  if (a.dataNascimento && a.dataAdmissao && idadeEm(a.dataNascimento, a.dataAdmissao) < 16) p.push('Idade mínima de 16 anos')
+  for (const d of a.documentos) {
+    if (d.obrigatorio && !DOCUMENTOS_DA_EMPRESA.has(d.chave) && !(d.arquivos?.length || d.entregue)) p.push(`Anexo: ${d.nome}`)
+  }
+  if (!temSenha) p.push('Senha de acesso ao sistema')
   return p
 }
 

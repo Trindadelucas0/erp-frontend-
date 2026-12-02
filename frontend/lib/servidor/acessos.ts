@@ -220,8 +220,13 @@ function dataBr(iso: string) {
 
 /** Motivo de bloqueio do acesso, ou '' se pode entrar. */
 export function motivoBloqueio(f: Registro, hoje: string): string {
-  const acesso = f.acesso as (AcessoPessoa & { senhaHash?: string }) | undefined
-  if (!acesso?.habilitado) return 'Esta pessoa não tem acesso ao sistema.'
+  const acesso = f.acesso as (AcessoPessoa & { senhaHash?: string; aprovacao?: { status?: string } }) | undefined
+  if (!acesso?.habilitado) {
+    // O acesso liberado pelo Administrador (em qualquer tela) vale mais que o pedido da contratação.
+    if (acesso?.aprovacao?.status === 'pendente') return 'Seu acesso ainda aguarda a aprovação do administrador.'
+    if (acesso?.aprovacao?.status === 'recusado') return 'Seu acesso ao sistema não foi aprovado. Fale com o RH.'
+    return 'Esta pessoa não tem acesso ao sistema.'
+  }
   if (f.ativo === false) return 'Acesso bloqueado. Fale com o administrador.'
   const desligamento = f.dataDesligamento as string | null
   if (desligamento && desligamento <= hoje) return `Acesso encerrado: desligamento em ${dataBr(desligamento)}.`

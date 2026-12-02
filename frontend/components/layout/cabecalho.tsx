@@ -49,6 +49,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/separacao': 'Separação de pedidos',
   '/entregas': 'Entregas e retiradas',
   '/totem-retirada': 'Totem de retirada',
+  '/aprovacoes-pendentes': 'Aprovações pendentes',
   '/estrutura-wms': 'Estrutura WMS',
   '/contas-a-pagar': 'Contas a Pagar',
   '/contas-a-receber': 'Contas a Receber',

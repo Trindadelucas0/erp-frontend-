@@ -3,7 +3,46 @@ import { JORNADA_VAZIA, avisosJornada, validarJornada } from './jornadas'
 import { apurarMes, batidasEfetivas, minutosNoturnos, planejarAjustes, proximaMarcacao, type ApuracaoMes } from './ponto'
 import { CONFIG_FOLHA_PADRAO, calcularContracheque, calcularInss, calcularIrrf, completarConfigFolha, validarConfigFolha } from './folha'
 import { avisosProgramacao, diasDeDireito, maximoAbono, periodosAquisitivos, validarProgramacao, valorEstimadoFerias } from './ferias'
-import { idadeEm, novaAdmissao, pendenciasDaAdmissao, validarPis } from './admissao'
+import { idadeEm, novaAdmissao, pendenciasDaAdmissao, pendenciasDoContratado, validarPis } from './admissao'
+
+describe('Contratação pelo link (contratado)', () => {
+  const preenchida = {
+    ...novaAdmissao(),
+    cpf: '52998224725',
+    nome: 'Maria Teste',
+    dataNascimento: '1995-04-10',
+    sexo: 'F',
+    racaCor: 'parda',
+    estadoCivil: 'solteiro',
+    grauInstrucao: '07',
+    telefone: '(11) 99999-0000',
+    cep: '01310-100',
+    logradouro: 'Av. Paulista',
+    numero: '1000',
+    cidade: 'São Paulo',
+    estado: 'SP',
+  }
+  const comAnexos = {
+    ...preenchida,
+    documentos: preenchida.documentos.map((d) => (d.obrigatorio && d.chave !== 'aso' ? { ...d, arquivos: [{ id: 'a', nome: 'x.pdf', tipo: 'application/pdf', tamanho: 1, enviadoEm: '' }] } : d)),
+  }
+
+  it('pede anexos obrigatórios e senha, mas não o ASO (a empresa providencia)', () => {
+    const p = pendenciasDoContratado(preenchida, false)
+    expect(p).toContain('Senha de acesso ao sistema')
+    expect(p.some((x) => x.includes('RG e CPF'))).toBe(true)
+    expect(p.some((x) => x.includes('ASO'))).toBe(false)
+  })
+
+  it('libera o envio quando tudo está preenchido', () => {
+    expect(pendenciasDoContratado(comAnexos, true)).toEqual([])
+  })
+
+  it('exige endereço completo e telefone', () => {
+    const p = pendenciasDoContratado({ ...comAnexos, numero: '', telefone: ' ' }, true)
+    expect(p).toEqual(['Telefone', 'Endereço completo'])
+  })
+})
 
 const jornada = { ...JORNADA_VAZIA, nome: 'Comercial' }
 const opcoes = { hoje: '2026-11-10' }

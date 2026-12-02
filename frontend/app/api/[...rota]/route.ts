@@ -28,6 +28,7 @@ import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
+import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -1192,6 +1193,13 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
     return json(resposta.corpo, resposta.status)
   }
 
+  // Página do contratado (link da contratação): sem login, com o token do link e o CPF.
+  if (segmentos[0] === 'portal-contratado') {
+    const texto = req.method === 'GET' || req.method === 'DELETE' ? '' : await req.text()
+    const resposta = await tratarPortalContratado(req.method, segmentos, req.headers, texto)
+    return json(resposta.corpo, resposta.status)
+  }
+
   const corpo = await lerCorpo(req)
 
   // Uma vez: papéis viram cargos com acesso e usuários viram funcionários.
@@ -1226,13 +1234,13 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
       (recurso === 'funcionarios' || recurso === 'cargos') && segmentos[1]
         ? colecao(banco, recurso).find((r) => r.id === segmentos[1])
         : undefined
-    const concluiAdmissaoComAcesso =
-      recurso === 'admissoes' && segmentos[2] === 'concluir' && !!(corpo.acesso as { habilitado?: boolean } | undefined)?.habilitado
+    // Aprovar a contratação não libera acesso: o acesso fica pendente para o Administrador
+    // (tela Aprovações pendentes), então o RH pode aprovar a admissão.
     // Excluir um cargo que dá acesso (ex.: Administrador) também é mudança de acesso.
     const excluiCargoComAcesso =
       req.method === 'DELETE' && recurso === 'cargos' && alteraAcesso('cargos', { acesso: existente?.acesso }, undefined)
     const mudaAcesso = req.method !== 'DELETE' && alteraAcesso(recurso, corpo, existente)
-    if (concluiAdmissaoComAcesso || excluiCargoComAcesso || mudaAcesso) {
+    if (excluiCargoComAcesso || mudaAcesso) {
       return erro('Só o Administrador altera acessos ao sistema.', 403)
     }
   }
@@ -1287,6 +1295,12 @@ async function rotear(
       if (falha instanceof ErroIa) return erro(falha.message, falha.status)
       throw falha
     }
+  }
+
+  if (segmentos[0] === 'admissoes' || segmentos[0] === 'aprovacoes-pendentes') {
+    const ehAdmin = montarPerfilPessoa(await lerBanco(), usuario).ehAdmin
+    const contratacao = await tratarContratacao(req.method, segmentos, corpo, usuario, ehAdmin)
+    if (contratacao) return json(contratacao.corpo, contratacao.status)
   }
 
   const pontoRep = await tratarPontoRep(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
