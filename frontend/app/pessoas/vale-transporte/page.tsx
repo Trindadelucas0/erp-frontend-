@@ -3,8 +3,9 @@
 /**
  * Pessoas › Vale-transporte — o VT é de cada funcionário:
  *  - Linhas e tarifas: o RH cadastra as linhas da região (o funcionário escolhe, não digita valor).
- *  - Trajetos: o funcionário declara (no link de admissão, ou o RH registra a declaração dele) e o
- *    RH aprova — pode trocar por linhas mais baratas, com motivo. O contracheque usa só o aprovado.
+ *  - Trajetos: na contratação o RH aprova junto com a admissão; para quem já é funcionário, o RH
+ *    define e aprova aqui num passo só (pode trocar por linhas mais baratas; motivo se diferente da
+ *    declaração pendente). O contracheque usa só o aprovado.
  *  - Teto por dia (opcional): avisa quando o trajeto passa do valor.
  */
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
@@ -99,7 +100,7 @@ function Conteudo() {
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
       <CardPadrao
         titulo="Vale-transporte"
-        descricao="Cada funcionário declara o trajeto escolhendo as linhas da lista; o RH aprova (pode trocar por linhas mais baratas). O contracheque usa só o trajeto aprovado."
+        descricao="Na contratação, o RH aprova o trajeto junto com a admissão. Para quem já é funcionário, o RH define e aprova aqui (pode trocar por linhas mais baratas). O contracheque usa só o trajeto aprovado."
       >
         <Abas
           className="mb-4"
@@ -124,7 +125,7 @@ function Conteudo() {
                   <option value="aguardando">Só os que aguardam aprovação</option>
                 </select>
               </div>
-              <p className="pb-2 text-xs text-muted-foreground">Clique num funcionário para registrar a declaração dele ou aprovar o trajeto.</p>
+              <p className="pb-2 text-xs text-muted-foreground">Clique num funcionário para definir e aprovar o trajeto dele (vale no contracheque na hora).</p>
             </div>
             <div className="overflow-x-auto rounded-md border border-border">
               <table className="w-full min-w-[860px] text-sm">
@@ -257,47 +258,33 @@ function ModalFuncionario({
   aoFechar: () => void
   aoSalvar: (texto: string) => void
 }) {
+  // Declaração do funcionário ainda não aprovada (ex.: registrada antes desta tela mudar para um passo só).
+  const pendente = f.situacao === 'aguardando' && f.declarado.length > 0
   const [opta, setOpta] = useState(f.optaValeTransporte)
-  const [declarado, setDeclarado] = useState<TrechoVT[]>(f.declarado)
-  // A aprovação começa pelo que o funcionário declarou (ou pelo aprovado, se não há declaração nova).
-  const [aprovado, setAprovado] = useState<TrechoVT[]>(f.situacao === 'aprovado' && f.aprovado ? f.aprovado : f.declarado)
-  const [motivo, setMotivo] = useState(f.situacao === 'aprovado' ? f.motivoAjuste : '')
+  // Começa pelo que está valendo; se há declaração pendente, por ela.
+  const [trechos, setTrechos] = useState<TrechoVT[]>(pendente ? f.declarado : f.aprovado ?? f.declarado)
+  const [motivo, setMotivo] = useState('')
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
 
-  const declaracaoAlterada = opta !== f.optaValeTransporte || trajetoAjustado(declarado, f.declarado)
+  const custo = custoDia(trechos, linhas)
   const custoDeclarado = custoDia(f.declarado, linhas)
-  const custoAprovado = custoDia(aprovado, linhas)
-  const ajustado = trajetoAjustado(f.declarado, aprovado)
+  const ajustado = pendente && trajetoAjustado(f.declarado, trechos)
+  const semMudanca = opta === f.optaValeTransporte && !pendente && f.situacao === 'aprovado' && !trajetoAjustado(f.aprovado ?? [], trechos)
 
-  async function salvarDeclaracao() {
+  async function salvar() {
     if (opta) {
-      const e = validarTrechos(declarado, linhas)
+      const e = validarTrechos(trechos, linhas, false)
       if (e) return setErro(e)
+      if (ajustado && !motivo.trim()) return setErro('O trajeto é diferente do que o funcionário declarou: informe o motivo.')
     }
     setSalvando(true)
     setErro('')
     try {
-      await clienteHttp.put(`/vale-transporte/${f.id}/declaracao`, { optaValeTransporte: opta, trechos: declarado })
-      aoSalvar(opta ? `Declaração de ${f.nome} registrada. Agora aprove o trajeto.` : `${f.nome}: não usa vale-transporte.`)
+      await clienteHttp.post(`/vale-transporte/${f.id}/aprovar`, { optaValeTransporte: opta, trechos, motivo })
+      aoSalvar(opta ? `Vale-transporte de ${f.nome} aprovado: ${formatarMoeda(custo)} por dia. Já vale no próximo contracheque.` : `${f.nome}: não usa vale-transporte.`)
     } catch (err) {
-      setErro(mensagemDeErroApi(err, 'Não foi possível salvar a declaração.'))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  async function aprovar() {
-    const e = validarTrechos(aprovado, linhas, false)
-    if (e) return setErro(e)
-    if (ajustado && !motivo.trim()) return setErro('O trajeto aprovado é diferente do declarado: informe o motivo.')
-    setSalvando(true)
-    setErro('')
-    try {
-      await clienteHttp.post(`/vale-transporte/${f.id}/aprovar`, { trechos: aprovado, motivo })
-      aoSalvar(`Trajeto de ${f.nome} aprovado: ${formatarMoeda(custoAprovado)} por dia.`)
-    } catch (err) {
-      setErro(mensagemDeErroApi(err, 'Não foi possível aprovar o trajeto.'))
+      setErro(mensagemDeErroApi(err, 'Não foi possível salvar o vale-transporte.'))
     } finally {
       setSalvando(false)
     }
@@ -311,89 +298,83 @@ function ModalFuncionario({
       descricao={ROTULO_SITUACAO_VT[f.situacao]}
       largura="2xl"
       rodape={
-        <Button type="button" variant="outline" name="fechar-vt" onClick={aoFechar} disabled={salvando}>
-          Fechar
-        </Button>
+        <>
+          <Button type="button" variant="outline" name="cancelar-vt" onClick={aoFechar} disabled={salvando}>
+            Cancelar
+          </Button>
+          <BotaoPrimario type="button" name="salvar-vt" onClick={() => void salvar()} disabled={salvando || semMudanca}>
+            {salvando ? 'Salvando...' : opta ? `Salvar e aprovar trajeto (${formatarMoeda(custo)} por dia)` : 'Salvar: não usa vale-transporte'}
+          </BotaoPrimario>
+        </>
       }
     >
       <div className="space-y-5">
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
+        <p className="text-xs text-muted-foreground">
+          O RH registra o trajeto que o funcionário informou (guarde a declaração assinada) e já aprova: vale no contracheque a partir do próximo cálculo. Pode
+          trocar por linhas mais baratas que façam o mesmo caminho.
+        </p>
 
-        <section aria-labelledby="vt-titulo-declaracao" className="space-y-3 rounded-md border border-border p-4">
-          <h3 id="vt-titulo-declaracao" className="text-sm font-semibold">
-            1. Declaração do funcionário
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            Vem do link de admissão. Quando o funcionário pedir mudança (endereço ou trajeto), registre aqui o que ele declarou e guarde a declaração assinada.
-            {f.declaradoEm && ` Última declaração: ${dataHora(f.declaradoEm)}.`}
-          </p>
-          <fieldset className="flex flex-wrap gap-4">
-            <legend className="mb-1 text-sm font-medium">Usa vale-transporte?</legend>
-            {([
-              [true, 'Sim'],
-              [false, 'Não (desconto zero)'],
-            ] as const).map(([valor, rotulo]) => (
-              <div key={String(valor)} className="flex items-center gap-2">
-                <input id={`vt-opta-${valor}`} name="vt-opta" type="radio" className="size-4" checked={opta === valor} onChange={() => setOpta(valor)} />
-                <label htmlFor={`vt-opta-${valor}`} className="text-sm">
-                  {rotulo}
-                </label>
-              </div>
-            ))}
-          </fieldset>
-          {opta && <EditorTrajetoVt prefixo="vt-declarado" rotulo="Trajeto declarado" trechos={declarado} linhas={linhas} aoMudar={setDeclarado} />}
-          <Button type="button" variant="outline" name="salvar-declaracao-vt" onClick={() => void salvarDeclaracao()} disabled={salvando || !declaracaoAlterada}>
-            {salvando ? 'Salvando...' : 'Salvar declaração'}
-          </Button>
-          {declaracaoAlterada && <p className="text-xs text-destructive">Há mudanças na declaração ainda não salvas.</p>}
-        </section>
+        <fieldset className="flex flex-wrap gap-4">
+          <legend className="mb-1 text-sm font-medium">Usa vale-transporte?</legend>
+          {([
+            [true, 'Sim'],
+            [false, 'Não (desconto zero)'],
+          ] as const).map(([valor, rotulo]) => (
+            <div key={String(valor)} className="flex items-center gap-2">
+              <input id={`vt-opta-${valor}`} name="vt-opta" type="radio" className="size-4" checked={opta === valor} onChange={() => setOpta(valor)} />
+              <label htmlFor={`vt-opta-${valor}`} className="text-sm">
+                {rotulo}
+              </label>
+            </div>
+          ))}
+        </fieldset>
 
-        {f.optaValeTransporte && f.declarado.length > 0 && !declaracaoAlterada && (
-          <section aria-labelledby="vt-titulo-aprovacao" className="space-y-3 rounded-md border border-border p-4">
-            <h3 id="vt-titulo-aprovacao" className="text-sm font-semibold">
-              2. Aprovação do RH (é o que vale no contracheque)
-            </h3>
-            <p className="text-sm">
-              Declarado: <strong>{descreverTrajeto(f.declarado, linhas)}</strong> — {formatarMoeda(custoDeclarado)} por dia.
-            </p>
-            {acimaDoTeto(custoDeclarado, config) && (
+        {opta && (
+          <>
+            {pendente && (
+              <p className="text-sm">
+                O funcionário declarou: <strong>{descreverTrajeto(f.declarado, linhas)}</strong> — {formatarMoeda(custoDeclarado)} por dia (em {dataHora(f.declaradoEm)}).
+              </p>
+            )}
+            <EditorTrajetoVt prefixo="vt-trajeto" rotulo="Trajeto aprovado (é o que vale no contracheque)" trechos={trechos} linhas={linhas} aoMudar={setTrechos} soAtivas={false} />
+            {acimaDoTeto(custo, config) && (
               <Aviso tipo="alerta">
-                Custo declarado de {formatarMoeda(custoDeclarado)} por dia, acima do teto de {formatarMoeda(config.tetoDia ?? 0)}: confira se há linha mais barata para o mesmo trajeto.
+                {formatarMoeda(custo)} por dia, acima do teto de {formatarMoeda(config.tetoDia ?? 0)}: confira se há linha mais barata para o mesmo trajeto.
               </Aviso>
             )}
-            <EditorTrajetoVt prefixo="vt-aprovado" rotulo="Trajeto aprovado (troque por linhas mais baratas, se houver)" trechos={aprovado} linhas={linhas} aoMudar={setAprovado} soAtivas={false} />
             {ajustado && (
-              <p className="text-sm">
-                {custoAprovado < custoDeclarado
-                  ? `Economia de ${formatarMoeda(custoDeclarado - custoAprovado)} por dia em relação ao declarado.`
-                  : `O aprovado custa ${formatarMoeda(custoAprovado - custoDeclarado)} a mais por dia que o declarado.`}
-              </p>
+              <>
+                <p className="text-sm">
+                  {custo < custoDeclarado
+                    ? `Economia de ${formatarMoeda(custoDeclarado - custo)} por dia em relação ao declarado.`
+                    : 'Diferente do que o funcionário declarou.'}
+                </p>
+                <div className="space-y-1">
+                  <label htmlFor="vt-motivo" className="text-sm font-medium">
+                    Motivo do ajuste<span className="text-destructive"> (obrigatório)</span>
+                  </label>
+                  <textarea
+                    id="vt-motivo"
+                    name="vt-motivo"
+                    rows={2}
+                    maxLength={300}
+                    placeholder="Ex.: linha 0.112 faz o mesmo trajeto e é R$ 1,00 mais barata"
+                    className={classesCampo + ' h-auto'}
+                    value={motivo}
+                    onChange={(e) => setMotivo(e.target.value)}
+                  />
+                </div>
+              </>
             )}
-            <div className="space-y-1">
-              <label htmlFor="vt-motivo" className="text-sm font-medium">
-                Motivo do ajuste{ajustado && <span className="text-destructive"> (obrigatório: o aprovado é diferente do declarado)</span>}
-              </label>
-              <textarea
-                id="vt-motivo"
-                name="vt-motivo"
-                rows={2}
-                maxLength={300}
-                placeholder="Ex.: linha 0.112 faz o mesmo trajeto e é R$ 1,00 mais barata"
-                className={classesCampo + ' h-auto'}
-                value={motivo}
-                onChange={(e) => setMotivo(e.target.value)}
-              />
-            </div>
-            <BotaoPrimario type="button" name="aprovar-trajeto-vt" onClick={() => void aprovar()} disabled={salvando}>
-              {salvando ? 'Salvando...' : `Aprovar trajeto (${formatarMoeda(custoAprovado)} por dia)`}
-            </BotaoPrimario>
-            {f.aprovadoEm && (
-              <p className="text-xs text-muted-foreground">
-                Aprovação em vigor: {f.aprovado ? descreverTrajeto(f.aprovado, linhas) : '—'} ({f.custoAprovado != null ? formatarMoeda(f.custoAprovado) : '—'} por dia), em {dataHora(f.aprovadoEm)} por{' '}
-                {f.aprovadoPor}.{f.motivoAjuste && ` Motivo: ${f.motivoAjuste}`}
-              </p>
-            )}
-          </section>
+          </>
+        )}
+
+        {f.aprovadoEm && (
+          <p className="text-xs text-muted-foreground">
+            Em vigor: {f.aprovado ? descreverTrajeto(f.aprovado, linhas) : '—'} ({f.custoAprovado != null ? formatarMoeda(f.custoAprovado) : '—'} por dia), aprovado em{' '}
+            {dataHora(f.aprovadoEm)} por {f.aprovadoPor}.{f.motivoAjuste && ` Motivo: ${f.motivoAjuste}`}
+          </p>
         )}
 
         {f.historico.length > 0 && (

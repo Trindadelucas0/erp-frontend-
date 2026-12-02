@@ -359,21 +359,36 @@ export async function tratarPessoas(
         vt.historico.push({ em: agora, por, texto: opta ? `Declaração registrada: ${trechos.length} condução(ões).` : 'Não usa vale-transporte.' })
       })
     }
-    // RH aprova o trajeto (pode trocar por linhas mais baratas, com motivo).
+    // RH define e aprova o trajeto num passo só (funcionário já contratado): vale no contracheque na hora.
+    // { optaValeTransporte, trechos, motivo }. O motivo só é pedido quando havia uma declaração
+    // pendente do funcionário e o RH aprova um trajeto diferente dela.
     if (id && acao === 'aprovar' && metodo === 'POST') {
+      const banco = await lerBanco()
+      const f = colecao(banco, 'funcionarios').find((x) => x.id === id)
+      if (!f) return falha('Funcionário não encontrado.', 404)
+      const opta = corpo.optaValeTransporte === undefined ? !!f.optaValeTransporte : corpo.optaValeTransporte === true
+      if (!opta) {
+        return gravarVt(id, (fx, vt, agora, por) => {
+          fx.optaValeTransporte = false
+          vt.historico.push({ em: agora, por, texto: 'Não usa vale-transporte.' })
+        })
+      }
       const trechos = limparTrechos(corpo.trechos)
       const motivo = String(corpo.motivo ?? '').trim().slice(0, 300)
-      const banco = await lerBanco()
       const linhas = linhasTransporte(banco)
       const erro = validarTrechos(trechos, linhas, false)
       if (erro) return falha(erro)
-      const f = colecao(banco, 'funcionarios').find((x) => x.id === id)
-      if (!f) return falha('Funcionário não encontrado.', 404)
-      if (!f.optaValeTransporte) return falha('Este funcionário não usa vale-transporte.')
-      const declarado = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined).declarado
-      const ajustado = trajetoAjustado(declarado, trechos)
-      if (ajustado && !motivo) return falha('O trajeto aprovado é diferente do declarado: informe o motivo (ex.: linha mais barata no mesmo trajeto).')
-      return gravarVt(id, (_f, vt, agora, por) => {
+      const atual = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
+      const pendente = situacaoVt(true, atual) === 'aguardando' && atual.declarado.length > 0
+      const ajustado = pendente && trajetoAjustado(atual.declarado, trechos)
+      if (ajustado && !motivo) return falha('O trajeto aprovado é diferente do que o funcionário declarou: informe o motivo (ex.: linha mais barata no mesmo trajeto).')
+      return gravarVt(id, (fx, vt, agora, por) => {
+        fx.optaValeTransporte = true
+        // Sem declaração pendente, o que o RH registra é a declaração do funcionário e a aprovação ao mesmo tempo.
+        if (!pendente) {
+          vt.declarado = trechos
+          vt.declaradoEm = agora
+        }
         vt.aprovado = trechos
         vt.aprovadoEm = agora
         vt.aprovadoPor = por
