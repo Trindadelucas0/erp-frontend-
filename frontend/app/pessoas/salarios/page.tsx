@@ -37,6 +37,10 @@ import {
   type RegraSalario,
 } from '@/lib/rh/folha'
 import type { Cargo } from '@/lib/rh/desempenho'
+import type { SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
+
+/** AAAA-MM-DD → DD/MM/AAAA */
+const dataBr = (iso: string) => iso.split('-').reverse().join('/')
 
 type Aba = 'salarios' | 'comissoes' | 'legais'
 
@@ -148,18 +152,50 @@ function ConteudoSalarios() {
   const comissoes = useColecao<RegraComissao>('/regras-comissao', 'regras')
   const cargos = useColecao<Cargo>('/cargos', 'cargos')
   const [config, setConfig] = useState<ConfigFolha>(CONFIG_FOLHA_PADRAO)
+  const [configCarregada, setConfigCarregada] = useState(false)
   const [mensagem, setMensagem] = useState('')
+  const [oficial, setOficial] = useState<SalarioMinimoOficial | null>(null)
 
   useEffect(() => {
     clienteHttp
       .get<{ config: ConfigFolha }>('/configuracoes-rh')
-      .then(({ data }) => data.config && setConfig(data.config))
+      .then(({ data }) => {
+        if (data.config) setConfig(data.config)
+        setConfigCarregada(true)
+      })
+      .catch(() => undefined)
+    // Se o Banco Central não responder, a tela segue normal (sem aviso).
+    clienteHttp
+      .get<SalarioMinimoOficial>('/configuracoes-rh/salario-minimo-oficial')
+      .then(({ data }) => setOficial(data))
       .catch(() => undefined)
   }, [])
+
+  // Em janeiro o BC demora alguns dias para publicar: se a série ainda não chegou ao mês atual
+  // e mostra um valor menor, o RH provavelmente já salvou o novo — não avisa.
+  const mesAtual = new Date().toISOString().slice(0, 7)
+  const minimoDiferente =
+    configCarregada &&
+    oficial &&
+    Math.abs(oficial.valor - config.salarioMinimo) >= 0.01 &&
+    (oficial.valor > config.salarioMinimo || oficial.ultimaReferencia.slice(0, 7) >= mesAtual)
 
   return (
     <div className="space-y-4">
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
+      {minimoDiferente && (
+        <Aviso tipo="alerta">
+          <span className="block">
+            O Banco Central informa salário mínimo de <strong>{formatarMoeda(oficial.valor)}</strong> desde {dataBr(oficial.vigenteDesde)}; o sistema usa{' '}
+            <strong>{formatarMoeda(config.salarioMinimo)}</strong>. Confira e atualize em “Valores legais”.
+          </span>
+          {aba !== 'legais' && (
+            <Button type="button" variant="outline" size="sm" className="mt-2" name="ir-valores-legais" onClick={() => setAba('legais')}>
+              Abrir valores legais
+            </Button>
+          )}
+        </Aviso>
+      )}
       <CardPadrao titulo="Salários" descricao="Como o salário de cada cargo é composto. Usado para gerar os contracheques.">
         <Abas
           className="mb-4"
@@ -650,9 +686,31 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
   const [f, setF] = useState(inicial)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
+  const [buscandoBc, setBuscandoBc] = useState(false)
+  const [retornoBc, setRetornoBc] = useState<{ tipo: 'info' | 'erro'; texto: string } | null>(null)
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setF(inicial()), [config])
+
+  async function buscarNoBancoCentral() {
+    setBuscandoBc(true)
+    setRetornoBc(null)
+    try {
+      const { data } = await clienteHttp.get<SalarioMinimoOficial>('/configuracoes-rh/salario-minimo-oficial')
+      set('minimo', formatarValor(data.valor))
+      const igual = Math.abs(data.valor - config.salarioMinimo) < 0.01
+      setRetornoBc({
+        tipo: 'info',
+        texto: igual
+          ? `Banco Central: ${formatarMoeda(data.valor)} desde ${dataBr(data.vigenteDesde)}. É o mesmo valor já salvo.`
+          : `Banco Central: ${formatarMoeda(data.valor)} desde ${dataBr(data.vigenteDesde)}. Valor preenchido no campo: confira e clique em “Salvar valores legais”.`,
+      })
+    } catch (err) {
+      setRetornoBc({ tipo: 'erro', texto: mensagemDeErroApi(err, 'Não foi possível consultar o Banco Central agora.') })
+    } finally {
+      setBuscandoBc(false)
+    }
+  }
 
   const set = <K extends keyof ReturnType<typeof inicial>>(k: K, v: ReturnType<typeof inicial>[K]) => setF((x) => ({ ...x, [k]: v }))
   const valor = (t: string) => interpretarValor(t) ?? NaN
@@ -715,6 +773,17 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
           <InputPadrao rotulo="Adicional noturno (%)" name="adicionalNoturno" type="number" min={20} value={f.noturno} onChange={(e) => set('noturno', e.target.value)} />
           <InputPadrao rotulo="FGTS (%)" name="aliquotaFgts" inputMode="decimal" value={f.fgts} onChange={(e) => set('fgts', e.target.value)} />
           <InputPadrao rotulo="Desconto do vale-transporte (até %)" name="percentualValeTransporte" inputMode="decimal" value={f.vt} onChange={(e) => set('vt', e.target.value)} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" name="buscar-salario-minimo-bc" disabled={buscandoBc} onClick={buscarNoBancoCentral}>
+            {buscandoBc ? 'Consultando o Banco Central…' : 'Buscar salário mínimo no Banco Central'}
+          </Button>
+          {retornoBc && (
+            <p role="status" className={cn('text-xs', retornoBc.tipo === 'erro' ? 'text-destructive' : 'text-muted-foreground')}>
+              {retornoBc.tipo === 'erro' ? 'Erro: ' : ''}
+              {retornoBc.texto}
+            </p>
+          )}
         </div>
         <p className="text-xs text-muted-foreground">
           Mínimos legais: hora extra 50% (CF art. 7º, XVI), 100% em descanso, noturno 20% com hora de 52min30s (art. 73), vale-transporte até 6% (Lei 7.418/1985), FGTS 8%.

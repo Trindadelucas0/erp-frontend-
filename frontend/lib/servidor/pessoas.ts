@@ -3,6 +3,7 @@
  * O CRUD simples (jornadas, cargos, regras, ponto, férias...) fica no genérico.
  *
  *   GET|PUT /configuracoes-rh            → salário mínimo, tabela do INSS
+ *   GET      /configuracoes-rh/salario-minimo-oficial → valor publicado pelo Banco Central
  *   GET|PUT /feriados/:ano               → calendário de feriados (trabalha/folga e feriados locais)
  *   GET      /meu-ponto                  → marcações de hoje (o ponto é registrado só no terminal de ponto)
  *   POST    /registros-ponto/ajustar     → gestor inclui/desconsidera marcações ou abona, com motivo
@@ -24,6 +25,7 @@ import {
   type RegraSalario,
 } from '@/lib/rh/folha'
 import { JORNADA_VAZIA, validarJornada, type Jornada } from '@/lib/rh/jornadas'
+import { interpretarSerieSalarioMinimo, urlSalarioMinimoBc, type SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
 import { datasDeFolga, feriadosDoAno, validarFeriadoLocal, type CalendarioAno, type DecisaoFeriado } from '@/lib/rh/feriados'
 import {
   TIPOS_ABONO,
@@ -70,6 +72,22 @@ export function feriadosFolgaDoMes(banco: Banco, competencia: string): string[] 
   return datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))).filter((d) => d.startsWith(competencia))
 }
 
+/** Consulta ao BC guardada por 6 horas (a série muda no máximo uma vez por mês). */
+let cacheSalarioMinimo: { em: number; dado: SalarioMinimoOficial } | null = null
+
+async function salarioMinimoDoBancoCentral(): Promise<SalarioMinimoOficial | null> {
+  if (cacheSalarioMinimo && Date.now() - cacheSalarioMinimo.em < 6 * 60 * 60 * 1000) return cacheSalarioMinimo.dado
+  try {
+    const resposta = await fetch(urlSalarioMinimoBc(), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000), cache: 'no-store' })
+    if (!resposta.ok) return null
+    const dado = interpretarSerieSalarioMinimo(await resposta.json())
+    if (dado) cacheSalarioMinimo = { em: Date.now(), dado }
+    return dado
+  } catch {
+    return null
+  }
+}
+
 function somenteDigitos(v: unknown) {
   return String(v ?? '').replace(/\D/g, '')
 }
@@ -113,6 +131,14 @@ export async function tratarPessoas(
       return { corpo: { ano, feriados: feriadosDoAno(ano, cal), calendario: cal, ok: true } }
     }
     return null
+  }
+
+  // Salário mínimo publicado pelo Banco Central (só consulta; quem salva é o RH).
+  if (recurso === 'configuracoes-rh' && id === 'salario-minimo-oficial') {
+    if (metodo !== 'GET') return null
+    const oficial = await salarioMinimoDoBancoCentral()
+    if (!oficial) return falha('Não foi possível consultar o Banco Central agora. Tente de novo mais tarde ou digite o valor.', 502)
+    return { corpo: { ...oficial, fonte: 'Banco Central do Brasil (SGS, série 1619)' } }
   }
 
   if (recurso === 'configuracoes-rh') {
