@@ -26,6 +26,22 @@ import {
 } from '@/lib/rh/folha'
 import { JORNADA_VAZIA, validarJornada, type Jornada } from '@/lib/rh/jornadas'
 import { interpretarSerieSalarioMinimo, urlSalarioMinimoBc, type SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
+import {
+  completarVt,
+  custoAprovadoDia,
+  custoDia,
+  limparTrechos,
+  situacaoVt,
+  trajetoAjustado,
+  validarConfigVt,
+  validarLinha,
+  validarTrechos,
+  vtVazio,
+  type ConfigValeTransporte,
+  type LinhaTransporte,
+  type TipoConducao,
+  type ValeTransporteFuncionario,
+} from '@/lib/rh/vale-transporte'
 import { datasDeFolga, feriadosDoAno, validarFeriadoLocal, type CalendarioAno, type DecisaoFeriado } from '@/lib/rh/feriados'
 import {
   TIPOS_ABONO,
@@ -72,6 +88,28 @@ function calendarioDoAno(banco: Banco, ano: number): CalendarioAno {
 export function feriadosFolgaDoMes(banco: Banco, competencia: string): string[] {
   const ano = Number(competencia.slice(0, 4))
   return datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))).filter((d) => d.startsWith(competencia))
+}
+
+export function linhasTransporte(banco: Banco): LinhaTransporte[] {
+  return (colecao(banco, 'linhasTransporte') as unknown as LinhaTransporte[]).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+}
+
+function configVt(banco: Banco): ConfigValeTransporte {
+  const c = banco.configValeTransporte as Partial<ConfigValeTransporte> | undefined
+  return { tetoDia: c?.tetoDia ?? null }
+}
+
+/** Nomes de quem tem a linha no trajeto (declarado ou aprovado), inclusive em admissões abertas. */
+function quemUsaLinha(banco: Banco, linhaId: string): string[] {
+  const nomes: string[] = []
+  for (const f of colecao(banco, 'funcionarios')) {
+    const vt = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
+    if ([...vt.declarado, ...(vt.aprovado ?? [])].some((t) => t.linhaId === linhaId)) nomes.push(String(f.nome))
+  }
+  for (const a of colecao(banco, 'admissoes')) {
+    if (limparTrechos(a.vtTrajeto).some((t) => t.linhaId === linhaId) && !['concluida', 'cancelada'].includes(String(a.status))) nomes.push(`${String(a.nome || 'admissão')} (admissão)`)
+  }
+  return nomes
 }
 
 /** Consulta ao BC guardada por 6 horas (a série muda no máximo uma vez por mês). */
@@ -133,6 +171,146 @@ export async function tratarPessoas(
       return { corpo: { ano, feriados: feriadosDoAno(ano, cal), calendario: cal, ok: true } }
     }
     return null
+  }
+
+  // ─── Vale-transporte: linhas e tarifas ─────────────────────────────────────
+  if (recurso === 'linhas-transporte') {
+    if (metodo === 'GET') return { corpo: { linhas: linhasTransporte(await lerBanco()) } }
+    const dados = {
+      nome: String(corpo.nome ?? '').trim().slice(0, 80),
+      tipo: String(corpo.tipo ?? '') as TipoConducao,
+      tarifa: Math.round(Number(corpo.tarifa) * 100) / 100,
+      ativa: corpo.ativa !== false,
+    }
+    if (metodo === 'POST' && !id) {
+      const erro = validarLinha(dados)
+      if (erro) return falha(erro)
+      const linha: LinhaTransporte = { id: novoId(), ...dados }
+      await alterarBanco((b) => {
+        colecao(b, 'linhasTransporte').push(linha as unknown as Registro)
+      })
+      return { corpo: { linha }, status: 201 }
+    }
+    if ((metodo === 'PUT' || metodo === 'PATCH') && id) {
+      const erro = validarLinha(dados)
+      if (erro) return falha(erro)
+      let achou = false
+      await alterarBanco((b) => {
+        const l = colecao(b, 'linhasTransporte').find((x) => x.id === id)
+        if (!l) return
+        Object.assign(l, dados)
+        achou = true
+      })
+      return achou ? { corpo: { linha: { id, ...dados } } } : falha('Linha não encontrada.', 404)
+    }
+    if (metodo === 'DELETE' && id) {
+      const banco = await lerBanco()
+      const quem = quemUsaLinha(banco, id)
+      if (quem.length) return falha(`Esta linha está no trajeto de ${quem.slice(0, 3).join(', ')}${quem.length > 3 ? ' e outros' : ''}. Marque como inativa em vez de excluir.`, 409)
+      await alterarBanco((b) => {
+        b.linhasTransporte = colecao(b, 'linhasTransporte').filter((x) => x.id !== id)
+      })
+      return { corpo: { ok: true } }
+    }
+    return null
+  }
+
+  // ─── Vale-transporte: trajetos dos funcionários e aprovação do RH ──────────
+  if (recurso === 'vale-transporte') {
+    if (metodo === 'GET' && !id) {
+      const banco = await lerBanco()
+      const linhas = linhasTransporte(banco)
+      const funcionarios = colecao(banco, 'funcionarios')
+        .filter((f) => !f.externo && !f.dataDesligamento)
+        .map((f) => {
+          const vt = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
+          return {
+            id: String(f.id),
+            nome: String(f.nome ?? ''),
+            cargo: String(f.cargo ?? ''),
+            optaValeTransporte: !!f.optaValeTransporte,
+            situacao: situacaoVt(!!f.optaValeTransporte, vt),
+            ...vt,
+            custoDeclarado: custoDia(vt.declarado, linhas),
+            custoAprovado: vt.aprovado ? custoDia(vt.aprovado, linhas) : null,
+          }
+        })
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      return { corpo: { linhas, config: configVt(banco), funcionarios } }
+    }
+    if (id === 'config' && (metodo === 'PUT' || metodo === 'PATCH')) {
+      const teto = corpo.tetoDia === null || corpo.tetoDia === '' || corpo.tetoDia === undefined ? null : Math.round(Number(corpo.tetoDia) * 100) / 100
+      const config: ConfigValeTransporte = { tetoDia: teto }
+      const erro = validarConfigVt(config)
+      if (erro) return falha(erro)
+      await alterarBanco((b) => {
+        b.configValeTransporte = config
+      })
+      return { corpo: { config } }
+    }
+    // RH registra o que o funcionário declarou (usa ou não; trajeto). O aprovado continua valendo até nova aprovação.
+    if (id && acao === 'declaracao' && (metodo === 'PUT' || metodo === 'POST')) {
+      const opta = corpo.optaValeTransporte === true
+      const trechos = limparTrechos(corpo.trechos)
+      const banco = await lerBanco()
+      if (opta) {
+        const erro = validarTrechos(trechos, linhasTransporte(banco))
+        if (erro) return falha(erro)
+      }
+      return gravarVt(id, (f, vt, agora, por) => {
+        f.optaValeTransporte = opta
+        if (opta) {
+          vt.declarado = trechos
+          vt.declaradoEm = agora
+        }
+        vt.historico.push({ em: agora, por, texto: opta ? `Declaração registrada: ${trechos.length} condução(ões).` : 'Não usa vale-transporte.' })
+      })
+    }
+    // RH aprova o trajeto (pode trocar por linhas mais baratas, com motivo).
+    if (id && acao === 'aprovar' && metodo === 'POST') {
+      const trechos = limparTrechos(corpo.trechos)
+      const motivo = String(corpo.motivo ?? '').trim().slice(0, 300)
+      const banco = await lerBanco()
+      const linhas = linhasTransporte(banco)
+      const erro = validarTrechos(trechos, linhas, false)
+      if (erro) return falha(erro)
+      const f = colecao(banco, 'funcionarios').find((x) => x.id === id)
+      if (!f) return falha('Funcionário não encontrado.', 404)
+      if (!f.optaValeTransporte) return falha('Este funcionário não usa vale-transporte.')
+      const declarado = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined).declarado
+      const ajustado = trajetoAjustado(declarado, trechos)
+      if (ajustado && !motivo) return falha('O trajeto aprovado é diferente do declarado: informe o motivo (ex.: linha mais barata no mesmo trajeto).')
+      return gravarVt(id, (_f, vt, agora, por) => {
+        vt.aprovado = trechos
+        vt.aprovadoEm = agora
+        vt.aprovadoPor = por
+        vt.motivoAjuste = ajustado ? motivo : ''
+        vt.historico.push({
+          em: agora,
+          por,
+          texto: `Trajeto aprovado: R$ ${custoDia(trechos, linhas).toFixed(2).replace('.', ',')} por dia${ajustado ? ` (ajustado: ${motivo})` : ''}.`,
+        })
+      })
+    }
+    return null
+  }
+
+  async function gravarVt(
+    funcionarioId: string,
+    mudar: (f: Registro, vt: ValeTransporteFuncionario, agora: string, por: string) => void
+  ): Promise<Resposta> {
+    let achou = false
+    await alterarBanco((b) => {
+      const f = colecao(b, 'funcionarios').find((x) => x.id === funcionarioId)
+      if (!f) return
+      const vt = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
+      const agora = new Date().toISOString()
+      mudar(f, vt, agora, String(usuario.nome ?? usuario.id))
+      f.valeTransporte = vt
+      f.updatedAt = agora
+      achou = true
+    })
+    return achou ? { corpo: { ok: true } } : falha('Funcionário não encontrado.', 404)
   }
 
   // Regras de comissão: as de Pessoas › Salários › aba "Comissão de vendas" (GET|PUT /comissao-vendas).
@@ -339,6 +517,16 @@ export async function tratarPessoas(
         nacionalidade: adm.nacionalidade || null,
         dependentesIrrf: Number(adm.dependentesIrrf) || 0,
         optaValeTransporte: !!adm.optaValeTransporte,
+        // Trajeto declarado no link de admissão: aguarda a aprovação do RH em Pessoas › Vale-transporte.
+        valeTransporte:
+          adm.optaValeTransporte && limparTrechos(adm.vtTrajeto).length
+            ? {
+                ...vtVazio(),
+                declarado: limparTrechos(adm.vtTrajeto),
+                declaradoEm: agora,
+                historico: [{ em: agora, por: adm.nome.trim() || 'Contratado', texto: 'Trajeto declarado no link de admissão.' }],
+              }
+            : null,
         filhosMenores14: Number(adm.filhosMenores14) || 0,
         contatoEmergencia: adm.emergenciaNome
           ? { nome: adm.emergenciaNome, telefone: adm.emergenciaTelefone || '', parentesco: adm.emergenciaParentesco || '' }
@@ -460,6 +648,12 @@ export async function tratarPessoas(
             dataDesligamento: desligamento,
             dependentesIrrf: (f.dependentesIrrf as number) ?? 0,
             optaValeTransporte: !!f.optaValeTransporte,
+            // Só o trajeto aprovado pelo RH (Pessoas › Vale-transporte) entra no contracheque.
+            valeTransporteDia: custoAprovadoDia(
+              !!f.optaValeTransporte,
+              completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined),
+              linhasTransporte(banco)
+            ),
           },
           adicionaisCargo: (() => {
             const cargo = colecao(banco, 'cargos').find((c) => c.id === f.cargoId)

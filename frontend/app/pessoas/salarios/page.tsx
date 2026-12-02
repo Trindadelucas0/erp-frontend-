@@ -51,7 +51,6 @@ type FormRegra = {
   valorFixo: string
   regraComissaoId: string
   valeAlimentacaoDia: string
-  valeTransporteDia: string
   /** incideInss: '' enquanto ninguém respondeu (obrigatório responder). */
   adicionais: { descricao: string; valor: string; incideInss: '' | 'sim' | 'nao' }[]
 }
@@ -63,7 +62,6 @@ const REGRA_VAZIA: FormRegra = {
   valorFixo: '',
   regraComissaoId: '',
   valeAlimentacaoDia: '',
-  valeTransporteDia: '',
   adicionais: [],
 }
 
@@ -75,7 +73,6 @@ function regraParaForm(r: RegraSalario): FormRegra {
     valorFixo: formatarValor(r.valorFixo),
     regraComissaoId: r.regraComissaoId ?? '',
     valeAlimentacaoDia: formatarValor(r.valeAlimentacaoDia),
-    valeTransporteDia: formatarValor(r.valeTransporteDia),
     adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor), incideInss: a.incideInss === false ? 'nao' : 'sim' })),
   }
 }
@@ -94,7 +91,8 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
     valorFixo: f.base === 'fixo' ? num(f.valorFixo) : null,
     regraComissaoId: f.regraComissaoId || null,
     valeAlimentacaoDia: num(f.valeAlimentacaoDia),
-    valeTransporteDia: num(f.valeTransporteDia),
+    // O VT agora é de cada funcionário (Pessoas › Vale-transporte): limpa o valor antigo da regra.
+    valeTransporteDia: null,
     adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN, incideInss: a.incideInss !== 'nao' })),
   }
 }
@@ -411,15 +409,9 @@ function AbaRegrasSalario({
               onChange={(e) => setForm((f) => ({ ...f, valeAlimentacaoDia: e.target.value }))}
               mensagemDeErro={tentou ? erros.valeAlimentacaoDia : undefined}
             />
-            <InputPadrao
-              rotulo="Vale-transporte: custo por dia trabalhado (R$)"
-              name="valeTransporteDia"
-              inputMode="decimal"
-              placeholder="Ex.: 10,00 (só para quem optou)"
-              value={form.valeTransporteDia}
-              onChange={(e) => setForm((f) => ({ ...f, valeTransporteDia: e.target.value }))}
-              mensagemDeErro={tentou ? erros.valeTransporteDia : undefined}
-            />
+            <p className="self-center text-xs text-muted-foreground sm:col-span-2">
+              Vale-transporte não fica na regra: é de cada funcionário, pelo trajeto aprovado em Pessoas › Vale-transporte.
+            </p>
           </div>
 
           <fieldset className="space-y-2">

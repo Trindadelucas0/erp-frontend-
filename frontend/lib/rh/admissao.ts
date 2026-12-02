@@ -5,6 +5,7 @@
  */
 import { normalizarCpf, validarCpf } from '../documentos'
 import { interpretarContratoExperiencia } from '../funcionarios'
+import { limparTrechos, type TrechoVT } from './vale-transporte'
 
 /** Arquivo anexado pelo contratado (fica em dados/admissoes/<id>/, fora do banco). */
 export type ArquivoDocumento = { id: string; nome: string; tipo: string; tamanho: number; enviadoEm: string }
@@ -199,6 +200,7 @@ export const CAMPOS_DO_CONTRATADO = [
   'dependentesIrrf',
   'filhosMenores14',
   'optaValeTransporte',
+  'vtTrajeto',
   'banco',
   'agencia',
   'conta',
@@ -246,6 +248,11 @@ export type Admissao = {
   dependentesIrrf: number
   /** Optou pelo vale-transporte (desconto de até 6% do salário). */
   optaValeTransporte: boolean
+  /**
+   * Conduções que o contratado declarou (escolhidas da lista de linhas da empresa). Ao concluir
+   * a admissão, viram o trajeto declarado do funcionário, que o RH aprova em Pessoas › Vale-transporte.
+   */
+  vtTrajeto: TrechoVT[]
   /** Filhos com menos de 14 anos (salário-família e documentos dos filhos). */
   filhosMenores14: number
   /**
@@ -308,6 +315,7 @@ export function novaAdmissao(): Omit<Admissao, 'id'> {
     salario: null,
     dependentesIrrf: 0,
     optaValeTransporte: false,
+    vtTrajeto: [],
     filhosMenores14: 0,
     banco: '',
     agencia: '',
@@ -366,6 +374,7 @@ export function pendenciasDoContratado(a: Omit<Admissao, 'id'>, temSenha: boolea
   if (!a.banco.trim() || !a.agencia.trim() || !a.conta.trim() || !a.digitoConta.trim()) p.push('Dados da conta (banco, agência, conta e dígito)')
   if (!a.chavePix.trim()) p.push('Chave PIX')
   if (!a.emergenciaNome.trim() || !a.emergenciaTelefone.trim() || !a.emergenciaParentesco.trim()) p.push('Contato para emergência (nome, telefone e parentesco)')
+  if (a.optaValeTransporte && !limparTrechos(a.vtTrajeto).length) p.push('Conduções do vale-transporte (ou desmarque “Quero vale-transporte”)')
   if (a.dataNascimento && a.dataAdmissao && idadeEm(a.dataNascimento, a.dataAdmissao) < 16) p.push('Idade mínima de 16 anos')
   for (const d of normalizarDocumentos(a.documentos)) {
     if (documentoExigido(d.chave, a) && !DOCUMENTOS_DA_EMPRESA.has(d.chave) && !(d.arquivos?.length || d.entregue)) p.push(`Anexo: ${d.nome}`)

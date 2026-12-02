@@ -15,6 +15,7 @@
  *   Sem login (página do contratado, /admissao/<token>), sempre com o CPF no cabeçalho x-cpf:
  *     GET    /portal-contratado/:token
  *     GET    /portal-contratado/:token/bancos          → lista de bancos (campo "Banco")
+ *     GET    /portal-contratado/:token/linhas-transporte → linhas e tarifas do vale-transporte
  *     PUT    /portal-contratado/:token                 → dados pessoais
  *     POST   /portal-contratado/:token/documentos      → { chave, nome, tipo, base64 }
  *     DELETE /portal-contratado/:token/documentos/:id
@@ -49,6 +50,7 @@ import { montarContratoTrabalho, pendenciasContrato, type DadosContratoTrabalho 
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { limparTrechos, type LinhaTransporte } from '@/lib/rh/vale-transporte'
 
 type Resposta = { corpo: unknown; status?: number }
 type AdmissaoBanco = Registro & Admissao & { senhaHash?: string | null }
@@ -547,6 +549,15 @@ export async function tratarPortalContratado(metodo: string, segmentos: string[]
     return (await tratarIntegracoes('GET', ['integracoes', 'bancos'])) ?? falha('Não foi possível carregar a lista de bancos agora.', 502)
   }
 
+  // Linhas e tarifas ativas para o vale-transporte (o contratado escolhe, não digita valor).
+  if (metodo === 'GET' && acao === 'linhas-transporte') {
+    const linhas = (colecao(banco, 'linhasTransporte') as unknown as LinhaTransporte[])
+      .filter((l) => l.ativa)
+      .map((l) => ({ id: l.id, nome: l.nome, tipo: l.tipo, tarifa: l.tarifa, ativa: true }))
+      .sort((x, y) => x.nome.localeCompare(y.nome, 'pt-BR'))
+    return { corpo: { linhas } }
+  }
+
   if (adm.status !== 'aguardando_contratado') return falha('Seus dados já foram enviados e estão em conferência pelo RH.', 409)
 
   // Toda alteração relê a admissão dentro da gravação (o RH pode ter mexido no meio).
@@ -570,6 +581,7 @@ export async function tratarPortalContratado(metodo: string, segmentos: string[]
         const valor = corpo[campo]
         if (campo === 'dependentesIrrf' || campo === 'filhosMenores14') (a as Record<string, unknown>)[campo] = Math.min(30, Math.max(0, Math.floor(Number(valor) || 0)))
         else if (campo === 'optaValeTransporte' || campo === 'primeiroEmprego') (a as Record<string, unknown>)[campo] = valor === true
+        else if (campo === 'vtTrajeto') a.vtTrajeto = limparTrechos(valor)
         else if (campo === 'tipoConta') a.tipoConta = valor === 'corrente' || valor === 'poupanca' ? valor : ''
         else if (campo === 'digitoConta') a.digitoConta = String(valor ?? '').trim().slice(0, 2).toUpperCase()
         else (a as Record<string, unknown>)[campo] = String(valor ?? '').slice(0, 200)

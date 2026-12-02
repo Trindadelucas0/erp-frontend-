@@ -46,6 +46,7 @@ export const paginasPermitidas = [
   { chave: 'controle-ponto', caminho: '/pessoas/controle-ponto', rotulo: 'Controle de ponto' },
   { chave: 'contratacao', caminho: '/pessoas/contratacao', rotulo: 'Contratação' },
   { chave: 'salarios', caminho: '/pessoas/salarios', rotulo: 'Salários' },
+  { chave: 'vale-transporte', caminho: '/pessoas/vale-transporte', rotulo: 'Vale-transporte' },
   { chave: 'contra-cheques', caminho: '/pessoas/contra-cheques', rotulo: 'Contra cheques' },
   { chave: 'desempenho', caminho: '/pessoas/desempenho', rotulo: 'Desempenho' },
   { chave: 'ferias', caminho: '/pessoas/ferias', rotulo: 'Férias' },

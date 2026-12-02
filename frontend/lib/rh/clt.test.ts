@@ -261,9 +261,11 @@ describe('folha (CLT)', () => {
     } satisfies ApuracaoMes
     const cc = calcularContracheque({
       competencia: '2026-11',
-      funcionario: { id: 'f', nome: 'Bruno', salario: 2200, dataAdmissao: '2025-01-01', optaValeTransporte: true },
+      // VT do trajeto aprovado do funcionário: R$ 10 por dia.
+      funcionario: { id: 'f', nome: 'Bruno', salario: 2200, dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: 10 },
       adicionaisCargo: { insalubridade: 'medio', periculosidade: false },
-      regra: { id: 'r', nome: 'Logística', cargoId: 'c', base: 'fixo', valorFixo: 2200, regraComissaoId: null, valeAlimentacaoDia: null, valeTransporteDia: 10, adicionais: [] },
+      // O valor antigo na regra do cargo é ignorado.
+      regra: { id: 'r', nome: 'Logística', cargoId: 'c', base: 'fixo', valorFixo: 2200, regraComissaoId: null, valeAlimentacaoDia: null, valeTransporteDia: 99, adicionais: [] },
       comissao: null,
       config: CONFIG_FOLHA_PADRAO,
       apuracao,
@@ -274,6 +276,20 @@ describe('folha (CLT)', () => {
     expect(valor('015')).toBe(4.59) // 105 min = 2 horas noturnas × 20%
     expect(valor('016')).toBe(0.92)
     expect(valor('120')).toBe(132) // 6% de 2.200 (custo 200)
+
+    // Optou pelo VT, mas o RH ainda não aprovou o trajeto: não desconta e avisa.
+    const semAprovacao = calcularContracheque({
+      competencia: '2026-11',
+      funcionario: { id: 'f', nome: 'Bruno', salario: 2200, dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: null },
+      adicionaisCargo: null,
+      regra: null,
+      comissao: null,
+      config: CONFIG_FOLHA_PADRAO,
+      apuracao,
+      baseComissao: 0,
+    })
+    expect(semAprovacao.descontos.some((l) => l.codigo === '120')).toBe(false)
+    expect(semAprovacao.avisos.join()).toMatch(/sem trajeto aprovado/)
   })
 
   it('periculosidade e insalubridade não se acumulam: paga a maior', () => {

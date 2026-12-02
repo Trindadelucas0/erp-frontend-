@@ -30,6 +30,15 @@ import { ROTULO_SITUACAO_ACESSO, situacaoAcesso } from '@/lib/acessos'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
 import {
+  ROTULO_SITUACAO_VT,
+  completarVt,
+  custoDia,
+  descreverTrajeto,
+  situacaoVt,
+  type LinhaTransporte,
+  type ValeTransporteFuncionario,
+} from '@/lib/rh/vale-transporte'
+import {
   CONTRATOS_EXPERIENCIA_SUGERIDOS,
   FORM_FUNCIONARIO_VAZIO,
   ROTULOS_SITUACAO,
@@ -150,6 +159,7 @@ function ConteudoDaPaginaDeFuncionarios() {
   const [contas, setContas] = useState<DadosBancarioForm[]>([])
   const [contasMudaram, setContasMudaram] = useState(false)
   const erroContas = useMemo(() => erroDasContas(contas), [contas])
+  const [linhasVt, setLinhasVt] = useState<LinhaTransporte[]>([])
 
   const formRef = useRef(form)
   formRef.current = form
@@ -169,6 +179,11 @@ function ConteudoDaPaginaDeFuncionarios() {
       setEmpresas((re.data.empresas ?? []).filter((e) => e.active !== false))
       setCargos((rc.data.cargos ?? []).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
       setJornadas((rj.data.jornadas ?? []).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+      // Linhas do VT: só para o resumo do vale-transporte na ficha (sem acesso, o resumo mostra só a situação).
+      clienteHttp
+        .get<{ linhas?: LinhaTransporte[] }>('/linhas-transporte')
+        .then((r) => setLinhasVt(r.data.linhas ?? []))
+        .catch(() => setLinhasVt([]))
       setErroLista('')
     } catch (e) {
       setErroLista(extrairMensagem(e, 'Não foi possível carregar os funcionários.'))
@@ -622,6 +637,34 @@ function ConteudoDaPaginaDeFuncionarios() {
               )}
             </fieldset>
           )}
+
+          {!form.externo && idEmEdicao && (() => {
+            // Resumo só para consulta: declarar e aprovar o trajeto é na tela Pessoas › Vale-transporte.
+            const registro = lista.find((f) => f.id === idEmEdicao) as (Funcionario & { optaValeTransporte?: boolean; valeTransporte?: Partial<ValeTransporteFuncionario> | null }) | undefined
+            const vt = completarVt(registro?.valeTransporte)
+            const situacao = situacaoVt(registro?.optaValeTransporte, vt)
+            return (
+              <section aria-labelledby="titulo-vt-funcionario" className="space-y-1 rounded-md border border-border p-3 text-sm">
+                <h3 id="titulo-vt-funcionario" className="font-semibold">
+                  Vale-transporte
+                </h3>
+                <p className={situacao === 'aguardando' || situacao === 'sem_trajeto' ? 'font-medium text-destructive' : ''}>{ROTULO_SITUACAO_VT[situacao]}</p>
+                {situacao !== 'nao_usa' && vt.aprovado && (
+                  <p className="text-muted-foreground">
+                    Aprovado: {descreverTrajeto(vt.aprovado, linhasVt)}
+                    {linhasVt.length > 0 && ` — ${custoDia(vt.aprovado, linhasVt).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} por dia`}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Para registrar mudança de trajeto ou aprovar:{' '}
+                  <a className="text-primary underline" href="/pessoas/vale-transporte">
+                    Pessoas › Vale-transporte
+                  </a>
+                  .
+                </p>
+              </section>
+            )
+          })()}
 
           <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
             <legend className="px-1 text-sm font-semibold">Acesso ao sistema</legend>

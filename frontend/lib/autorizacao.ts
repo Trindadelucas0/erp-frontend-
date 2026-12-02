@@ -69,6 +69,9 @@ const REGRAS: Record<string, RegraRecurso> = {
   admissoes: { telasGravar: ['contratacao'], telasLer: ['contratacao'] },
   'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos'] },
   'regras-comissao': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
+  // Vale-transporte: linhas/tarifas e aprovação dos trajetos ficam na tela Pessoas › Vale-transporte.
+  'vale-transporte': { telasGravar: ['vale-transporte'], telasLer: ['vale-transporte'] },
+  'linhas-transporte': { telasGravar: ['vale-transporte'], telasLer: ['vale-transporte', 'funcionarios', 'contratacao'] },
   // Regras de comissão de vendas: ficam na tela Pessoas › Salários.
   'comissao-vendas': { telasGravar: ['salarios'], telasLer: ['salarios'] },
   'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },

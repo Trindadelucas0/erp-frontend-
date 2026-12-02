@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Archive,
   Briefcase,
+  Bus,
   Calculator,
   CalendarClock,
   CalendarDays,
@@ -123,6 +124,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'controle-ponto',
       'contratacao',
       'salarios',
+      'vale-transporte',
       'contra-cheques',
       'desempenho',
       'ferias',
@@ -181,6 +183,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'controle-ponto': Clock,
   contratacao: UserPlus,
   salarios: Wallet,
+  'vale-transporte': Bus,
   'contra-cheques': Receipt,
   desempenho: TrendingUp,
   ferias: Plane,

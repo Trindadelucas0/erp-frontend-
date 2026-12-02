@@ -5,7 +5,7 @@
  * Confirma o CPF, preenche os dados pessoais, anexa os documentos, cria a senha
  * de acesso e envia para o RH conferir. Pensada para funcionar bem no celular.
  */
-import { FormEvent, useCallback, useState, use } from 'react'
+import { FormEvent, useCallback, useEffect, useState, use } from 'react'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { ESTADOS_CIVIS, GRAUS_INSTRUCAO, PARENTESCOS, RACAS_COR, SEXOS, TAMANHO_MAXIMO_FOTO_ORIGINAL, TAMANHO_MAXIMO_PDF, documentoExigido } from '@/lib/rh/admissao'
@@ -14,8 +14,10 @@ import { ComboboxBanco } from '@/components/ui/combobox-banco'
 import { Upload } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { BancoBrasilApi } from '@/lib/brasil-api'
+import { EditorTrajetoVt } from '@/components/pessoas/editor-trajeto-vt'
+import { limparTrechos, type LinhaTransporte, type TrechoVT } from '@/lib/rh/vale-transporte'
 
-type Dados = Record<string, string | number | boolean>
+type Dados = Record<string, string | number | boolean | TrechoVT[]>
 type Documento = { chave: string; nome: string; obrigatorio: boolean; dica: string; daEmpresa: boolean; arquivos: { id: string; nome: string; tamanho: number }[] }
 type Portal = {
   status: 'aguardando_contratado' | 'em_conferencia'
@@ -113,6 +115,16 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
     const r = (await chamar('GET', '/bancos')) as unknown as { bancos?: BancoBrasilApi[] }
     return r.bancos ?? []
   }, [chamar])
+
+  // Linhas e tarifas do vale-transporte (carrega quando a pessoa marca "Quero vale-transporte").
+  const [linhasVt, setLinhasVt] = useState<LinhaTransporte[] | null>(null)
+  const querVt = dados.optaValeTransporte === true
+  useEffect(() => {
+    if (!portal || !querVt || linhasVt) return
+    chamar('GET', '/linhas-transporte')
+      .then((r) => setLinhasVt(((r as unknown as { linhas?: LinhaTransporte[] }).linhas ?? []) as LinhaTransporte[]))
+      .catch(() => setLinhasVt([]))
+  }, [portal, querVt, linhasVt, chamar])
 
   /** Os dados digitados só são trocados pelos do servidor ao abrir e ao salvar (anexar não apaga o que não foi salvo). */
   function aplicar(p: Portal, substituirDados = false) {
@@ -293,6 +305,30 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
               </label>
             </div>
           </div>
+          {querVt && (
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <p className="text-sm font-semibold">Como você vai de casa para o trabalho e volta</p>
+              <p className="text-xs text-muted-foreground">
+                Escolha as linhas que usa (a tarifa já vem da lista da empresa). O RH confere o trajeto e pode indicar uma linha mais barata que faça o mesmo
+                caminho. Informar trajeto falso ou usar o vale para outra coisa é falta grave.
+              </p>
+              {linhasVt === null ? (
+                <p className="text-sm text-muted-foreground">Carregando as linhas...</p>
+              ) : (
+                <EditorTrajetoVt
+                  prefixo="admissao-vt"
+                  rotulo="Conduções (obrigatório)"
+                  trechos={limparTrechos(dados.vtTrajeto)}
+                  linhas={linhasVt}
+                  aoMudar={(t) => setDados((d) => ({ ...d, vtTrajeto: t }))}
+                  desabilitado={somenteLeitura || ocupado}
+                />
+              )}
+              {linhasVt !== null && !linhasVt.length && (
+                <p className="text-sm text-destructive">A empresa ainda não cadastrou as linhas de ônibus/metrô. Fale com o RH: sem escolher as conduções não dá para enviar com o vale-transporte marcado.</p>
+              )}
+            </div>
+          )}
           <fieldset className="space-y-3 rounded-md border border-border p-3">
             <legend className="px-1 text-sm font-semibold">Conta para receber o salário</legend>
             <div className="grid gap-3 sm:grid-cols-2 sm:items-end">

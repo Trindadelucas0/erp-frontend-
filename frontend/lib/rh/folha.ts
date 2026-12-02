@@ -105,7 +105,10 @@ export type RegraSalario = {
   valorFixo: number | null
   regraComissaoId: string | null
   valeAlimentacaoDia: number | null
-  /** Custo do vale-transporte por dia trabalhado (para quem optou pelo benefício). */
+  /**
+   * Formato antigo: custo do VT por dia no cargo. Não é mais usado — o VT é de cada
+   * funcionário (trajeto aprovado em Pessoas › Vale-transporte).
+   */
   valeTransporteDia?: number | null
   adicionais: AdicionalFixo[]
   ativo?: boolean
@@ -231,7 +234,6 @@ export function descreverRegraSalario(
   const comissao = comissoes.find((c) => c.id === r.regraComissaoId)
   if (comissao) partes.push(`Comissão ${comissao.nome}`)
   if (r.valeAlimentacaoDia) partes.push(`V.A. ${formatarMoeda(r.valeAlimentacaoDia)}/dia`)
-  if (r.valeTransporteDia) partes.push(`V.T. ${formatarMoeda(r.valeTransporteDia)}/dia`)
   for (const a of r.adicionais) partes.push(`${a.descricao} ${formatarMoeda(a.valor)}${a.incideInss === false ? ' (sem INSS)' : ''}`)
   return partes.join(' + ')
 }
@@ -305,6 +307,8 @@ export type EntradaContracheque = {
     dataDesligamento?: string | null
     dependentesIrrf?: number | null
     optaValeTransporte?: boolean | null
+    /** Custo por dia do trajeto aprovado pelo RH (null = ainda não aprovado). */
+    valeTransporteDia?: number | null
   }
   /** Adicionais do cargo (insalubridade ou periculosidade). */
   adicionaisCargo?: { insalubridade?: GrauInsalubridade | null; periculosidade?: boolean | null } | null
@@ -499,9 +503,14 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
   const diasBeneficio = apuracao ? diasDeBeneficio(apuracao) : 0
   const refDias = apuracao ? referenciaDiasBeneficio(apuracao) : ''
 
-  // Vale-transporte: a empresa paga o que passar de 6% do salário base.
-  if (e.funcionario.optaValeTransporte && regra?.valeTransporteDia && apuracao) {
-    const custo = diasBeneficio * regra.valeTransporteDia
+  // Vale-transporte: custo do trajeto aprovado de cada funcionário (não é mais da regra do cargo).
+  // A empresa paga o que passar de 6% do salário base.
+  const vtDia = e.funcionario.valeTransporteDia
+  if (e.funcionario.optaValeTransporte && (vtDia == null || vtDia <= 0)) {
+    avisos.push('Vale-transporte sem trajeto aprovado (Pessoas › Vale-transporte): não descontado neste mês.')
+  }
+  if (e.funcionario.optaValeTransporte && vtDia && vtDia > 0 && apuracao) {
+    const custo = diasBeneficio * vtDia
     const desconto = arredondar(Math.min(custo, (salarioMes * config.percentualValeTransporte) / 100))
     if (desconto > 0) {
       descontos.push({ codigo: '120', descricao: `Vale-transporte (até ${config.percentualValeTransporte}%)`, referencia: refDias, valor: desconto })
