@@ -701,7 +701,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       const valor = num(item.total)
       valorPedido += valor
       // Produto sem "Gera comissão" nunca gera comissão (nem se estiver numa regra).
-      a.itens.push({ valor, percentualDesconto: num(item.percentualDesconto), geraComissao: !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
+      a.itens.push({ valor, geraComissao: !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
     }
     a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
   }
@@ -721,12 +721,10 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       vendas: arred(a.pedidos.reduce((s, x) => s + x.valor, 0)),
       devolucoes: arred(a.devolucoes),
       baseRegra: calculo.baseRegra,
-      baseDescontoAlto: calculo.baseDescontoAlto,
+      baseEspecial: calculo.baseEspecial,
       comissao: config.ativo ? calculo.comissao : 0,
       baseSemComissao: calculo.baseSemComissao,
-      regra: calculo.porRegra.length
-        ? calculo.porRegra.map((r) => `${r.regra.nome} (${descreverRegra(r.regra)}): base ${r.base.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`).join(' · ')
-        : 'Nenhuma regra usada',
+      regra: calculo.regra ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)}` : 'Nenhuma regra para este vendedor',
       pedidos: a.pedidos.sort((x, y) => x.data.localeCompare(y.data)),
     }
   })

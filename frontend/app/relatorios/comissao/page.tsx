@@ -20,7 +20,8 @@ type Vendedor = {
   vendas: number
   devolucoes: number
   baseRegra: number
-  baseDescontoAlto: number
+  /** Vendido em produtos com percentual próprio na regra. */
+  baseEspecial: number
   comissao: number
   /** Vendido em produtos sem "Gera comissão" (não entra em regra nenhuma). */
   baseSemComissao?: number
@@ -54,8 +55,8 @@ function Conteudo() {
     void carregar()
   }, [carregar])
 
-  const csv: (string | number)[][] = [['Vendedor', 'Pedidos', 'Vendas', 'Devoluções', 'Base da regra', 'Base com desconto alto', 'Comissão', 'Regra']]
-  dados?.vendedores.forEach((v) => csv.push([v.nome, v.quantidadePedidos, v.vendas, v.devolucoes, v.baseRegra, v.baseDescontoAlto, v.comissao, v.regra]))
+  const csv: (string | number)[][] = [['Vendedor', 'Pedidos', 'Vendas', 'Devoluções', 'Base da regra', 'Base com % próprio', 'Comissão', 'Regra']]
+  dados?.vendedores.forEach((v) => csv.push([v.nome, v.quantidadePedidos, v.vendas, v.devolucoes, v.baseRegra, v.baseEspecial, v.comissao, v.regra]))
 
   return (
     <div className="min-w-0 space-y-6">
@@ -110,7 +111,7 @@ function Conteudo() {
                           <td className="px-2 py-2 text-right tabular-nums">{moeda(v.devolucoes)}</td>
                           <td className="px-2 py-2 text-right tabular-nums">
                             {moeda(v.baseRegra)}
-                            {v.baseDescontoAlto > 0 && <span className="block text-xs text-muted-foreground">+ {moeda(v.baseDescontoAlto)} c/ desconto alto</span>}
+                            {!!v.baseEspecial && <span className="block text-xs text-muted-foreground">+ {moeda(v.baseEspecial)} em produtos com % próprio</span>}
                             {!!v.baseSemComissao && <span className="block text-xs text-muted-foreground">{moeda(v.baseSemComissao)} sem comissão</span>}
                           </td>
                           <td className="px-2 py-2 text-right font-semibold tabular-nums">{moeda(v.comissao)}</td>

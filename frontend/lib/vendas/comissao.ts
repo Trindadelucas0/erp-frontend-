@@ -1,13 +1,13 @@
 /**
  * Comissão de vendas (Configurações › Vendas › Comissão de Vendas).
  *
- * Várias regras, cada uma para alguns (ou todos os) vendedores e alguns (ou todos os)
- * produtos. Cada item vendido usa a regra mais específica: regra do produto ganha da regra
- * de todos os produtos, e regra do vendedor ganha da regra de todos os vendedores.
- * A comissão pode ser um percentual fixo ou faixas progressivas sobre o total da regra no
- * período (como o IR: cada parte do valor paga o percentual da sua faixa).
+ * Várias regras, cada uma para todos ou alguns vendedores (a do vendedor ganha da de todos).
+ * Na regra, o percentual (ou as faixas progressivas) vale para todos os produtos; alguns
+ * produtos podem ter um percentual próprio, maior ou menor, que substitui o da regra.
+ * Faixas progressivas: cada parte do total vendido no período paga o percentual da sua faixa
+ * (como o IR).
  *
- * Produto sem "Gera comissão" no cadastro NUNCA gera comissão, mesmo que esteja numa regra.
+ * Produto sem "Gera comissão" no cadastro NUNCA gera comissão, nem com percentual próprio.
  * A base é o valor dos itens (sem frete), dos pedidos pagos ou de todos os fechados, menos
  * as devoluções.
  */
@@ -20,13 +20,16 @@ export type RegraComissaoVenda = {
   faixas: FaixaComissaoVenda[]
 }
 
+/** Produto com comissão diferente da regra (maior ou menor). */
+export type ProdutoComissaoEspecial = { produtoId: string; percentual: number }
+
 export type RegraComissaoNomeada = RegraComissaoVenda & {
   id: string
   nome: string
   /** Vazio = todos os vendedores. */
   vendedorIds: string[]
-  /** Vazio = todos os produtos (que geram comissão). */
-  produtoIds: string[]
+  /** Produtos que pagam um percentual próprio em vez do da regra. */
+  produtosEspeciais: ProdutoComissaoEspecial[]
 }
 
 /** Formato antigo (uma regra geral + exceções por vendedor): só lido para converter. */
@@ -39,9 +42,6 @@ export type ConfigComissaoVendas = {
   regras: RegraComissaoNomeada[]
   /** Desconta da base o valor das devoluções do período. */
   descontarDevolucoes: boolean
-  /** Item vendido com desconto acima deste percentual paga a comissão reduzida. */
-  descontoLimite: number | null
-  percentualComDescontoAlto: number | null
   observacoes: string
   atualizadoEm?: string
   atualizadoPor?: string
@@ -51,7 +51,7 @@ export const REGRA_GERAL_PADRAO: RegraComissaoNomeada = {
   id: 'geral',
   nome: 'Regra geral',
   vendedorIds: [],
-  produtoIds: [],
+  produtosEspeciais: [],
   tipo: 'percentual',
   percentual: 2,
   faixas: [],
@@ -62,8 +62,6 @@ export const CONFIG_COMISSAO_PADRAO: ConfigComissaoVendas = {
   momento: 'pago',
   regras: [REGRA_GERAL_PADRAO],
   descontarDevolucoes: true,
-  descontoLimite: null,
-  percentualComDescontoAlto: null,
   observacoes: '',
 }
 
@@ -72,7 +70,9 @@ function regraLimpa(r: Partial<RegraComissaoNomeada>, i: number): RegraComissaoN
     id: String(r.id || `regra-${i + 1}`),
     nome: String(r.nome ?? '').slice(0, 80),
     vendedorIds: Array.isArray(r.vendedorIds) ? r.vendedorIds.map(String) : [],
-    produtoIds: Array.isArray(r.produtoIds) ? r.produtoIds.map(String) : [],
+    produtosEspeciais: Array.isArray(r.produtosEspeciais)
+      ? r.produtosEspeciais.filter((p) => p && p.produtoId).map((p) => ({ produtoId: String(p.produtoId), percentual: Number(p.percentual) || 0 }))
+      : [],
     tipo: r.tipo === 'faixas' ? 'faixas' : 'percentual',
     percentual: Number(r.percentual) || 0,
     faixas: Array.isArray(r.faixas) ? r.faixas : [],
@@ -80,14 +80,16 @@ function regraLimpa(r: Partial<RegraComissaoNomeada>, i: number): RegraComissaoN
 }
 
 /** Completa a configuração salva e converte o formato antigo (regra geral + exceções). */
-export function completarConfigComissao(parcial: (Partial<ConfigComissaoVendas> & { regraGeral?: RegraComissaoVenda; excecoes?: ExcecaoVendedorAntiga[] }) | null | undefined): ConfigComissaoVendas {
+export function completarConfigComissao(
+  parcial: (Partial<ConfigComissaoVendas> & { regraGeral?: RegraComissaoVenda; excecoes?: ExcecaoVendedorAntiga[] }) | null | undefined
+): ConfigComissaoVendas {
   const p = parcial ?? {}
   let regras: RegraComissaoNomeada[]
   if (Array.isArray(p.regras)) {
     regras = p.regras.map(regraLimpa)
   } else if (p.regraGeral || p.excecoes) {
     regras = [
-      { ...REGRA_GERAL_PADRAO, ...(p.regraGeral ?? {}), id: 'geral', nome: 'Regra geral', vendedorIds: [], produtoIds: [] },
+      { ...REGRA_GERAL_PADRAO, ...(p.regraGeral ?? {}), id: 'geral', nome: 'Regra geral', vendedorIds: [], produtosEspeciais: [] },
       ...(p.excecoes ?? []).map((e, i) => ({ ...regraLimpa(e, i), id: `vendedor-${e.vendedorId || i}`, nome: 'Regra do vendedor', vendedorIds: e.vendedorId ? [e.vendedorId] : [] })),
     ]
   } else {
@@ -98,8 +100,6 @@ export function completarConfigComissao(parcial: (Partial<ConfigComissaoVendas> 
     momento: p.momento === 'fechado' ? 'fechado' : 'pago',
     regras,
     descontarDevolucoes: p.descontarDevolucoes ?? CONFIG_COMISSAO_PADRAO.descontarDevolucoes,
-    descontoLimite: p.descontoLimite ?? null,
-    percentualComDescontoAlto: p.percentualComDescontoAlto ?? null,
     observacoes: p.observacoes ?? '',
     ...(p.atualizadoEm ? { atualizadoEm: p.atualizadoEm, atualizadoPor: p.atualizadoPor } : {}),
   }
@@ -123,48 +123,38 @@ function validarRegra(r: RegraComissaoVenda, onde: string): string {
   return ''
 }
 
-const chaveAlvo = (r: RegraComissaoNomeada) => `${[...r.vendedorIds].sort().join(',')}|${[...r.produtoIds].sort().join(',')}`
+const chaveVendedores = (r: RegraComissaoNomeada) => [...r.vendedorIds].sort().join(',')
 
 export function validarConfigComissao(c: ConfigComissaoVendas): string {
   if (!c.regras.length) return 'Cadastre pelo menos uma regra de comissão.'
   const alvos = new Map<string, string>()
   for (const [i, r] of c.regras.entries()) {
-    const nome = r.nome.trim() || `Regra ${i + 1}`
     if (!r.nome.trim()) return `Dê um nome à regra ${i + 1}.`
+    const nome = r.nome.trim()
     const erro = validarRegra(r, nome)
     if (erro) return erro
-    const alvo = chaveAlvo(r)
-    if (alvos.has(alvo)) return `As regras “${alvos.get(alvo)}” e “${nome}” valem para os mesmos vendedores e produtos: junte ou diferencie as duas.`
+    const vistos = new Set<string>()
+    for (const p of r.produtosEspeciais) {
+      if (vistos.has(p.produtoId)) return `${nome}: o mesmo produto aparece duas vezes na lista de comissão diferente.`
+      vistos.add(p.produtoId)
+      if (!Number.isFinite(p.percentual) || p.percentual < 0 || p.percentual > 50) return `${nome}: percentual de cada produto entre 0 e 50%.`
+    }
+    const alvo = chaveVendedores(r)
+    if (alvos.has(alvo)) return `As regras “${alvos.get(alvo)}” e “${nome}” valem para os mesmos vendedores: junte as duas ou escolha vendedores diferentes.`
     alvos.set(alvo, nome)
-  }
-  if ((c.descontoLimite == null) !== (c.percentualComDescontoAlto == null)) {
-    return 'Para reduzir a comissão com desconto alto, informe o desconto limite e o percentual reduzido.'
-  }
-  if (c.descontoLimite != null && (c.descontoLimite <= 0 || c.descontoLimite >= 100)) return 'Desconto limite entre 0 e 100%.'
-  if (c.percentualComDescontoAlto != null && (c.percentualComDescontoAlto < 0 || c.percentualComDescontoAlto > 50)) {
-    return 'Comissão reduzida entre 0 e 50%.'
   }
   return ''
 }
 
-/**
- * Regra que vale para o item: a mais específica entre as que servem para o vendedor e o produto
- * (produto específico pesa mais que vendedor específico). Empate: a primeira da lista.
- */
-export function regraDoItem(c: Pick<ConfigComissaoVendas, 'regras'>, vendedorId: string, produtoId: string | null | undefined): RegraComissaoNomeada | null {
-  let melhor: RegraComissaoNomeada | null = null
-  let pontos = -1
-  for (const r of c.regras) {
-    const vendedorOk = !r.vendedorIds.length || r.vendedorIds.includes(vendedorId)
-    const produtoOk = !r.produtoIds.length || (!!produtoId && r.produtoIds.includes(produtoId))
-    if (!vendedorOk || !produtoOk) continue
-    const p = (r.produtoIds.length ? 2 : 0) + (r.vendedorIds.length ? 1 : 0)
-    if (p > pontos) {
-      melhor = r
-      pontos = p
-    }
-  }
-  return melhor
+/** Regra do vendedor: a que escolhe o vendedor ganha da de todos os vendedores. */
+export function regraDoVendedor(c: Pick<ConfigComissaoVendas, 'regras'>, vendedorId: string): RegraComissaoNomeada | null {
+  return c.regras.find((r) => r.vendedorIds.includes(vendedorId)) ?? c.regras.find((r) => !r.vendedorIds.length) ?? null
+}
+
+/** Percentual próprio do produto na regra, ou null (segue o da regra). */
+export function percentualEspecial(r: RegraComissaoNomeada, produtoId: string | null | undefined): number | null {
+  if (!produtoId) return null
+  return r.produtosEspeciais.find((p) => p.produtoId === produtoId)?.percentual ?? null
 }
 
 const arred = (v: number) => Math.round(v * 100) / 100
@@ -184,70 +174,67 @@ export function comissaoPelaRegra(regra: RegraComissaoVenda, base: number): numb
   return arred(total)
 }
 
-export function descreverRegra(r: RegraComissaoVenda): string {
-  if (r.tipo === 'percentual') return `${r.percentual}% sobre as vendas`
-  let inicio = 0
-  return r.faixas
-    .map((f) => {
-      const texto = f.ate == null ? `acima de R$ ${inicio.toLocaleString('pt-BR')}: ${f.percentual}%` : `até R$ ${f.ate.toLocaleString('pt-BR')}: ${f.percentual}%`
-      if (f.ate != null) inicio = f.ate
-      return texto
-    })
-    .join(' · ')
+export function descreverRegra(r: RegraComissaoVenda & { produtosEspeciais?: ProdutoComissaoEspecial[] }): string {
+  let texto: string
+  if (r.tipo === 'percentual') {
+    texto = `${r.percentual}% sobre as vendas`
+  } else {
+    let inicio = 0
+    texto = r.faixas
+      .map((f) => {
+        const t = f.ate == null ? `acima de R$ ${inicio.toLocaleString('pt-BR')}: ${f.percentual}%` : `até R$ ${f.ate.toLocaleString('pt-BR')}: ${f.percentual}%`
+        if (f.ate != null) inicio = f.ate
+        return t
+      })
+      .join(' · ')
+  }
+  const especiais = r.produtosEspeciais?.length ?? 0
+  return especiais ? `${texto} · ${especiais} produto${especiais > 1 ? 's' : ''} com % próprio` : texto
 }
 
 /** Item de venda para o cálculo. */
-export type ItemComissao = { valor: number; percentualDesconto: number; geraComissao: boolean; produtoId?: string | null }
+export type ItemComissao = { valor: number; geraComissao: boolean; produtoId?: string | null; percentualDesconto?: number }
 
 export type ResultadoComissao = {
+  /** Base que segue o percentual/faixas da regra. */
   baseRegra: number
-  baseDescontoAlto: number
+  /** Base dos produtos com percentual próprio. */
+  baseEspecial: number
   comissao: number
-  /** Base e comissão de cada regra usada. */
-  porRegra: { regra: RegraComissaoNomeada; base: number; comissao: number }[]
-  /** Itens de produtos sem "Gera comissão" (não entram em regra nenhuma). */
+  regra: RegraComissaoNomeada | null
+  /** Itens de produtos sem "Gera comissão" (nunca pagam). */
   baseSemComissao: number
 }
 
 /**
- * Comissão do vendedor no período. Produto sem "Gera comissão" fica de fora sempre; item com
- * desconto acima do limite paga o percentual reduzido; o resto vai para a regra do item.
- * As devoluções saem da base de cada regra na proporção do que foi vendido nela.
+ * Comissão do vendedor no período. Produto sem "Gera comissão" fica de fora sempre; produto com
+ * percentual próprio paga o dele; o resto entra na base da regra (percentual ou faixas).
+ * As devoluções saem das bases na proporção do que foi vendido.
  */
 export function calcularComissaoVendedor(c: ConfigComissaoVendas, vendedorId: string, itens: ItemComissao[], devolucoes: number): ResultadoComissao {
-  const bases = new Map<string, { regra: RegraComissaoNomeada; base: number }>()
-  let baseDescontoAlto = 0
+  const regra = regraDoVendedor(c, vendedorId)
+  let baseRegra = 0
   let baseSemComissao = 0
+  const especiais = new Map<number, number>()
   for (const i of itens) {
-    if (!i.geraComissao) {
+    if (!i.geraComissao || !regra) {
       baseSemComissao += i.valor
       continue
     }
-    if (c.descontoLimite != null && i.percentualDesconto > c.descontoLimite) {
-      baseDescontoAlto += i.valor
-      continue
-    }
-    const regra = regraDoItem(c, vendedorId, i.produtoId)
-    if (!regra) {
-      baseSemComissao += i.valor
-      continue
-    }
-    const atual = bases.get(regra.id) ?? { regra, base: 0 }
-    atual.base += i.valor
-    bases.set(regra.id, atual)
+    const proprio = percentualEspecial(regra, i.produtoId)
+    if (proprio == null) baseRegra += i.valor
+    else especiais.set(proprio, (especiais.get(proprio) ?? 0) + i.valor)
   }
-  const totalRegras = [...bases.values()].reduce((s, b) => s + b.base, 0)
-  const abatimento = c.descontarDevolucoes ? Math.min(devolucoes, totalRegras) : 0
-  const porRegra = [...bases.values()].map(({ regra, base }) => {
-    const liquida = Math.max(0, base - (totalRegras ? (abatimento * base) / totalRegras : 0))
-    return { regra, base: arred(liquida), comissao: comissaoPelaRegra(regra, liquida) }
-  })
-  const comissao = porRegra.reduce((s, r) => s + r.comissao, 0) + arred((baseDescontoAlto * (c.percentualComDescontoAlto ?? 0)) / 100)
+  const baseEspecial = [...especiais.values()].reduce((s, v) => s + v, 0)
+  const total = baseRegra + baseEspecial
+  const fator = c.descontarDevolucoes && total ? Math.max(0, total - devolucoes) / total : 1
+  const comissaoRegra = regra ? comissaoPelaRegra(regra, baseRegra * fator) : 0
+  const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * fator * pct) / 100, 0)
   return {
-    baseRegra: arred(porRegra.reduce((s, r) => s + r.base, 0)),
-    baseDescontoAlto: arred(baseDescontoAlto),
-    comissao: arred(comissao),
-    porRegra,
+    baseRegra: arred(baseRegra * fator),
+    baseEspecial: arred(baseEspecial * fator),
+    comissao: arred(comissaoRegra + comissaoEspecial),
+    regra,
     baseSemComissao: arred(baseSemComissao),
   }
 }
