@@ -93,6 +93,7 @@ const TELA_DO_RELATORIO: Record<string, string> = {
   dashboard: 'dashboard',
   dre: 'relatorio-dre',
   comissao: 'relatorio-comissao',
+  vendas: 'relatorio-vendas',
   estoque: 'relatorio-estoque',
 }
 

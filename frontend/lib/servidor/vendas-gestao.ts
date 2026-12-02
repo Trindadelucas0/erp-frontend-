@@ -2,6 +2,7 @@
  * Gestão de vendas na API local.
  *
  *   GET|PUT /configuracoes/comissao-vendas     → regra de comissão dos vendedores (PUT: Administrador)
+ *   GET     /relatorios/vendas?inicio&fim      → vendas do período (totais, por dia, vendedor, produto, cliente, pagamento)
  *   GET|PUT /configuracoes/metas-vendas?competencia=AAAA-MM → metas geral e por vendedor, com o realizado (Administrador)
  *   GET     /metas-vendas/minha                → meta e realizado do mês de quem está logado
  *   GET     /promocoes                         → promoções (com a situação)
@@ -95,10 +96,11 @@ export async function tratarVendasGestao(
   if (recurso === 'configuracoes' && id === 'metas-vendas') return tratarConfigMetas(metodo, query, corpo, usuario)
   if (recurso === 'metas-vendas' && id === 'minha' && metodo === 'GET') return minhaMeta(usuario)
   if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
-  if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque'].includes(id ?? '') && metodo === 'GET') {
+  if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque', 'vendas'].includes(id ?? '') && metodo === 'GET') {
     const banco = await lerBanco()
     if (id === 'dre') return relatorioDre(banco, query)
     if (id === 'comissao') return relatorioComissao(banco, query, usuario)
+    if (id === 'vendas') return relatorioVendas(banco, query, usuario)
     return relatorioEstoque(banco)
   }
   if (recurso === 'orcamentos') return tratarOrcamento(metodo, id, acao, query, corpo, usuario)
@@ -543,6 +545,131 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
       despesas,
       resultado: arred(receitas - despesas),
       vendas: { receitaMercadorias: arred(vendas), custoEstimado: arred(custo), margemBruta: arred(vendas - custo), margemPercentual: vendas ? arred(((vendas - custo) / vendas) * 100) : 0 },
+    },
+  }
+}
+
+/**
+ * Relatórios › Vendas: pedidos de venda fechados no período (sem os cancelados), pela data
+ * do pedido. Valores dos produtos sem frete. O vendedor vê só as próprias vendas.
+ */
+function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
+  const p = periodo(query)
+  const restrito = ehVendedorRestrito(banco, usuario)
+  const produtos = colecao(banco, 'produtos')
+  const funcionarios = colecao(banco, 'funcionarios')
+  const nomeVendedor = (id: string) => (id ? String(funcionarios.find((f) => f.id === id)?.nome ?? 'Vendedor removido') : 'Sem vendedor')
+
+  type Soma = { pedidos: number; valor: number }
+  const porDia = new Map<string, Soma>()
+  const porVendedor = new Map<string, Soma & { devolucoes: number }>()
+  const porCliente = new Map<string, Soma>()
+  const porPagamento = new Map<string, Soma>()
+  const porProduto = new Map<string, { codigo: string; descricao: string; quantidade: number; valor: number; custo: number }>()
+  const lista: { id: string; numero: string; data: string; cliente: string; vendedor: string; pagamento: string; itens: number; valor: number }[] = []
+  let bruto = 0
+  let descontos = 0
+  let custo = 0
+  let itensVendidos = 0
+  const somar = <T extends Soma>(m: Map<string, T>, chave: string, valor: number, novo: () => T) => {
+    const atual = m.get(chave) ?? novo()
+    atual.pedidos += 1
+    atual.valor += valor
+    m.set(chave, atual)
+  }
+
+  const pedidos = colecao(banco, 'pedidosVenda')
+  for (const ped of pedidos) {
+    if (ped.status === 'cancelado' || !dentro(ped.data, p)) continue
+    const vendedor = vendedorDoPedido(banco, ped)
+    if (restrito && vendedor !== usuario.id) continue
+    let valorPedido = 0
+    let qtdItens = 0
+    for (const item of (ped.itens as Registro[] | undefined) ?? []) {
+      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      const quantidade = num(item.quantidade)
+      const valor = num(item.total)
+      const cheio = num(item.precoUnitario) * quantidade
+      const custoItem = num(item.precoCusto ?? prod?.precoCusto) * quantidade
+      valorPedido += valor
+      qtdItens += quantidade
+      descontos += Math.max(0, cheio - valor)
+      custo += custoItem
+      const chave = String(prod?.id ?? item.codigo ?? item.descricao ?? '?')
+      const atual = porProduto.get(chave) ?? { codigo: String(prod?.sku ?? item.codigo ?? ''), descricao: String(prod?.nomeVenda ?? item.descricao ?? ''), quantidade: 0, valor: 0, custo: 0 }
+      atual.quantidade += quantidade
+      atual.valor += valor
+      atual.custo += custoItem
+      porProduto.set(chave, atual)
+    }
+    bruto += valorPedido
+    itensVendidos += qtdItens
+    const dia = String(ped.data).slice(0, 10)
+    const cliente = String(ped.clienteNome ?? 'Cliente não informado')
+    const pagamento = String(ped.condicaoPagamento ?? '').trim() || 'Não informada'
+    somar(porDia, dia, valorPedido, () => ({ pedidos: 0, valor: 0 }))
+    somar(porVendedor, vendedor, valorPedido, () => ({ pedidos: 0, valor: 0, devolucoes: 0 }))
+    somar(porCliente, cliente, valorPedido, () => ({ pedidos: 0, valor: 0 }))
+    somar(porPagamento, pagamento, valorPedido, () => ({ pedidos: 0, valor: 0 }))
+    lista.push({ id: String(ped.id), numero: String(ped.numero ?? ''), data: dia, cliente, vendedor: nomeVendedor(vendedor), pagamento, itens: qtdItens, valor: arred(valorPedido) })
+  }
+
+  // Devoluções do período (dos pedidos que o usuário pode ver).
+  let devolucoes = 0
+  for (const d of colecao(banco, 'devolucoesVenda')) {
+    if (['cancelada', 'solicitada'].includes(String(d.status)) || !dentro(d.data ?? d.createdAt, p)) continue
+    const ped = pedidos.find((x) => x.id === d.pedidoId)
+    const vendedor = ped ? vendedorDoPedido(banco, ped) : ''
+    if (restrito && vendedor !== usuario.id) continue
+    const valor = num(d.total ?? d.valorTotal)
+    devolucoes += valor
+    const v = porVendedor.get(vendedor)
+    if (v) v.devolucoes += valor
+  }
+
+  const ordenar = <T extends { valor: number }>(l: T[]) => l.sort((a, b) => b.valor - a.valor)
+  const qtdPedidos = lista.length
+  const liquido = bruto - devolucoes
+  return {
+    corpo: {
+      periodo: p,
+      somenteProprias: restrito,
+      totais: {
+        pedidos: qtdPedidos,
+        itensVendidos: arred(itensVendidos),
+        faturamento: arred(bruto),
+        descontos: arred(descontos),
+        devolucoes: arred(devolucoes),
+        liquido: arred(liquido),
+        custo: arred(custo),
+        margem: arred(bruto - custo),
+        margemPercentual: bruto ? arred(((bruto - custo) / bruto) * 100) : 0,
+        ticketMedio: qtdPedidos ? arred(bruto / qtdPedidos) : 0,
+      },
+      porDia: [...porDia.entries()].map(([data, s]) => ({ data, pedidos: s.pedidos, valor: arred(s.valor) })).sort((a, b) => a.data.localeCompare(b.data)),
+      porVendedor: ordenar(
+        [...porVendedor.entries()].map(([id, s]) => ({
+          vendedorId: id,
+          nome: nomeVendedor(id),
+          pedidos: s.pedidos,
+          valor: arred(s.valor),
+          devolucoes: arred(s.devolucoes),
+          ticketMedio: s.pedidos ? arred(s.valor / s.pedidos) : 0,
+        }))
+      ),
+      porProduto: ordenar(
+        [...porProduto.values()].map((x) => ({
+          ...x,
+          quantidade: arred(x.quantidade),
+          valor: arred(x.valor),
+          custo: arred(x.custo),
+          margem: arred(x.valor - x.custo),
+          margemPercentual: x.valor ? arred(((x.valor - x.custo) / x.valor) * 100) : 0,
+        }))
+      ).slice(0, 100),
+      porCliente: ordenar([...porCliente.entries()].map(([nome, s]) => ({ nome, pedidos: s.pedidos, valor: arred(s.valor) }))).slice(0, 50),
+      porPagamento: ordenar([...porPagamento.entries()].map(([forma, s]) => ({ forma, pedidos: s.pedidos, valor: arred(s.valor) }))),
+      pedidos: lista.sort((a, b) => b.data.localeCompare(a.data) || b.numero.localeCompare(a.numero)),
     },
   }
 }

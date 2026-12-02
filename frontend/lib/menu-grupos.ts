@@ -111,7 +111,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
   {
     id: 'relatorios',
     rotulo: 'Relatórios',
-    chaves: ['dashboard', 'relatorio-dre', 'relatorio-comissao', 'relatorio-estoque'],
+    chaves: ['dashboard', 'relatorio-vendas', 'relatorio-dre', 'relatorio-comissao', 'relatorio-estoque'],
   },
   {
     id: 'pessoas',
@@ -156,6 +156,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   dashboard: LayoutDashboard,
   'relatorio-dre': FileText,
   'relatorio-comissao': BadgePercent,
+  'relatorio-vendas': TrendingUp,
   'relatorio-estoque': Boxes,
   'entrada-notas': FileInput,
   contagens: ClipboardCheck,

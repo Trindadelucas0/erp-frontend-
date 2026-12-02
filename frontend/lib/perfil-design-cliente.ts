@@ -20,6 +20,7 @@ export const paginasPermitidas = [
   { chave: 'dashboard', caminho: '/dashboard', rotulo: 'Dashboard' },
   { chave: 'relatorio-dre', caminho: '/relatorios/dre', rotulo: 'DRE' },
   { chave: 'relatorio-comissao', caminho: '/relatorios/comissao', rotulo: 'Comissão' },
+  { chave: 'relatorio-vendas', caminho: '/relatorios/vendas', rotulo: 'Vendas' },
   { chave: 'relatorio-estoque', caminho: '/relatorios/estoque', rotulo: 'Estoque' },
   { chave: 'pedidos-compra', caminho: '/pedidos-compra', rotulo: 'Pedidos de Compra' },
   { chave: 'entrada-notas', caminho: '/entrada-notas', rotulo: 'Entrada de Notas' },
