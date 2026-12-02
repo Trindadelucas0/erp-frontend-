@@ -197,6 +197,18 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
 
   return (
     <main className="mx-auto max-w-2xl space-y-6 bg-background p-4 pb-16 sm:p-8">
+      {/* Recusa do RH: a primeira coisa que o colaborador vê ao abrir o link de novo. */}
+      {portal.devolucao && !somenteLeitura && (
+        <div role="alert" className="space-y-1 rounded-md border-2 border-amber-500 bg-amber-500/10 p-4">
+          <p className="text-base font-semibold">O RH recusou o envio e pediu uma correção</p>
+          <p className="text-sm">
+            <strong>O que precisa corrigir:</strong> {portal.devolucao.motivo}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Corrija abaixo e clique em “Enviar para o RH” de novo. Recusado em {new Date(portal.devolucao.em).toLocaleString('pt-BR')}.
+          </p>
+        </div>
+      )}
       <header className="space-y-1">
         <h1 className="text-xl font-semibold">Seus dados de admissão</h1>
         <p className="text-sm">
@@ -210,12 +222,6 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
         <p role="status" className="rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm">
           Recebemos seus dados em {new Date(portal.enviadaEm ?? '').toLocaleString('pt-BR')}. O RH vai conferir e entrar em contato. Não é preciso fazer mais nada agora.
         </p>
-      )}
-      {portal.devolucao && !somenteLeitura && (
-        <div role="alert" className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
-          <p className="font-medium">O RH pediu uma correção:</p>
-          <p>{portal.devolucao.motivo}</p>
-        </div>
       )}
       {mensagem && (
         <p role={mensagem.tipo === 'erro' ? 'alert' : 'status'} className={mensagem.tipo === 'erro' ? 'rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive' : 'rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm'}>

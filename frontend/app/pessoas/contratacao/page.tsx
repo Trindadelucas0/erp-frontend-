@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { ComboboxBanco } from '@/components/ui/combobox-banco'
+import { EVENTO_APROVACOES } from '@/components/layout/botao-aprovacoes-pendentes'
 import { Modal } from '@/components/ui/modal'
 import { clienteHttp } from '@/services/api'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
@@ -42,7 +43,7 @@ import {
   progressoDocumentos,
   type Admissao,
 } from '@/lib/rh/admissao'
-import { formatarValor, interpretarValor } from '@/lib/rh/folha'
+import { formatarMoeda, formatarValor, interpretarValor } from '@/lib/rh/folha'
 import { CONTRATOS_EXPERIENCIA_SUGERIDOS } from '@/lib/funcionarios'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
@@ -91,6 +92,9 @@ function ConteudoContratacao() {
   const [gerandoLink, setGerandoLink] = useState(false)
   const [motivoDevolucao, setMotivoDevolucao] = useState('')
   const [devolvendo, setDevolvendo] = useState(false)
+  // Aprovar pede antes a confirmação de cargo, jornada e data de admissão (com o salário do cargo).
+  const [confirmandoAprovacao, setConfirmandoAprovacao] = useState(false)
+  const [salarioCargo, setSalarioCargo] = useState<{ salario: number | null; origem: string } | null>(null)
   const [linkCopiado, setLinkCopiado] = useState(false)
   const formRef = useRef(form)
   formRef.current = form
@@ -146,6 +150,8 @@ function ConteudoContratacao() {
     setObservacaoAprovacao('')
     setMotivoDevolucao('')
     setDevolvendo(false)
+    setConfirmandoAprovacao(false)
+    setSalarioCargo(null)
     setLinkCopiado(false)
     const f = paraForm(a)
     if (!a && empresas.itens.length === 1) f.empresaIds = [empresas.itens[0].id]
@@ -181,6 +187,27 @@ function ConteudoContratacao() {
     }
   }
 
+  async function carregarSalarioCargo(cargoId: string) {
+    setSalarioCargo(null)
+    if (!cargoId) return setSalarioCargo({ salario: null, origem: 'Escolha o cargo.' })
+    try {
+      const { data } = await clienteHttp.get<{ salario: number | null; origem: string }>(`/admissoes/salario-cargo/${encodeURIComponent(cargoId)}`)
+      setSalarioCargo(data)
+    } catch {
+      setSalarioCargo({ salario: null, origem: 'Não foi possível consultar o salário do cargo.' })
+    }
+  }
+
+  /** Primeiro passo do "Aprovar": confere o que falta e abre a confirmação de cargo, jornada e data. */
+  async function abrirConfirmacaoAprovacao() {
+    if (comContratado) return setErro('O contratado ainda não enviou os dados pelo link.')
+    if (pendencias.length) return setErro(`Para aprovar, falta: ${pendencias.join(', ')}.`)
+    setErro('')
+    setDevolvendo(false)
+    setConfirmandoAprovacao(true)
+    await carregarSalarioCargo(form.cargoId)
+  }
+
   async function concluir() {
     if (comContratado) return setErro('O contratado ainda não enviou os dados pelo link.')
     if (pendencias.length) return setErro(`Para aprovar, falta: ${pendencias.join(', ')}.`)
@@ -198,8 +225,13 @@ function ConteudoContratacao() {
       const pedeAcesso = criarAcesso || !!form.temSenha
       setMensagem(
         `Contratação de ${form.nome} aprovada. ${form.nome} já aparece em Cadastros › Funcionários` +
-          (pedeAcesso ? '. O acesso ao sistema foi para “Aprovações pendentes”, para o Administrador liberar.' : '.')
+          (pedeAcesso
+            ? '. Foi para o Administrador em “Aprovações pendentes”: ao aprovar, ele libera o acesso e envia o contrato de trabalho para assinatura.'
+            : '.')
       )
+      setConfirmandoAprovacao(false)
+      // Atualiza na hora o contador "Aprovações" da barra superior.
+      window.dispatchEvent(new Event(EVENTO_APROVACOES))
       setSenhaAcesso('')
       setAberto(false)
       await admissoes.recarregar()
@@ -234,10 +266,10 @@ function ConteudoContratacao() {
       setForm(paraForm(data.admissao))
       setDevolvendo(false)
       setMotivoDevolucao('')
-      setMensagem(`Admissão de ${form.nome || form.cpf} devolvida ao contratado. Avise-o para abrir o mesmo link e corrigir.`)
+      setMensagem(`Admissão de ${form.nome || form.cpf} recusada e o link foi reaberto. Avise o colaborador para abrir o mesmo link: o motivo aparece no topo da página.`)
       await admissoes.recarregar()
     } catch (err) {
-      setErro(mensagemDeErroApi(err, 'Não foi possível devolver.'))
+      setErro(mensagemDeErroApi(err, 'Não foi possível recusar.'))
     } finally {
       setSalvando(false)
     }
@@ -349,7 +381,7 @@ function ConteudoContratacao() {
             : comContratado
               ? 'Aguardando o contratado preencher pelo link. Você pode ajustar os dados do contrato.'
               : emConferencia
-                ? 'O contratado enviou os dados. Confira tudo e aprove, ou devolva com o que precisa corrigir.'
+                ? 'O contratado enviou os dados. Confira tudo e aprove, ou recuse dizendo o que precisa corrigir.'
                 : 'Salve quando quiser e continue depois. Aprove quando tudo estiver entregue.'
         }
         largura="4xl"
@@ -366,15 +398,15 @@ function ConteudoContratacao() {
               )}
               <Button type="button" variant="outline" onClick={() => setAberto(false)} disabled={salvando}>Fechar</Button>
               {emConferencia && (
-                <Button type="button" variant="outline" name="devolver-ao-contratado" onClick={() => { setDevolvendo(true); setAba('documentos') }} disabled={salvando}>
-                  Devolver ao contratado
+                <Button type="button" variant="outline" name="recusar-contratacao" onClick={() => { setConfirmandoAprovacao(false); setDevolvendo(true) }} disabled={salvando}>
+                  Recusar e pedir correção
                 </Button>
               )}
               <Button type="submit" form="form-admissao" variant="outline" name="salvar-admissao" disabled={salvando}>
                 {salvando ? 'Salvando...' : comContratado ? 'Salvar dados do contrato' : 'Salvar e continuar depois'}
               </Button>
               {!comContratado && (
-                <BotaoPrimario type="button" name="aprovar-contratacao" onClick={concluir} disabled={salvando || cpfDuplicado}>
+                <BotaoPrimario type="button" name="aprovar-contratacao" onClick={() => void abrirConfirmacaoAprovacao()} disabled={salvando || cpfDuplicado}>
                   Aprovar contratação
                 </BotaoPrimario>
               )}
@@ -404,19 +436,93 @@ function ConteudoContratacao() {
           {comContratado && (
             <Aviso>
               {form.devolucao
-                ? `Devolvida em ${new Date(form.devolucao.em).toLocaleString('pt-BR')} por ${form.devolucao.por}: “${form.devolucao.motivo}”. Aguardando o contratado corrigir.`
+                ? `Recusada em ${new Date(form.devolucao.em).toLocaleString('pt-BR')} por ${form.devolucao.por}: “${form.devolucao.motivo}”. O link foi reaberto; aguardando o contratado corrigir.`
                 : 'Aguardando o contratado preencher os dados e anexar os documentos. Quando ele enviar, a situação muda para “Para conferir”.'}
             </Aviso>
           )}
           {emConferencia && form.enviadaEm && (
             <Aviso>Enviada pelo contratado em {new Date(form.enviadaEm).toLocaleString('pt-BR')}. Confira os dados e abra os anexos na aba Documentos.</Aviso>
           )}
+          {confirmandoAprovacao && (
+            <section aria-labelledby="titulo-confirmar-aprovacao" className="space-y-3 rounded-md border-2 border-primary/60 p-3">
+              <h3 id="titulo-confirmar-aprovacao" className="text-sm font-semibold">
+                Confirme antes de aprovar
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Ao aprovar, {form.nome || 'o colaborador'} é cadastrado(a) como funcionário(a) e vai para o Administrador em Aprovações pendentes, que libera o acesso e
+                envia o contrato de trabalho para assinatura com estes dados.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <SelectNativo
+                  rotulo="Cargo"
+                  name="confirmar-cargoId"
+                  obrigatorio
+                  valor={form.cargoId}
+                  aoMudar={(v) => { set('cargoId', v); void carregarSalarioCargo(v) }}
+                  opcoes={cargos.itens.map((c) => ({ valor: c.id, rotulo: c.nome }))}
+                />
+                <SelectNativo
+                  rotulo="Jornada"
+                  name="confirmar-jornadaId"
+                  obrigatorio
+                  valor={form.jornadaId}
+                  aoMudar={(v) => set('jornadaId', v)}
+                  opcoes={jornadas.itens.map((j) => ({ valor: j.id, rotulo: j.nome }))}
+                  dica={(() => {
+                    const j = jornadas.itens.find((x) => x.id === form.jornadaId)
+                    return j ? resumoJornada(j) : undefined
+                  })()}
+                />
+                <InputPadrao rotulo="Data de admissão" name="confirmar-dataAdmissao" type="date" obrigatorio value={form.dataAdmissao} onChange={(e) => set('dataAdmissao', e.target.value)} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[14rem_1fr] sm:items-end">
+                <InputPadrao
+                  rotulo="Salário (R$)"
+                  name="confirmar-salario"
+                  inputMode="decimal"
+                  placeholder="Vazio = salário do cargo"
+                  value={form.salario}
+                  onChange={(e) => set('salario', e.target.value)}
+                  mensagemDeErro={form.salario && Number.isNaN(interpretarValor(form.salario)) ? 'Valor inválido. Ex.: 2.500,00' : undefined}
+                />
+                <p className="text-sm" role="status">
+                  {interpretarValor(form.salario) ? (
+                    <strong>{formatarMoeda(interpretarValor(form.salario))}: definido nesta contratação</strong>
+                  ) : salarioCargo === null ? (
+                    <span className="text-muted-foreground">Consultando o salário do cargo...</span>
+                  ) : salarioCargo.salario ? (
+                    <strong>
+                      {formatarMoeda(salarioCargo.salario)}: {salarioCargo.origem}
+                    </strong>
+                  ) : (
+                    <span className="text-destructive">
+                      {salarioCargo.origem} Informe o salário ao lado: sem salário, o contrato de trabalho não é gerado.
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <BotaoPrimario type="button" name="confirmar-aprovacao" onClick={() => void concluir()} disabled={salvando || !form.cargoId || !form.jornadaId || !form.dataAdmissao}>
+                  {salvando ? 'Aprovando...' : 'Confirmar e aprovar'}
+                </BotaoPrimario>
+                <Button type="button" variant="outline" name="cancelar-aprovacao" onClick={() => setConfirmandoAprovacao(false)} disabled={salvando}>
+                  Voltar
+                </Button>
+              </div>
+            </section>
+          )}
           {devolvendo && emConferencia && (
             <div className="space-y-2 rounded-md border border-amber-500/50 p-3">
-              <AreaTexto rotulo="O que o contratado precisa corrigir (obrigatório)" name="motivoDevolucao" valor={motivoDevolucao} aoMudar={setMotivoDevolucao} placeholder="Ex.: a foto do RG está ilegível; envie frente e verso" />
+              <AreaTexto
+                rotulo="O que o colaborador precisa corrigir (obrigatório) — aparece no topo do link dele"
+                name="motivoDevolucao"
+                valor={motivoDevolucao}
+                aoMudar={setMotivoDevolucao}
+                placeholder="Ex.: a foto do RG está ilegível; envie frente e verso"
+              />
               <div className="flex gap-2">
-                <BotaoPrimario type="button" name="confirmar-devolucao" onClick={() => void devolver()} disabled={salvando}>
-                  Devolver ao contratado
+                <BotaoPrimario type="button" name="confirmar-recusa" onClick={() => void devolver()} disabled={salvando}>
+                  Recusar e reabrir o link
                 </BotaoPrimario>
                 <Button type="button" variant="outline" name="cancelar-devolucao" onClick={() => setDevolvendo(false)}>
                   Cancelar

@@ -39,6 +39,7 @@ import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tr
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
+import { tratarZapsign } from '@/lib/servidor/zapsign'
 import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
 import { validarCnpj, validarCpf } from '@/lib/documentos'
 import { consultarAuditoria, estadoAnterior, registrarAuditoria } from '@/lib/servidor/auditoria'
@@ -1343,6 +1344,12 @@ async function rotear(
   const ehAdminPessoas = segmentos[0] === 'registros-ponto' ? montarPerfilPessoa(await lerBanco(), usuario).ehAdmin : false
   const pessoas = await tratarPessoas(req.method, segmentos, corpo, usuario, ehAdminPessoas)
   if (pessoas) return json(pessoas.corpo, pessoas.status)
+
+  if (segmentos[0] === 'zapsign') {
+    const ehAdmin = montarPerfilPessoa(await lerBanco(), usuario).ehAdmin
+    const zapsign = await tratarZapsign(req.method, segmentos, corpo, String(usuario.nome ?? usuario.id), ehAdmin)
+    if (zapsign) return json(zapsign.corpo, zapsign.status)
+  }
 
   const integracao = await tratarIntegracoes(req.method, segmentos)
   if (integracao) return json(integracao.corpo, integracao.status)

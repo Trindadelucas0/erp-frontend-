@@ -43,6 +43,11 @@ import {
 } from '@/lib/rh/admissao'
 import { validarCpf } from '@/lib/documentos'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
+import { configFolha } from '@/lib/servidor/pessoas'
+import { consultarDocumentoZapsign, criarDocumentoZapsign, type DocumentoZapsign } from '@/lib/servidor/zapsign'
+import { montarContratoTrabalho, pendenciasContrato, type DadosContratoTrabalho } from '@/lib/rh/contrato-trabalho'
+import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
+import type { RegraSalario } from '@/lib/rh/folha'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -103,8 +108,13 @@ export async function tratarContratacao(
   const [recurso, id, acao, sub] = segmentos
   const quem = String(usuario.nome ?? usuario.id)
 
-  if (recurso === 'aprovacoes-pendentes') return tratarAprovacoes(metodo, id, acao, corpo, quem, ehAdmin)
+  if (recurso === 'aprovacoes-pendentes') return tratarAprovacoes(metodo, id, acao, sub, corpo, usuario, ehAdmin)
   if (recurso !== 'admissoes') return null
+
+  // Salário do cargo (regra de salário), para o RH confirmar antes de aprovar.
+  if (id === 'salario-cargo' && acao && metodo === 'GET') {
+    return { corpo: salarioDoCargo(await lerBanco(), acao) }
+  }
 
   if (id === 'gerar-link' && metodo === 'POST') {
     const cpf = digitos(corpo.cpf)
@@ -237,19 +247,167 @@ async function alterarAdmissao(
 
 // ─── Aprovações pendentes (Administrador) ────────────────────────────────────
 
+/** Salário pela regra de salário do cargo (mínimo nacional ou valor fixo). */
+export function salarioDoCargo(banco: Banco, cargoId: string): { salario: number | null; origem: string } {
+  const regra = (colecao(banco, 'regrasSalario') as unknown as RegraSalario[]).find((r) => r.cargoId === cargoId && r.ativo !== false)
+  if (!regra) return { salario: null, origem: 'O cargo não tem regra de salário (Pessoas › Salários).' }
+  if (regra.base === 'minimo') return { salario: configFolha(banco).salarioMinimo, origem: `Regra “${regra.nome}”: salário mínimo` }
+  return { salario: regra.valorFixo ?? null, origem: `Regra “${regra.nome}”` }
+}
+
+/** Salário do funcionário: o definido na contratação ou, se vazio, o da regra do cargo. */
+function salarioDoFuncionario(banco: Banco, f: Registro): { salario: number | null; origem: string } {
+  const definido = Number(f.salario)
+  if (definido > 0) return { salario: definido, origem: 'Definido na contratação' }
+  return salarioDoCargo(banco, String(f.cargoId ?? ''))
+}
+
+/** Contrato de trabalho enviado para assinatura (fica no funcionário). */
+export type ContratoTrabalhoFuncionario = {
+  status: 'enviado' | 'assinado' | 'erro'
+  zapsignToken?: string
+  sandbox?: boolean
+  signatarios?: DocumentoZapsign['signatarios']
+  erro?: string
+  geradoEm: string
+  geradoPor: string
+  atualizadoEm?: string
+}
+
+function dadosDoContrato(banco: Banco, f: Registro): DadosContratoTrabalho {
+  const empresa: Registro = colecao(banco, 'empresas').find((e) => ((f.empresaIds as string[]) ?? []).includes(String(e.id))) ?? ({} as Registro)
+  const cargo = colecao(banco, 'cargos').find((c) => c.id === f.cargoId)
+  const jornada = colecao(banco, 'jornadas').find((j) => j.id === f.jornadaId) as unknown as Jornada | undefined
+  const texto = (v: unknown) => String(v ?? '').trim()
+  const endereco = (r: Record<string, unknown>) =>
+    [texto(r.logradouro), texto(r.numero), texto(r.complemento), texto(r.bairro)].filter(Boolean).join(', ')
+  const enderecoColaborador = [endereco(f), [texto(f.cidade), texto(f.estado)].filter(Boolean).join('/'), texto(f.cep) && `CEP ${texto(f.cep)}`]
+    .filter(Boolean)
+    .join(', ')
+  return {
+    empresa: { razao: texto(empresa.name), cnpj: texto(empresa.cnpj), endereco: endereco(empresa), cidade: texto(empresa.cidade), estado: texto(empresa.estado) },
+    colaborador: {
+      nome: texto(f.nome),
+      cpf: texto(f.cpf),
+      rg: texto(f.rg),
+      pis: texto(f.pis),
+      nacionalidade: texto(f.nacionalidade),
+      estadoCivil: texto(f.estadoCivil),
+      endereco: enderecoColaborador,
+    },
+    cargo: { nome: texto(cargo?.nome ?? f.cargo), cbo: texto(cargo?.cbo) },
+    salario: salarioDoFuncionario(banco, f).salario,
+    jornada: { nome: texto(jornada?.nome ?? f.escalaTrabalho), resumo: jornada ? resumoJornada(jornada) : '' },
+    dataAdmissao: texto(f.dataAdmissao),
+    contratoExperiencia: texto(f.contratoExperiencia),
+    hoje: new Date().toISOString().slice(0, 10),
+  }
+}
+
+/**
+ * Gera o contrato de trabalho com os dados do colaborador, cargo, salário e jornada e envia
+ * para assinatura na ZapSign: assinam o colaborador e o Administrador que aprovou (pela empresa).
+ * Grava o resultado (ou o erro) em funcionario.contratoTrabalho.
+ */
+async function gerarContratoTrabalho(funcionarioId: string, usuario: Registro): Promise<ContratoTrabalhoFuncionario> {
+  const banco = await lerBanco()
+  const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
+  const quem = String(usuario.nome ?? usuario.id)
+  const agora = new Date().toISOString()
+  let contrato: ContratoTrabalhoFuncionario
+  if (!f) {
+    contrato = { status: 'erro', erro: 'Funcionário não encontrado.', geradoEm: agora, geradoPor: quem }
+  } else {
+    const dados = dadosDoContrato(banco, f)
+    const faltam = pendenciasContrato(dados)
+    if (faltam.length) {
+      contrato = { status: 'erro', erro: `Para gerar o contrato, falta: ${faltam.join(', ')}.`, geradoEm: agora, geradoPor: quem }
+    } else {
+      const r = await criarDocumentoZapsign(banco, {
+        nome: `Contrato de trabalho – ${dados.colaborador.nome}`,
+        markdown: montarContratoTrabalho(dados),
+        idExterno: `funcionario-${funcionarioId}`,
+        signatarios: [
+          { nome: dados.colaborador.nome, email: String(f.email ?? ''), telefone: String(f.telefone ?? ''), qualificacao: 'Empregado' },
+          { nome: quem, email: String(usuario.email ?? ''), qualificacao: `Empregador – ${dados.empresa.razao}` },
+        ],
+      })
+      contrato =
+        'erro' in r
+          ? { status: 'erro', erro: r.erro, geradoEm: agora, geradoPor: quem }
+          : {
+              status: r.documento.status === 'signed' ? 'assinado' : 'enviado',
+              zapsignToken: r.documento.token,
+              sandbox: r.documento.sandbox,
+              signatarios: r.documento.signatarios,
+              geradoEm: agora,
+              geradoPor: quem,
+            }
+    }
+  }
+  await alterarBanco((b) => {
+    const alvo = colecao(b, 'funcionarios').find((x) => x.id === funcionarioId)
+    if (alvo) alvo.contratoTrabalho = contrato
+  })
+  return contrato
+}
+
 async function tratarAprovacoes(
   metodo: string,
   funcionarioId: string | undefined,
   acao: string | undefined,
+  sub: string | undefined,
   corpo: Record<string, unknown>,
-  quem: string,
+  usuario: Registro,
   ehAdmin: boolean
 ): Promise<Resposta> {
+  const quem = String(usuario.nome ?? usuario.id)
   if (!ehAdmin) {
     // A barra lateral pergunta o total para todos; só o Administrador vê e decide.
     if (metodo === 'GET' && funcionarioId === 'resumo') return { corpo: { total: 0 } }
     return falha('Só o Administrador aprova acessos.', 403)
   }
+
+  // Contratos de trabalho enviados para assinatura (mais recentes primeiro).
+  if (metodo === 'GET' && funcionarioId === 'contratos') {
+    const banco = await lerBanco()
+    const contratos = colecao(banco, 'funcionarios')
+      .filter((f) => f.contratoTrabalho)
+      .map((f) => ({ funcionarioId: f.id, nome: f.nome, cargo: f.cargo, contrato: f.contratoTrabalho as ContratoTrabalhoFuncionario }))
+      .sort((a, b) => b.contrato.geradoEm.localeCompare(a.contrato.geradoEm))
+      .slice(0, 30)
+    return { corpo: { contratos } }
+  }
+
+  // Gerar de novo (quando deu erro) ou atualizar a situação na ZapSign.
+  if (metodo === 'POST' && funcionarioId && acao === 'contrato') {
+    const banco = await lerBanco()
+    const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
+    if (!f) return falha('Funcionário não encontrado.', 404)
+    const atual = f.contratoTrabalho as ContratoTrabalhoFuncionario | undefined
+    if (sub === 'atualizar') {
+      if (!atual?.zapsignToken) return falha('Este contrato ainda não foi enviado para a ZapSign.', 409)
+      const r = await consultarDocumentoZapsign(banco, atual.zapsignToken)
+      if ('erro' in r) return falha(r.erro, 502)
+      const atualizado: ContratoTrabalhoFuncionario = {
+        ...atual,
+        status: r.documento.status === 'signed' ? 'assinado' : 'enviado',
+        // A consulta não traz o link de criação: mantém o que já estava se vier vazio.
+        signatarios: r.documento.signatarios.map((s, i) => ({ ...s, linkAssinatura: s.linkAssinatura || atual.signatarios?.[i]?.linkAssinatura || '' })),
+        atualizadoEm: new Date().toISOString(),
+      }
+      await alterarBanco((b) => {
+        const alvo = colecao(b, 'funcionarios').find((x) => x.id === funcionarioId)
+        if (alvo) alvo.contratoTrabalho = atualizado
+      })
+      return { corpo: { contrato: atualizado } }
+    }
+    if (!sub) {
+      if (atual && atual.status !== 'erro') return falha('O contrato já foi enviado para assinatura. Use “Atualizar situação”.', 409)
+      return { corpo: { contrato: await gerarContratoTrabalho(funcionarioId, usuario) } }
+    }
+  }
+
   if (metodo === 'GET') {
     const banco = await lerBanco()
     // Pendente = pedido em aberto e acesso ainda não liberado (o Administrador pode ter liberado em Funcionários).
@@ -276,6 +434,11 @@ async function tratarAprovacoes(
             cargo: String(cargo?.nome ?? f.cargo ?? ''),
             cargoAdministrador: !!(cargo?.acesso as { administrador?: boolean } | undefined)?.administrador,
             jornada: String(jornada?.nome ?? f.escalaTrabalho ?? ''),
+            jornadaResumo: jornada ? resumoJornada(jornada as unknown as Jornada) : '',
+            ...(() => {
+              const s = salarioDoFuncionario(banco, f)
+              return { salario: s.salario, salarioOrigem: s.origem }
+            })(),
             dataAdmissao: f.dataAdmissao,
             empresas: ((f.empresaIds as string[]) ?? []).map((e) => String(empresas.find((x) => x.id === e)?.name ?? e)),
             observacao: aprovacao.observacao,
@@ -310,7 +473,10 @@ async function tratarAprovacoes(
       return String(f.nome ?? '')
     })
     if (nome === null) return falha(erro, 409)
-    return { corpo: { ok: true, nome } }
+    // Aprovado: gera o contrato de trabalho na ZapSign. Se falhar, a aprovação continua valendo
+    // e o erro fica escrito no contrato (dá para gerar de novo na mesma tela).
+    const contrato = acao === 'aprovar' ? await gerarContratoTrabalho(funcionarioId, usuario) : null
+    return { corpo: { ok: true, nome, contrato } }
   }
   return falha('Rota não encontrada.', 404)
 }
