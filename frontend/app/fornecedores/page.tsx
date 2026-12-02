@@ -1285,7 +1285,7 @@ function ConteudoDaPaginaDeFornecedores() {
         .filter((par) => par.planoFinanceiroId && par.cfopId)
         .map((par) => ({ planoFinanceiroId: par.planoFinanceiroId, cfopId: par.cfopId })),
       fornecedoresVinculadosIds: form.fornecedoresVinculadosIds,
-      dadosBancarios: dadosBancariosPayload.length > 0 ? dadosBancariosPayload : undefined,
+      dadosBancarios: dadosBancariosPayload,
     }
 
     const contatosPayload =

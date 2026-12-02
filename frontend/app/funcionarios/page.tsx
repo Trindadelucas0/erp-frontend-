@@ -25,6 +25,7 @@ import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
 import { Aviso, SelectNativo } from '@/components/pessoas/comum'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
+import { ListaDadosBancarios, dadosBancarioApiParaForm, type DadosBancarioForm } from '@/components/clientes/lista-dados-bancarios'
 import { ROTULO_SITUACAO_ACESSO, situacaoAcesso } from '@/lib/acessos'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import type { Cargo } from '@/lib/rh/desempenho'
@@ -45,6 +46,25 @@ import {
 } from '@/lib/funcionarios'
 
 type Empresa = { id: string; name: string; active?: boolean }
+type ContaApi = Parameters<typeof dadosBancarioApiParaForm>[0]
+
+/** Conta preenchida pela metade: precisa de banco, agência, conta e dígito (igual ao fornecedor). */
+function erroDasContas(contas: DadosBancarioForm[]): string | undefined {
+  for (const c of contas) {
+    const algum = [c.banco, c.agencia, c.conta, c.digitoConta, c.pix].some((v) => v.trim())
+    if (!algum) continue
+    // Só PIX também vale.
+    const soPix = c.pix.trim() && ![c.banco, c.agencia, c.conta, c.digitoConta].some((v) => v.trim())
+    if (!soPix && (!c.banco.trim() || !c.agencia.trim() || !c.conta.trim() || !c.digitoConta.trim())) {
+      return 'conta preenchida pela metade: informe banco, agência, conta e dígito (ou só o PIX)'
+    }
+  }
+  return undefined
+}
+
+function contasParaApi(contas: DadosBancarioForm[]) {
+  return contas.map(({ favorecidoIgualCadastro: _igual, ...c }) => ({ ...c, documentoFavorecido: c.documentoFavorecido.replace(/\D/g, '') }))
+}
 
 type Aviso = { tipo: 'duplicado' | 'importado'; mensagem: string; funcionarioId?: string }
 
@@ -126,6 +146,10 @@ function ConteudoDaPaginaDeFuncionarios() {
   const [erroSalvar, setErroSalvar] = useState('')
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [mensagem, setMensagem] = useState('')
+  // Contas bancárias e PIX: ficam no cadastro único da pessoa (por CPF), não no funcionário.
+  const [contas, setContas] = useState<DadosBancarioForm[]>([])
+  const [contasMudaram, setContasMudaram] = useState(false)
+  const erroContas = useMemo(() => erroDasContas(contas), [contas])
 
   const formRef = useRef(form)
   formRef.current = form
@@ -187,6 +211,12 @@ function ConteudoDaPaginaDeFuncionarios() {
       if (data.pessoa?.nome) {
         setForm((f) => ({ ...f, nome: mesclarTexto(f.nome, String(data.pessoa?.nome)) }))
       }
+      // As contas já cadastradas para esta pessoa (como cliente/fornecedor) aparecem aqui.
+      const contasDaPessoa = (data.pessoa as { dadosBancarios?: ContaApi[] } | null)?.dadosBancarios ?? []
+      if (contasDaPessoa.length) {
+        setContas(contasDaPessoa.map((c) => dadosBancarioApiParaForm(c, String(data.pessoa?.nome ?? ''), formRef.current.cpf)))
+        setContasMudaram(false)
+      }
     },
   })
 
@@ -212,6 +242,8 @@ function ConteudoDaPaginaDeFuncionarios() {
       acessoHabilitado: externo,
       empresaIds: empresas.length === 1 ? [empresas[0].id] : [],
     })
+    setContas([])
+    setContasMudaram(false)
     setTocados(new Set())
     setTentouSalvar(false)
     setErroSalvar('')
@@ -223,6 +255,9 @@ function ConteudoDaPaginaDeFuncionarios() {
     resetarConsulta()
     setIdEmEdicao(f.id)
     setForm(funcionarioParaForm(f))
+    const contasApi = (f as Funcionario & { dadosBancarios?: ContaApi[] }).dadosBancarios ?? []
+    setContas(contasApi.map((c) => dadosBancarioApiParaForm(c, f.nome, f.cpf ? mascaraCpf(f.cpf) : '')))
+    setContasMudaram(false)
     setTocados(new Set())
     setTentouSalvar(false)
     setErroSalvar('')
@@ -246,8 +281,8 @@ function ConteudoDaPaginaDeFuncionarios() {
   async function salvar(evento: FormEvent) {
     evento.preventDefault()
     setTentouSalvar(true)
-    if (Object.keys(erros).length || cpfDuplicado) {
-      setErroSalvar('Corrija os campos destacados antes de salvar.')
+    if (Object.keys(erros).length || cpfDuplicado || (!form.externo && erroContas)) {
+      setErroSalvar(erroContas && !form.externo ? `Contas bancárias: ${erroContas}.` : 'Corrija os campos destacados antes de salvar.')
       return
     }
     setSalvando(true)
@@ -257,8 +292,12 @@ function ConteudoDaPaginaDeFuncionarios() {
         cargo: cargos.find((c) => c.id === form.cargoId)?.nome,
         jornada: jornadas.find((j) => j.id === form.jornadaId)?.nome,
       })
-      if (idEmEdicao) await clienteHttp.put(`/funcionarios/${idEmEdicao}`, corpo)
-      else await clienteHttp.post('/funcionarios', corpo)
+      // Só envia as contas quando mexeram nelas (ou vieram de outro cadastro): não sobrescreve à toa.
+      const comContas = !form.externo && normalizarCpf(form.cpf).length === 11 && (contasMudaram || (!idEmEdicao && contas.length > 0))
+        ? { ...corpo, dadosBancarios: contasParaApi(contas) }
+        : corpo
+      if (idEmEdicao) await clienteHttp.put(`/funcionarios/${idEmEdicao}`, comContas)
+      else await clienteHttp.post('/funcionarios', comContas)
       setModalAberto(false)
       setMensagem(`${corpo.externo ? 'Acesso externo' : 'Funcionário'} ${corpo.nome} ${idEmEdicao ? 'atualizado' : 'cadastrado'}.`)
       await carregar()
@@ -560,6 +599,29 @@ function ConteudoDaPaginaDeFuncionarios() {
             </>
             )}
           </fieldset>
+
+          {!form.externo && (
+            <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
+              <legend className="px-1 text-sm font-semibold">Contas bancárias e PIX</legend>
+              <p className="text-xs text-muted-foreground">
+                Conta para o salário. Fica no cadastro da pessoa (CPF): se ela também for cliente ou fornecedor, as mesmas contas aparecem lá.
+              </p>
+              {normalizarCpf(form.cpf).length === 11 ? (
+                <ListaDadosBancarios
+                  dadosBancarios={contas}
+                  aoMudar={(v) => { setContasMudaram(true); setContas(v) }}
+                  nomeCadastro={form.nome}
+                  documentoCadastro={form.cpf}
+                  disabled={bloqueado}
+                  mensagemDeErro={tentouSalvar ? erroContas : undefined}
+                />
+              ) : (
+                <p role="status" className="rounded-md border border-amber-500/50 bg-amber-500/5 p-2 text-sm">
+                  Preencha o CPF acima para cadastrar as contas: elas ficam guardadas pelo CPF da pessoa.
+                </p>
+              )}
+            </fieldset>
+          )}
 
           <fieldset className="space-y-3 rounded-md border border-border p-3" disabled={bloqueado}>
             <legend className="px-1 text-sm font-semibold">Acesso ao sistema</legend>

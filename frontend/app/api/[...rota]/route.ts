@@ -29,6 +29,7 @@ import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
+import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
@@ -482,7 +483,8 @@ function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: strin
     encontrado: true,
     papeis,
     // Já cadastrado nesta entidade → devolve o próprio registro (aviso de duplicidade).
-    pessoa: limpar(pessoaDaPropriaEntidade ?? pessoa),
+    // As contas bancárias vêm do cadastro único da pessoa.
+    pessoa: limpar(comContas(banco, pessoaDaPropriaEntidade ?? pessoa)),
   }
 }
 
@@ -1073,19 +1075,31 @@ async function crud(
   const metodo = req.method
   const [id, acao] = resto
 
+  // Contas bancárias e PIX da pessoa: guardadas uma vez por CPF/CNPJ (lib/servidor/contas-pessoa.ts).
+  const temContas = COLECOES_COM_CONTAS.has(recurso.colecao)
+  const contasEnviadas = temContas && 'dadosBancarios' in corpo ? corpo.dadosBancarios : undefined
+  if (temContas) delete corpo.dadosBancarios
+  const paraTela = (banco: Banco, r: Registro) => (temContas ? comContas(banco, r) : r)
+
   if (metodo === 'GET') {
     const banco = await lerBanco()
     const itens = colecao(banco, recurso.colecao)
     if (!id) {
       const { lista, total } = listar(itens, req.nextUrl.searchParams)
-      return json({ [recurso.plural]: limpar(lista), total })
+      return json({ [recurso.plural]: limpar(lista.map((r) => paraTela(banco, r))), total })
     }
     const item = itens.find((i) => i.id === id)
     // Sub-rota de consulta ainda não implementada (ex.: /pedidos-compra/fornecedor/:id/contexto): vazio, não erro.
     if (!item && acao) return json(vazio(resto))
     if (!item) return erro('Registro não encontrado', 404)
-    if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(item) })
-    return json({ [recurso.singular]: limpar(item) })
+    if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(paraTela(banco, item)) })
+    return json({ [recurso.singular]: limpar(paraTela(banco, item)) })
+  }
+
+  // Conta sem CPF/CNPJ não tem onde ficar: avisa em vez de descartar.
+  if (Array.isArray(contasEnviadas) && contasEnviadas.length && metodo !== 'DELETE') {
+    const atual = id ? colecao(await lerBanco(), recurso.colecao).find((i) => i.id === id) : undefined
+    if (!documentoDaPessoa({ ...(atual ?? {}), ...corpo })) return erro('Informe o CPF/CNPJ para guardar as contas bancárias.', 400)
   }
 
   if (metodo === 'POST' && !id) {
@@ -1111,7 +1125,8 @@ async function crud(
         if (recurso.colecao === 'pedidosCompra') novo.status = novo.status ?? 'rascunho'
       }
       itens.push(novo)
-      return novo
+      if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
+      return paraTela(banco, novo)
     })
     const limpo = limpar(item)
     return json({ ...limpo, [recurso.singular]: limpo }, 201)
@@ -1179,7 +1194,8 @@ async function crud(
     }
     if (recurso.colecao === 'orcamentos' && !acao) item.total = totalOrcamento(item)
     item.updatedAt = new Date().toISOString()
-    return item
+    if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(item), contasEnviadas)
+    return paraTela(banco, item)
   })
   if (!atualizado) return erro('Registro não encontrado', 404)
   const limpo = limpar(atualizado)
@@ -1210,6 +1226,13 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
 
   // Uma vez: papéis viram cargos com acesso e usuários viram funcionários.
   await garantirMigracaoAcessos()
+  // Uma vez: as contas bancárias saem de dentro de cada cadastro para o cadastro único da pessoa.
+  if (!(await lerBanco()).contasBancariasPessoas) {
+    await alterarBanco((b) => {
+      migrarContasParaPessoa(b)
+      b.contasBancariasPessoas ??= {}
+    })
+  }
 
   if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
 

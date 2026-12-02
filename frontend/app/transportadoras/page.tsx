@@ -889,8 +889,8 @@ function ConteudoDaPaginaDeTransportadoras() {
       principal: db.principal,
     }))
 
-    if (form.tipo === 'PF') return { ...base, ...contatosPayload, ...enderecosPayload, cpf: nums, rg: form.rg || undefined, dataNascimento: form.dataNascimento || undefined, aceitaNFe55: form.aceitaNFe55, dadosBancarios: dadosBancariosPayload.length > 0 ? dadosBancariosPayload : undefined }
-    return { ...base, ...contatosPayload, ...enderecosPayload, cnpj: nums, nomeFantasia: form.nomeFantasia || undefined, cnae: form.cnae || undefined, dataFundacao: form.dataFundacao || undefined, ie: form.ieIsento ? 'ISENTO' : (form.ie || undefined), im: form.im || undefined, simplesNacional: form.simplesNacional, observacaoNF: form.observacaoNF || undefined, aceitaNFe55: true, dadosBancarios: dadosBancariosPayload.length > 0 ? dadosBancariosPayload : undefined }
+    if (form.tipo === 'PF') return { ...base, ...contatosPayload, ...enderecosPayload, cpf: nums, rg: form.rg || undefined, dataNascimento: form.dataNascimento || undefined, aceitaNFe55: form.aceitaNFe55, dadosBancarios: dadosBancariosPayload }
+    return { ...base, ...contatosPayload, ...enderecosPayload, cnpj: nums, nomeFantasia: form.nomeFantasia || undefined, cnae: form.cnae || undefined, dataFundacao: form.dataFundacao || undefined, ie: form.ieIsento ? 'ISENTO' : (form.ie || undefined), im: form.im || undefined, simplesNacional: form.simplesNacional, observacaoNF: form.observacaoNF || undefined, aceitaNFe55: true, dadosBancarios: dadosBancariosPayload }
   }
 
   async function aoSalvar(evento: FormEvent) {

@@ -8,10 +8,11 @@
 import { FormEvent, useCallback, useState, use } from 'react'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
-import { ESTADOS_CIVIS, GRAUS_INSTRUCAO, RACAS_COR, SEXOS, TAMANHO_MAXIMO_ARQUIVO } from '@/lib/rh/admissao'
+import { ESTADOS_CIVIS, GRAUS_INSTRUCAO, PARENTESCOS, RACAS_COR, SEXOS, TAMANHO_MAXIMO_FOTO_ORIGINAL, TAMANHO_MAXIMO_PDF } from '@/lib/rh/admissao'
+import { comprimirFoto } from '@/lib/comprimir-imagem'
 
 type Dados = Record<string, string | number | boolean>
-type Documento = { chave: string; nome: string; obrigatorio: boolean; daEmpresa: boolean; arquivos: { id: string; nome: string; tamanho: number }[] }
+type Documento = { chave: string; nome: string; obrigatorio: boolean; dica: string; daEmpresa: boolean; arquivos: { id: string; nome: string; tamanho: number }[] }
 type Portal = {
   status: 'aguardando_contratado' | 'em_conferencia'
   cpf: string
@@ -70,7 +71,7 @@ function CampoLista({ id, rotulo, valor, aoMudar, opcoes }: { id: string; rotulo
   )
 }
 
-function lerComoBase64(arquivo: File): Promise<string> {
+function lerComoBase64(arquivo: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const leitor = new FileReader()
     leitor.onload = () => resolve(String(leitor.result).replace(/^data:[^,]+,/, ''))
@@ -136,10 +137,21 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
     }
   }
 
+  /** Foto: comprimida aqui antes de enviar. PDF: vai como está (até 5 MB). */
   async function enviarArquivo(chave: string, arquivo: File | undefined) {
     if (!arquivo) return
-    if (arquivo.size > TAMANHO_MAXIMO_ARQUIVO) return setMensagem({ tipo: 'erro', texto: `${arquivo.name} passa de 10 MB. Envie uma versão menor.` })
-    await executar(async () => chamar('POST', '/documentos', { chave, nome: arquivo.name, tipo: arquivo.type, base64: await lerComoBase64(arquivo) }), `${arquivo.name} anexado.`)
+    const ehPdf = arquivo.type === 'application/pdf' || /\.pdf$/i.test(arquivo.name)
+    if (ehPdf) {
+      if (arquivo.size > TAMANHO_MAXIMO_PDF) return setMensagem({ tipo: 'erro', texto: `${arquivo.name} passa de 5 MB. Envie uma foto do documento ou um PDF menor.` })
+      await executar(async () => chamar('POST', '/documentos', { chave, nome: arquivo.name, tipo: 'application/pdf', base64: await lerComoBase64(arquivo) }), `${arquivo.name} anexado.`)
+      return
+    }
+    if (!arquivo.type.startsWith('image/') && arquivo.type !== '') return setMensagem({ tipo: 'erro', texto: `${arquivo.name} não é foto nem PDF. Envie uma foto ou um PDF do documento.` })
+    if (arquivo.size > TAMANHO_MAXIMO_FOTO_ORIGINAL) return setMensagem({ tipo: 'erro', texto: `${arquivo.name} é grande demais. Tire outra foto.` })
+    await executar(async () => {
+      const foto = await comprimirFoto(arquivo)
+      return chamar('POST', '/documentos', { chave, nome: foto.nome, tipo: foto.tipo, base64: await lerComoBase64(foto.blob) })
+    }, `${arquivo.name} anexado (foto comprimida).`)
   }
 
   const set = (campo: string) => (v: string | boolean) => setDados((d) => ({ ...d, [campo]: v }))
@@ -206,15 +218,32 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
           <CampoTexto id="nome" rotulo="Nome completo" valor={texto('nome')} aoMudar={set('nome')} obrigatorio autoComplete="name" />
           <div className="grid gap-3 sm:grid-cols-2">
             <CampoTexto id="dataNascimento" rotulo="Data de nascimento" tipo="date" valor={texto('dataNascimento')} aoMudar={set('dataNascimento')} obrigatorio />
-            <CampoTexto id="rg" rotulo="RG" valor={texto('rg')} aoMudar={set('rg')} />
-            <CampoTexto id="pis" rotulo="PIS/NIS (se tiver)" valor={texto('pis')} aoMudar={set('pis')} inputMode="numeric" />
+            <CampoTexto id="rg" rotulo="Número do RG" valor={texto('rg')} aoMudar={set('rg')} />
             <CampoTexto id="nacionalidade" rotulo="Nacionalidade" valor={texto('nacionalidade')} aoMudar={set('nacionalidade')} />
+            <div className="space-y-2 sm:col-span-2">
+              <CampoTexto
+                id="pis"
+                rotulo="Número do PIS/PASEP"
+                valor={texto('pis')}
+                aoMudar={set('pis')}
+                obrigatorio={dados.primeiroEmprego !== true}
+                inputMode="numeric"
+              />
+              <p className="text-xs text-muted-foreground">Aparece na Carteira de Trabalho Digital, no app Meu INSS ou no extrato do FGTS.</p>
+              <div className="flex items-start gap-2">
+                <input id="primeiroEmprego" name="primeiroEmprego" type="checkbox" className="mt-1 size-4" checked={dados.primeiroEmprego === true} onChange={(e) => set('primeiroEmprego')(e.target.checked)} />
+                <label htmlFor="primeiroEmprego" className="text-sm">
+                  É meu primeiro emprego e não tenho PIS
+                  <span className="block text-xs text-muted-foreground">A empresa faz o cadastro pelo eSocial.</span>
+                </label>
+              </div>
+            </div>
             <CampoLista id="sexo" rotulo="Sexo" valor={texto('sexo')} aoMudar={set('sexo')} opcoes={SEXOS} />
             <CampoLista id="racaCor" rotulo="Raça/cor" valor={texto('racaCor')} aoMudar={set('racaCor')} opcoes={RACAS_COR} />
             <CampoLista id="estadoCivil" rotulo="Estado civil" valor={texto('estadoCivil')} aoMudar={set('estadoCivil')} opcoes={ESTADOS_CIVIS} />
             <CampoLista id="grauInstrucao" rotulo="Grau de instrução" valor={texto('grauInstrucao')} aoMudar={set('grauInstrucao')} opcoes={GRAUS_INSTRUCAO} />
             <CampoTexto id="telefone" rotulo="Telefone (WhatsApp)" valor={texto('telefone')} aoMudar={set('telefone')} obrigatorio inputMode="tel" autoComplete="tel" />
-            <CampoTexto id="email" rotulo="E-mail" tipo="email" valor={texto('email')} aoMudar={set('email')} autoComplete="email" />
+            <CampoTexto id="email" rotulo="E-mail" tipo="email" valor={texto('email')} aoMudar={set('email')} obrigatorio autoComplete="email" inputMode="email" />
           </div>
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr_7rem]">
             <CampoTexto id="cep" rotulo="CEP" valor={texto('cep')} aoMudar={set('cep')} obrigatorio inputMode="numeric" autoComplete="postal-code" />
@@ -227,6 +256,10 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
             <CampoTexto id="estado" rotulo="UF" valor={texto('estado')} aoMudar={(v) => set('estado')(v.toUpperCase())} obrigatorio maxLength={2} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <CampoTexto id="filhosMenores14" rotulo="Filhos com menos de 14 anos" tipo="number" valor={texto('filhosMenores14') || '0'} aoMudar={set('filhosMenores14')} inputMode="numeric" />
+              <p className="text-xs text-muted-foreground">Se tiver, pedimos a certidão de nascimento e o CPF deles (salário-família).</p>
+            </div>
             <CampoTexto id="dependentesIrrf" rotulo="Dependentes para o Imposto de Renda" tipo="number" valor={texto('dependentesIrrf') || '0'} aoMudar={set('dependentesIrrf')} inputMode="numeric" />
             <div className="flex items-start gap-2 self-end rounded-md border border-border p-3">
               <input id="optaValeTransporte" name="optaValeTransporte" type="checkbox" className="mt-1 size-4" checked={dados.optaValeTransporte === true} onChange={(e) => set('optaValeTransporte')(e.target.checked)} />
@@ -236,6 +269,52 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
               </label>
             </div>
           </div>
+          <fieldset className="space-y-3 rounded-md border border-border p-3">
+            <legend className="px-1 text-sm font-semibold">Conta para receber o salário</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <CampoTexto id="banco" rotulo="Banco (nome ou código)" valor={texto('banco')} aoMudar={set('banco')} obrigatorio />
+              <div className="space-y-1">
+                <label htmlFor="tipoConta" className="text-sm font-medium">Tipo de conta</label>
+                <select id="tipoConta" name="tipoConta" className={classesCampo} value={texto('tipoConta')} onChange={(e) => set('tipoConta')(e.target.value)}>
+                  <option value="">Escolha</option>
+                  <option value="corrente">Corrente</option>
+                  <option value="poupanca">Poupança</option>
+                </select>
+              </div>
+              <CampoTexto id="agencia" rotulo="Agência" valor={texto('agencia')} aoMudar={set('agencia')} obrigatorio inputMode="numeric" />
+              <div className="grid grid-cols-[1fr_7rem] items-end gap-2">
+                <CampoTexto id="conta" rotulo="Conta" valor={texto('conta')} aoMudar={set('conta')} obrigatorio inputMode="numeric" />
+                <CampoTexto id="digitoConta" rotulo="Dígito" valor={texto('digitoConta')} aoMudar={(v) => set('digitoConta')(v.slice(0, 2).toUpperCase())} obrigatorio maxLength={2} />
+              </div>
+              <div className="sm:col-span-2">
+                <CampoTexto id="chavePix" rotulo="Chave PIX (CPF, celular, e-mail ou chave aleatória)" valor={texto('chavePix')} aoMudar={set('chavePix')} obrigatorio />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-3 rounded-md border border-border p-3">
+            <legend className="px-1 text-sm font-semibold">Contato para emergência</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <CampoTexto id="emergenciaNome" rotulo="Nome" valor={texto('emergenciaNome')} aoMudar={set('emergenciaNome')} obrigatorio />
+              </div>
+              <CampoTexto id="emergenciaTelefone" rotulo="Telefone" valor={texto('emergenciaTelefone')} aoMudar={set('emergenciaTelefone')} obrigatorio inputMode="tel" />
+              <div className="space-y-1">
+                <label htmlFor="emergenciaParentesco" className="text-sm font-medium">
+                  Grau de parentesco<span className="text-destructive"> (obrigatório)</span>
+                </label>
+                <select id="emergenciaParentesco" name="emergenciaParentesco" className={classesCampo} value={texto('emergenciaParentesco')} onChange={(e) => set('emergenciaParentesco')(e.target.value)}>
+                  <option value="">Escolha</option>
+                  {PARENTESCOS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </fieldset>
+
           <Button type="submit" name="salvar-dados" variant="outline" disabled={somenteLeitura || ocupado}>
             Salvar dados pessoais
           </Button>
@@ -246,7 +325,10 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
         <h2 id="titulo-documentos" className="text-base font-semibold">
           2. Documentos
         </h2>
-        <p className="text-sm text-muted-foreground">Envie uma foto legível ou PDF de cada documento (até 10 MB cada). Pode enviar mais de um arquivo por documento (ex.: frente e verso).</p>
+        <p className="text-sm text-muted-foreground">
+          Envie uma foto legível ou um PDF de cada documento. As fotos são comprimidas no seu celular antes de enviar; PDF vai até 5 MB. Pode enviar mais de
+          um arquivo por documento (ex.: frente e verso). Salve os dados pessoais antes: a lista muda conforme o estado civil e os filhos.
+        </p>
         <ul className="space-y-3">
           {portal.documentos.map((d) => {
             const situacao = d.daEmpresa ? 'A empresa providencia' : d.arquivos.length ? 'Enviado' : d.obrigatorio ? 'Pendente (obrigatório)' : 'Opcional'
@@ -256,6 +338,7 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
                   <p className="text-sm font-medium">{d.nome}</p>
                   <p className="text-xs">{situacao}</p>
                 </div>
+                {d.dica && <p className="text-xs text-muted-foreground">{d.dica}</p>}
                 {d.arquivos.length > 0 && (
                   <ul className="space-y-1">
                     {d.arquivos.map((a) => (
@@ -281,7 +364,7 @@ export default function PaginaContratado({ params }: { params: Promise<{ token: 
                       id={`arquivo-${d.chave}`}
                       name={`arquivo-${d.chave}`}
                       type="file"
-                      accept="application/pdf,image/jpeg,image/png"
+                      accept="image/*,application/pdf"
                       className="block w-full text-sm"
                       disabled={ocupado}
                       onChange={(e) => {

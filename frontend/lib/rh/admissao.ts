@@ -21,24 +21,88 @@ export type DocumentoAdmissao = {
 /** Documentos que a empresa providencia (o contratado não precisa anexar para enviar). */
 export const DOCUMENTOS_DA_EMPRESA = new Set(['aso'])
 
+/** Os documentos vão em foto ou PDF. As fotos são reduzidas e comprimidas no aparelho antes do envio. */
 export const TIPOS_ARQUIVO_ACEITOS = ['application/pdf', 'image/jpeg', 'image/png'] as const
-export const TAMANHO_MAXIMO_ARQUIVO = 10 * 1024 * 1024
+/** Limite da foto já comprimida (ao chegar no servidor). */
+export const TAMANHO_MAXIMO_IMAGEM = 3 * 1024 * 1024
+/** PDF não é comprimido: limite menor que o de antes para não pesar no armazenamento. */
+export const TAMANHO_MAXIMO_PDF = 5 * 1024 * 1024
+/** Foto original escolhida no celular (antes de comprimir). */
+export const TAMANHO_MAXIMO_FOTO_ORIGINAL = 30 * 1024 * 1024
 export const DIAS_VALIDADE_LINK = 15
 
-export const DOCUMENTOS_ADMISSAO: readonly Omit<DocumentoAdmissao, 'entregue'>[] = [
-  { chave: 'rg_cpf', nome: 'RG e CPF', obrigatorio: true },
-  { chave: 'ctps', nome: 'Carteira de Trabalho (CTPS digital)', obrigatorio: true },
-  { chave: 'pis', nome: 'Número do PIS/NIS', obrigatorio: true },
-  { chave: 'residencia', nome: 'Comprovante de residência', obrigatorio: true },
-  { chave: 'aso', nome: 'Exame admissional (ASO)', obrigatorio: true },
-  { chave: 'titulo', nome: 'Título de eleitor', obrigatorio: false },
-  { chave: 'reservista', nome: 'Certificado de reservista', obrigatorio: false },
-  { chave: 'escolaridade', nome: 'Comprovante de escolaridade', obrigatorio: false },
-  { chave: 'certidao', nome: 'Certidão de nascimento ou casamento', obrigatorio: false },
-  { chave: 'dependentes', nome: 'Documentos dos dependentes', obrigatorio: false },
-  { chave: 'banco', nome: 'Dados bancários para pagamento', obrigatorio: false },
-  { chave: 'foto', nome: 'Foto 3x4', obrigatorio: false },
+/**
+ * Quando o documento é exigido:
+ *   maior18     → só a partir de 18 anos (título de eleitor)
+ *   divorciado  → só se o estado civil for divorciado(a)
+ *   filhos      → só se tiver filhos com menos de 14 anos
+ *   dependentes → se tiver filhos menores de 14 ou dependentes para o IR
+ */
+export type CondicaoDocumento = 'maior18' | 'divorciado' | 'filhos' | 'dependentes'
+
+export type DefinicaoDocumento = {
+  chave: string
+  nome: string
+  obrigatorio: boolean
+  condicao?: CondicaoDocumento
+  /** Orientação mostrada ao contratado. */
+  dica?: string
+}
+
+export const DOCUMENTOS_ADMISSAO: readonly DefinicaoDocumento[] = [
+  { chave: 'rg', nome: 'RG', obrigatorio: true, dica: 'Frente e verso (pode ser a CNH, se preferir).' },
+  { chave: 'cpf', nome: 'CPF', obrigatorio: true, dica: 'Se o número do CPF já aparece no RG ou na CNH, envie a mesma foto.' },
+  { chave: 'ctps', nome: 'Carteira de Trabalho (CTPS)', obrigatorio: true, dica: 'De preferência a digital: print ou PDF da tela de dados pessoais do app Carteira de Trabalho Digital.' },
+  { chave: 'titulo', nome: 'Título de eleitor', obrigatorio: false, condicao: 'maior18', dica: 'Obrigatório a partir de 18 anos. Vale o print do e-Título.' },
+  { chave: 'certidao', nome: 'Certidão de nascimento ou casamento', obrigatorio: true },
+  { chave: 'divorcio', nome: 'Certidão de divórcio', obrigatorio: false, condicao: 'divorciado', dica: 'Só para quem é divorciado(a).' },
+  { chave: 'certidao_filhos', nome: 'Certidão de nascimento dos filhos', obrigatorio: false, condicao: 'filhos', dica: 'Dos filhos com menos de 14 anos.' },
+  { chave: 'cpf_dependentes', nome: 'CPF dos dependentes', obrigatorio: false, condicao: 'dependentes', dica: 'Dos filhos e de quem for dependente no Imposto de Renda.' },
+  { chave: 'escolaridade_filhos', nome: 'Comprovante de escolaridade dos filhos (salário-família)', obrigatorio: false, dica: 'Declaração de matrícula ou frequência dos filhos de 7 a 14 anos.' },
+  { chave: 'vacinacao_filhos', nome: 'Cartão de vacinação dos filhos', obrigatorio: false, dica: 'Dos filhos até 7 anos (salário-família).' },
+  { chave: 'residencia', nome: 'Comprovante de residência atualizado', obrigatorio: true, dica: 'Conta de água, luz, telefone ou internet dos últimos 3 meses.' },
+  { chave: 'escolaridade', nome: 'Comprovante de escolaridade', obrigatorio: true, dica: 'Diploma, certificado ou histórico escolar.' },
+  { chave: 'aso', nome: 'ASO – Atestado de Saúde Ocupacional (exame admissional)', obrigatorio: true, dica: 'Feito na Clínica Brasil Central, no centro de Taguatinga. A empresa providencia: se já tiver o ASO, pode anexar.' },
+  { chave: 'foto', nome: 'Foto 3x4', obrigatorio: true, dica: 'Foto do rosto, de frente, com fundo claro.' },
 ]
+
+/** Dados que decidem quais documentos condicionais são exigidos. */
+type BaseExigencia = Partial<Pick<Admissao, 'dataNascimento' | 'dataAdmissao' | 'estadoCivil' | 'filhosMenores14' | 'dependentesIrrf'>>
+
+/** O documento é exigido para esta admissão? Documentos que saíram da lista não são mais exigidos. */
+export function documentoExigido(chave: string, a: BaseExigencia, hoje = new Date().toISOString().slice(0, 10)): boolean {
+  const def = DOCUMENTOS_ADMISSAO.find((d) => d.chave === chave)
+  if (!def) return false
+  switch (def.condicao) {
+    case 'maior18':
+      // Sem a data de nascimento ainda, pede (o contratado vê o aviso).
+      return !a.dataNascimento || idadeEm(a.dataNascimento, a.dataAdmissao || hoje) >= 18
+    case 'divorciado':
+      return a.estadoCivil === 'divorciado'
+    case 'filhos':
+      return Number(a.filhosMenores14 ?? 0) > 0
+    case 'dependentes':
+      return Number(a.filhosMenores14 ?? 0) > 0 || Number(a.dependentesIrrf ?? 0) > 0
+    default:
+      return def.obrigatorio
+  }
+}
+
+/**
+ * Lista de documentos da admissão na ordem atual, mantendo o que já foi entregue.
+ * Documentos de versões antigas da lista só continuam se tiverem arquivo anexado.
+ */
+export function normalizarDocumentos(atuais: DocumentoAdmissao[] | undefined): DocumentoAdmissao[] {
+  const lista = atuais ?? []
+  const novos = DOCUMENTOS_ADMISSAO.map((def) => {
+    const atual = lista.find((d) => d.chave === def.chave)
+    return { chave: def.chave, nome: def.nome, obrigatorio: def.obrigatorio, entregue: atual?.entregue ?? false, ...(atual?.observacao ? { observacao: atual.observacao } : {}), arquivos: atual?.arquivos ?? [] }
+  })
+  const antigos = lista.filter((d) => !DOCUMENTOS_ADMISSAO.some((def) => def.chave === d.chave) && d.arquivos?.length)
+  return [...novos, ...antigos.map((d) => ({ ...d, obrigatorio: false }))]
+}
+
+export const PARENTESCOS = ['Mãe', 'Pai', 'Cônjuge / companheiro(a)', 'Filho(a)', 'Irmão(ã)', 'Avô / avó', 'Tio(a)', 'Amigo(a)', 'Outro'] as const
 
 export const SEXOS = [
   { valor: 'F', rotulo: 'Feminino' },
@@ -120,6 +184,7 @@ export const CAMPOS_DO_CONTRATADO = [
   'grauInstrucao',
   'nacionalidade',
   'pis',
+  'primeiroEmprego',
   'telefone',
   'email',
   'cep',
@@ -129,7 +194,17 @@ export const CAMPOS_DO_CONTRATADO = [
   'cidade',
   'estado',
   'dependentesIrrf',
+  'filhosMenores14',
   'optaValeTransporte',
+  'banco',
+  'agencia',
+  'conta',
+  'digitoConta',
+  'tipoConta',
+  'chavePix',
+  'emergenciaNome',
+  'emergenciaTelefone',
+  'emergenciaParentesco',
 ] as const
 
 /** Campos do contrato: só o RH altera, mesmo enquanto o contratado preenche. */
@@ -148,6 +223,8 @@ export type Admissao = {
   grauInstrucao: string
   nacionalidade: string
   pis: string
+  /** Primeiro emprego: ainda não tem PIS (a empresa cadastra pelo eSocial). */
+  primeiroEmprego: boolean
   telefone: string
   email: string
   cep: string
@@ -166,6 +243,22 @@ export type Admissao = {
   dependentesIrrf: number
   /** Optou pelo vale-transporte (desconto de até 6% do salário). */
   optaValeTransporte: boolean
+  /** Filhos com menos de 14 anos (salário-família e documentos dos filhos). */
+  filhosMenores14: number
+  /**
+   * Conta para o pagamento do salário. Ao aprovar, vai para o cadastro único de contas
+   * da pessoa (por CPF), o mesmo que cliente e fornecedor usam.
+   */
+  banco: string
+  agencia: string
+  conta: string
+  digitoConta: string
+  tipoConta: '' | 'corrente' | 'poupanca'
+  chavePix: string
+  /** Contato para emergência. */
+  emergenciaNome: string
+  emergenciaTelefone: string
+  emergenciaParentesco: string
   documentos: DocumentoAdmissao[]
   observacoes: string
   funcionarioId?: string | null
@@ -195,6 +288,7 @@ export function novaAdmissao(): Omit<Admissao, 'id'> {
     grauInstrucao: '',
     nacionalidade: 'Brasileira',
     pis: '',
+    primeiroEmprego: false,
     telefone: '',
     email: '',
     cep: '',
@@ -211,7 +305,17 @@ export function novaAdmissao(): Omit<Admissao, 'id'> {
     salario: null,
     dependentesIrrf: 0,
     optaValeTransporte: false,
-    documentos: DOCUMENTOS_ADMISSAO.map((d) => ({ ...d, entregue: false })),
+    filhosMenores14: 0,
+    banco: '',
+    agencia: '',
+    conta: '',
+    digitoConta: '',
+    tipoConta: '',
+    chavePix: '',
+    emergenciaNome: '',
+    emergenciaTelefone: '',
+    emergenciaParentesco: '',
+    documentos: normalizarDocumentos([]),
     observacoes: '',
   }
 }
@@ -237,7 +341,7 @@ export function pendenciasDaAdmissao(a: Omit<Admissao, 'id'>): string[] {
   if (!a.empresaIds.length) p.push('Empresa')
   if (!a.dataAdmissao) p.push('Data de admissão')
   if (interpretarContratoExperiencia(a.contratoExperiencia).erro) p.push('Contrato de experiência válido')
-  for (const d of a.documentos) if (d.obrigatorio && !d.entregue) p.push(`Documento: ${d.nome}`)
+  for (const d of normalizarDocumentos(a.documentos)) if (documentoExigido(d.chave, a) && !d.entregue) p.push(`Documento: ${d.nome}`)
   return p
 }
 
@@ -251,21 +355,28 @@ export function pendenciasDoContratado(a: Omit<Admissao, 'id'>, temSenha: boolea
   if (!a.estadoCivil) p.push('Estado civil')
   if (!a.grauInstrucao) p.push('Grau de instrução')
   if (!a.telefone.trim()) p.push('Telefone')
+  if (!a.email.trim()) p.push('E-mail')
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email.trim())) p.push('E-mail válido')
   if (!a.cep.trim() || !a.logradouro.trim() || !a.numero.trim() || !a.cidade.trim() || !a.estado.trim()) p.push('Endereço completo')
-  if (a.pis && !validarPis(a.pis)) p.push('PIS/NIS válido (confira os dígitos)')
+  if (!a.pis && !a.primeiroEmprego) p.push('Número do PIS/PASEP (ou marque “primeiro emprego”)')
+  if (a.pis && !validarPis(a.pis)) p.push('PIS/PASEP válido (confira os dígitos)')
+  if (!a.banco.trim() || !a.agencia.trim() || !a.conta.trim() || !a.digitoConta.trim()) p.push('Dados da conta (banco, agência, conta e dígito)')
+  if (!a.chavePix.trim()) p.push('Chave PIX')
+  if (!a.emergenciaNome.trim() || !a.emergenciaTelefone.trim() || !a.emergenciaParentesco.trim()) p.push('Contato para emergência (nome, telefone e parentesco)')
   if (a.dataNascimento && a.dataAdmissao && idadeEm(a.dataNascimento, a.dataAdmissao) < 16) p.push('Idade mínima de 16 anos')
-  for (const d of a.documentos) {
-    if (d.obrigatorio && !DOCUMENTOS_DA_EMPRESA.has(d.chave) && !(d.arquivos?.length || d.entregue)) p.push(`Anexo: ${d.nome}`)
+  for (const d of normalizarDocumentos(a.documentos)) {
+    if (documentoExigido(d.chave, a) && !DOCUMENTOS_DA_EMPRESA.has(d.chave) && !(d.arquivos?.length || d.entregue)) p.push(`Anexo: ${d.nome}`)
   }
   if (!temSenha) p.push('Senha de acesso ao sistema')
   return p
 }
 
-export function progressoDocumentos(a: Pick<Admissao, 'documentos'>) {
-  const obrigatorios = a.documentos.filter((d) => d.obrigatorio)
+export function progressoDocumentos(a: Pick<Admissao, 'documentos'> & BaseExigencia) {
+  const documentos = normalizarDocumentos(a.documentos)
+  const obrigatorios = documentos.filter((d) => documentoExigido(d.chave, a))
   return {
-    entregues: a.documentos.filter((d) => d.entregue).length,
-    total: a.documentos.length,
+    entregues: documentos.filter((d) => d.entregue).length,
+    total: documentos.length,
     obrigatoriosEntregues: obrigatorios.filter((d) => d.entregue).length,
     obrigatorios: obrigatorios.length,
   }

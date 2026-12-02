@@ -3,10 +3,20 @@ import { JORNADA_VAZIA, avisosJornada, validarJornada } from './jornadas'
 import { apurarMes, batidasEfetivas, minutosNoturnos, planejarAjustes, proximaMarcacao, type ApuracaoMes } from './ponto'
 import { CONFIG_FOLHA_PADRAO, calcularContracheque, calcularInss, calcularIrrf, completarConfigFolha, validarConfigFolha } from './folha'
 import { avisosProgramacao, diasDeDireito, maximoAbono, periodosAquisitivos, validarProgramacao, valorEstimadoFerias } from './ferias'
-import { idadeEm, novaAdmissao, pendenciasDaAdmissao, pendenciasDoContratado, validarPis } from './admissao'
+import {
+  documentoExigido,
+  idadeEm,
+  normalizarDocumentos,
+  novaAdmissao,
+  pendenciasDaAdmissao,
+  pendenciasDoContratado,
+  progressoDocumentos,
+  validarPis,
+  type Admissao,
+} from './admissao'
 
 describe('Contratação pelo link (contratado)', () => {
-  const preenchida = {
+  const preenchida: Omit<Admissao, 'id'> = {
     ...novaAdmissao(),
     cpf: '52998224725',
     nome: 'Maria Teste',
@@ -16,31 +26,91 @@ describe('Contratação pelo link (contratado)', () => {
     estadoCivil: 'solteiro',
     grauInstrucao: '07',
     telefone: '(11) 99999-0000',
+    email: 'maria@exemplo.com',
+    pis: '12056412545',
     cep: '01310-100',
     logradouro: 'Av. Paulista',
     numero: '1000',
     cidade: 'São Paulo',
     estado: 'SP',
+    banco: '001',
+    agencia: '1234',
+    conta: '56789',
+    digitoConta: '0',
+    tipoConta: 'corrente',
+    chavePix: 'maria@exemplo.com',
+    emergenciaNome: 'Ana Teste',
+    emergenciaTelefone: '(11) 98888-0000',
+    emergenciaParentesco: 'Mãe',
   }
-  const comAnexos = {
-    ...preenchida,
-    documentos: preenchida.documentos.map((d) => (d.obrigatorio && d.chave !== 'aso' ? { ...d, arquivos: [{ id: 'a', nome: 'x.pdf', tipo: 'application/pdf', tamanho: 1, enviadoEm: '' }] } : d)),
-  }
+  const anexar = (a: Omit<Admissao, 'id'>) => ({
+    ...a,
+    documentos: a.documentos.map((d) =>
+      documentoExigido(d.chave, a) && d.chave !== 'aso' ? { ...d, arquivos: [{ id: 'a', nome: 'x.pdf', tipo: 'application/pdf', tamanho: 1, enviadoEm: '' }] } : d
+    ),
+  })
+  const comAnexos = anexar(preenchida)
 
-  it('pede anexos obrigatórios e senha, mas não o ASO (a empresa providencia)', () => {
+  it('pede RG e CPF separados, título (maior de 18) e senha, mas não o ASO (a empresa providencia)', () => {
     const p = pendenciasDoContratado(preenchida, false)
     expect(p).toContain('Senha de acesso ao sistema')
-    expect(p.some((x) => x.includes('RG e CPF'))).toBe(true)
+    expect(p).toContain('Anexo: RG')
+    expect(p).toContain('Anexo: CPF')
+    expect(p).toContain('Anexo: Título de eleitor')
     expect(p.some((x) => x.includes('ASO'))).toBe(false)
+    expect(p.some((x) => x.includes('divórcio') || x.includes('filhos'))).toBe(false)
   })
 
   it('libera o envio quando tudo está preenchido', () => {
     expect(pendenciasDoContratado(comAnexos, true)).toEqual([])
   })
 
-  it('exige endereço completo e telefone', () => {
-    const p = pendenciasDoContratado({ ...comAnexos, numero: '', telefone: ' ' }, true)
-    expect(p).toEqual(['Telefone', 'Endereço completo'])
+  it('exige endereço, telefone, e-mail, PIS, conta, PIX e contato de emergência', () => {
+    const p = pendenciasDoContratado({ ...comAnexos, numero: '', telefone: ' ', email: '', pis: '', digitoConta: '', chavePix: '', emergenciaParentesco: '' }, true)
+    expect(p).toEqual([
+      'Telefone',
+      'E-mail',
+      'Endereço completo',
+      'Número do PIS/PASEP (ou marque “primeiro emprego”)',
+      'Dados da conta (banco, agência, conta e dígito)',
+      'Chave PIX',
+      'Contato para emergência (nome, telefone e parentesco)',
+    ])
+    // Primeiro emprego: sem PIS.
+    expect(pendenciasDoContratado({ ...comAnexos, pis: '', primeiroEmprego: true }, true)).toEqual([])
+  })
+
+  it('documentos condicionais: divórcio, filhos, dependentes e título só a partir de 18 anos', () => {
+    expect(documentoExigido('divorcio', { estadoCivil: 'divorciado' })).toBe(true)
+    expect(documentoExigido('divorcio', { estadoCivil: 'casado' })).toBe(false)
+    expect(documentoExigido('certidao_filhos', { filhosMenores14: 2 })).toBe(true)
+    expect(documentoExigido('cpf_dependentes', { filhosMenores14: 0, dependentesIrrf: 1 })).toBe(true)
+    expect(documentoExigido('cpf_dependentes', { filhosMenores14: 0, dependentesIrrf: 0 })).toBe(false)
+    expect(documentoExigido('titulo', { dataNascimento: '2009-06-01', dataAdmissao: '2026-12-10' })).toBe(false)
+    expect(documentoExigido('titulo', { dataNascimento: '2008-06-01', dataAdmissao: '2026-12-10' })).toBe(true)
+    // Opcionais e documentos que saíram da lista.
+    expect(documentoExigido('vacinacao_filhos', { filhosMenores14: 3 })).toBe(false)
+    expect(documentoExigido('reservista', {})).toBe(false)
+    const comFilhos = { ...comAnexos, estadoCivil: 'divorciado', filhosMenores14: 1 }
+    expect(pendenciasDoContratado(comFilhos, true)).toEqual([
+      'Anexo: Certidão de divórcio',
+      'Anexo: Certidão de nascimento dos filhos',
+      'Anexo: CPF dos dependentes',
+    ])
+  })
+
+  it('admissão antiga: lista nova sem perder anexos já enviados', () => {
+    const arquivo = { id: 'z', nome: 'rg.jpg', tipo: 'image/jpeg', tamanho: 10, enviadoEm: '' }
+    const docs = normalizarDocumentos([
+      { chave: 'rg_cpf', nome: 'RG e CPF', obrigatorio: true, entregue: true, arquivos: [arquivo] },
+      { chave: 'reservista', nome: 'Reservista', obrigatorio: false, entregue: false },
+      { chave: 'ctps', nome: 'CTPS', obrigatorio: true, entregue: true, arquivos: [arquivo] },
+    ])
+    expect(docs.find((d) => d.chave === 'ctps')).toMatchObject({ entregue: true, nome: 'Carteira de Trabalho (CTPS)' })
+    expect(docs.find((d) => d.chave === 'rg_cpf')).toMatchObject({ obrigatorio: false, arquivos: [arquivo] })
+    expect(docs.some((d) => d.chave === 'reservista')).toBe(false)
+    expect(docs.some((d) => d.chave === 'foto')).toBe(true)
+    expect(progressoDocumentos({ documentos: docs, estadoCivil: 'solteiro' }).obrigatorios).toBeGreaterThan(0)
   })
 })
 

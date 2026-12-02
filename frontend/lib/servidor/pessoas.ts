@@ -34,6 +34,7 @@ import {
   type RegistroPonto,
 } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { contasDaPessoa, gravarContasDaPessoa, type ContaBancariaPessoa } from '@/lib/servidor/contas-pessoa'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -254,6 +255,10 @@ export async function tratarPessoas(
         nacionalidade: adm.nacionalidade || null,
         dependentesIrrf: Number(adm.dependentesIrrf) || 0,
         optaValeTransporte: !!adm.optaValeTransporte,
+        filhosMenores14: Number(adm.filhosMenores14) || 0,
+        contatoEmergencia: adm.emergenciaNome
+          ? { nome: adm.emergenciaNome, telefone: adm.emergenciaTelefone || '', parentesco: adm.emergenciaParentesco || '' }
+          : null,
         pis: adm.pis || null,
         telefone: adm.telefone || null,
         email: adm.email || null,
@@ -287,6 +292,26 @@ export async function tratarPessoas(
         updatedAt: agora,
       }
       funcionarios.push(funcionario)
+      // Conta do salário e PIX: vão para o cadastro único de contas da pessoa (por CPF), sem
+      // copiar no funcionário. Se a pessoa já é cliente/fornecedor com outras contas, elas ficam.
+      if (adm.banco || adm.conta || adm.chavePix) {
+        const atuais = contasDaPessoa(banco, cpf)
+        const mesmaConta = (c: ContaBancariaPessoa) =>
+          somenteDigitos(c.agencia) === somenteDigitos(adm.agencia) && somenteDigitos(c.conta) === somenteDigitos(adm.conta) && (c.banco ?? '') === adm.banco
+        const contaSalario: ContaBancariaPessoa = {
+          apelido: 'Salário',
+          banco: adm.banco,
+          agencia: adm.agencia,
+          conta: adm.conta,
+          digitoConta: adm.digitoConta,
+          tipoConta: adm.tipoConta,
+          pix: adm.chavePix,
+          favorecido: adm.nome.trim(),
+          documentoFavorecido: cpf,
+          principal: true,
+        }
+        gravarContasDaPessoa(banco, cpf, [contaSalario, ...atuais.filter((c) => !mesmaConta(c)).map((c) => ({ ...c, principal: false }))])
+      }
       adm.status = 'concluida'
       adm.funcionarioId = funcionario.id
       adm.concluidaEm = agora

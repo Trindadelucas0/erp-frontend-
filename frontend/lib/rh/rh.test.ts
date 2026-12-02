@@ -166,6 +166,6 @@ describe('desempenho e admissão', () => {
   it('admissão lista o que falta', () => {
     const p = pendenciasDaAdmissao(novaAdmissao())
     expect(p).toContain('CPF válido')
-    expect(p).toContain('Documento: Exame admissional (ASO)')
+    expect(p).toContain('Documento: ASO – Atestado de Saúde Ocupacional (exame admissional)')
   })
 })

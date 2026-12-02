@@ -27,8 +27,12 @@ import {
   CAMPOS_DO_RH,
   DIAS_VALIDADE_LINK,
   DOCUMENTOS_ADMISSAO,
-  TAMANHO_MAXIMO_ARQUIVO,
+  DOCUMENTOS_DA_EMPRESA,
+  TAMANHO_MAXIMO_IMAGEM,
+  TAMANHO_MAXIMO_PDF,
   TIPOS_ARQUIVO_ACEITOS,
+  documentoExigido,
+  normalizarDocumentos,
   novaAdmissao,
   pendenciasDoContratado,
   type Admissao,
@@ -52,12 +56,8 @@ const ABERTAS = new Set(['aguardando_contratado', 'em_conferencia', 'em_andament
 /** Campos que nunca entram pelo CRUD genérico (só pelos fluxos deste arquivo). */
 const CAMPOS_PROTEGIDOS = ['linkToken', 'linkExpiraEm', 'linkGeradoPor', 'senhaHash', 'enviadaEm', 'devolucao', 'funcionarioId', 'concluidaEm', 'temSenha']
 
-function documentosCompletos(atuais: DocumentoAdmissao[] | undefined): DocumentoAdmissao[] {
-  // Admissões antigas: completa a lista com os documentos que faltarem.
-  const lista = [...(atuais ?? [])]
-  for (const d of DOCUMENTOS_ADMISSAO) if (!lista.some((x) => x.chave === d.chave)) lista.push({ ...d, entregue: false })
-  return lista
-}
+/** Admissões antigas: a lista passa para a versão atual, sem perder o que foi anexado. */
+const documentosCompletos = (atuais: DocumentoAdmissao[] | undefined): DocumentoAdmissao[] => normalizarDocumentos(atuais)
 
 function linkValido(adm: AdmissaoBanco): boolean {
   return !!adm.linkToken && !!adm.linkExpiraEm && adm.linkExpiraEm > new Date().toISOString()
@@ -329,8 +329,10 @@ function dadosParaContratado(banco: Banco, adm: AdmissaoBanco) {
     documentos: completo.documentos.map((d) => ({
       chave: d.chave,
       nome: d.nome,
-      obrigatorio: d.obrigatorio,
-      daEmpresa: d.chave === 'aso',
+      // Exigido conforme a idade, o estado civil e os filhos informados.
+      obrigatorio: documentoExigido(d.chave, completo),
+      dica: DOCUMENTOS_ADMISSAO.find((x) => x.chave === d.chave)?.dica ?? '',
+      daEmpresa: DOCUMENTOS_DA_EMPRESA.has(d.chave),
       arquivos: (d.arquivos ?? []).map((a) => ({ id: a.id, nome: a.nome, tamanho: a.tamanho })),
     })),
     temSenha,
@@ -390,8 +392,10 @@ export async function tratarPortalContratado(metodo: string, segmentos: string[]
       for (const campo of CAMPOS_DO_CONTRATADO) {
         if (!(campo in corpo)) continue
         const valor = corpo[campo]
-        if (campo === 'dependentesIrrf') (a as Record<string, unknown>)[campo] = Math.max(0, Math.floor(Number(valor) || 0))
-        else if (campo === 'optaValeTransporte') (a as Record<string, unknown>)[campo] = valor === true
+        if (campo === 'dependentesIrrf' || campo === 'filhosMenores14') (a as Record<string, unknown>)[campo] = Math.min(30, Math.max(0, Math.floor(Number(valor) || 0)))
+        else if (campo === 'optaValeTransporte' || campo === 'primeiroEmprego') (a as Record<string, unknown>)[campo] = valor === true
+        else if (campo === 'tipoConta') a.tipoConta = valor === 'corrente' || valor === 'poupanca' ? valor : ''
+        else if (campo === 'digitoConta') a.digitoConta = String(valor ?? '').trim().slice(0, 2).toUpperCase()
         else (a as Record<string, unknown>)[campo] = String(valor ?? '').slice(0, 200)
       }
       return ''
@@ -403,10 +407,17 @@ export async function tratarPortalContratado(metodo: string, segmentos: string[]
     const tipo = String(corpo.tipo ?? '')
     const nome = String(corpo.nome ?? 'arquivo').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)
     const base64 = String(corpo.base64 ?? '').replace(/^data:[^,]+,/, '')
-    if (!(TIPOS_ARQUIVO_ACEITOS as readonly string[]).includes(tipo)) return falha('Envie o arquivo em PDF, JPG ou PNG.')
+    if (!(TIPOS_ARQUIVO_ACEITOS as readonly string[]).includes(tipo)) return falha('Envie uma foto (JPG ou PNG) ou um PDF.')
     const conteudo = Buffer.from(base64, 'base64')
     if (!conteudo.length) return falha('O arquivo está vazio.')
-    if (conteudo.length > TAMANHO_MAXIMO_ARQUIVO) return falha('O arquivo passa de 10 MB. Envie uma versão menor.')
+    // As fotos chegam já comprimidas pela página; o PDF não é comprimido, então tem limite próprio.
+    const ehPdf = tipo === 'application/pdf'
+    if (ehPdf && conteudo.subarray(0, 5).toString('latin1') !== '%PDF-') return falha('Este arquivo não é um PDF válido.')
+    if (ehPdf && conteudo.length > TAMANHO_MAXIMO_PDF) return falha('O PDF passa de 5 MB. Envie uma foto do documento ou um PDF menor.')
+    const ehJpeg = conteudo[0] === 0xff && conteudo[1] === 0xd8 && conteudo[2] === 0xff
+    const ehPng = conteudo.subarray(0, 4).toString('hex') === '89504e47'
+    if (!ehPdf && !(tipo === 'image/jpeg' ? ehJpeg : ehPng)) return falha('Esta imagem não pôde ser lida. Tire outra foto ou envie em PDF.')
+    if (!ehPdf && conteudo.length > TAMANHO_MAXIMO_IMAGEM) return falha('A foto passa de 3 MB mesmo comprimida. Tire outra foto ou envie em PDF.')
     const arquivo: ArquivoDocumento = { id: novoId(), nome, tipo, tamanho: conteudo.length, enviadoEm: new Date().toISOString() }
     const doc = documentosCompletos(adm.documentos).find((d) => d.chave === chave)
     if (!doc) return falha('Documento desconhecido.')

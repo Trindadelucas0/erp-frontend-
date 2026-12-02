@@ -26,9 +26,13 @@ import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
 import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, dataBr, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import {
+  DOCUMENTOS_ADMISSAO,
   ESTADOS_CIVIS,
   GRAUS_INSTRUCAO,
+  PARENTESCOS,
   RACAS_COR,
+  documentoExigido,
+  normalizarDocumentos,
   ROTULO_STATUS_ADMISSAO,
   SEXOS,
   validarPis,
@@ -59,7 +63,7 @@ function paraForm(a?: Admissao): FormAdmissao {
   // Admissões antigas não têm os campos novos: completa com os padrões.
   const base = a ? { ...novaAdmissao(), ...a } : { ...novaAdmissao(), id: '' }
   const { id: _id, ...resto } = base
-  return { ...resto, cpf: base.cpf ? mascaraCpf(base.cpf) : '', salario: formatarValor(base.salario) }
+  return { ...resto, documentos: normalizarDocumentos(base.documentos), cpf: base.cpf ? mascaraCpf(base.cpf) : '', salario: formatarValor(base.salario) }
 }
 
 function paraCorpo(f: FormAdmissao): Omit<Admissao, 'id'> {
@@ -472,7 +476,7 @@ function ConteudoContratacao() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <InputPadrao rotulo="RG" name="rg" value={form.rg} onChange={(e) => set('rg', e.target.value)} />
                   <InputPadrao rotulo="Data de nascimento" name="dataNascimento" type="date" obrigatorio value={form.dataNascimento} onChange={(e) => set('dataNascimento', e.target.value)} />
-                  <InputPadrao rotulo="PIS/NIS" name="pis" inputMode="numeric" value={form.pis} onChange={(e) => set('pis', e.target.value)} mensagemDeErro={form.pis && !validarPis(form.pis) ? 'PIS/NIS inválido: confira os 11 dígitos.' : undefined} />
+                  <InputPadrao rotulo="PIS/PASEP" name="pis" inputMode="numeric" value={form.pis} onChange={(e) => set('pis', e.target.value)} mensagemDeErro={form.pis && !validarPis(form.pis) ? 'PIS/PASEP inválido: confira os 11 dígitos.' : undefined} />
                   <InputPadrao rotulo="Telefone" name="telefone" value={form.telefone} onChange={(e) => set('telefone', mascaraTelefone(e.target.value))} />
                   <InputPadrao rotulo="E-mail" name="email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} className="sm:col-span-2" />
                 </div>
@@ -492,6 +496,47 @@ function ConteudoContratacao() {
                   <InputPadrao rotulo="Cidade" name="cidade" value={form.cidade} onChange={(e) => set('cidade', e.target.value)} />
                   <InputPadrao rotulo="UF" name="estado" maxLength={2} value={form.estado} onChange={(e) => set('estado', e.target.value.toUpperCase())} />
                 </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label htmlFor="admissao-primeiro-emprego" className="flex cursor-pointer items-start gap-2 self-end rounded-md border border-border p-3 text-sm">
+                    <input id="admissao-primeiro-emprego" name="primeiroEmprego" type="checkbox" className="mt-0.5 size-4" checked={!!form.primeiroEmprego} onChange={(e) => set('primeiroEmprego', e.target.checked)} />
+                    Primeiro emprego (sem PIS)
+                  </label>
+                  <InputPadrao rotulo="Filhos com menos de 14 anos" name="filhosMenores14" type="number" min={0} value={String(form.filhosMenores14 ?? 0)} onChange={(e) => set('filhosMenores14', Math.max(0, Math.floor(Number(e.target.value) || 0)))} />
+                </div>
+                <fieldset className="space-y-2 rounded-md border border-border p-3">
+                  <legend className="px-1 text-sm font-semibold">Conta para o salário</legend>
+                  <p className="text-xs text-muted-foreground">Ao aprovar, a conta e o PIX vão para o cadastro de contas da pessoa (o mesmo de cliente e fornecedor).</p>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <InputPadrao rotulo="Banco" name="banco" value={form.banco ?? ''} onChange={(e) => set('banco', e.target.value)} />
+                    <InputPadrao rotulo="Agência" name="agencia" value={form.agencia ?? ''} onChange={(e) => set('agencia', e.target.value)} />
+                    <div className="grid grid-cols-[1fr_5rem] gap-2">
+                      <InputPadrao rotulo="Conta" name="conta" value={form.conta ?? ''} onChange={(e) => set('conta', e.target.value)} />
+                      <InputPadrao rotulo="Dígito" name="digitoConta" maxLength={2} value={form.digitoConta ?? ''} onChange={(e) => set('digitoConta', e.target.value.toUpperCase())} />
+                    </div>
+                    <SelectNativo
+                      rotulo="Tipo de conta"
+                      name="tipoConta"
+                      valor={form.tipoConta ?? ''}
+                      aoMudar={(v) => set('tipoConta', v === 'corrente' || v === 'poupanca' ? v : '')}
+                      opcoes={[{ valor: 'corrente', rotulo: 'Corrente' }, { valor: 'poupanca', rotulo: 'Poupança' }]}
+                    />
+                    <InputPadrao rotulo="Chave PIX" name="chavePix" value={form.chavePix ?? ''} onChange={(e) => set('chavePix', e.target.value)} className="sm:col-span-2" />
+                  </div>
+                </fieldset>
+                <fieldset className="space-y-2 rounded-md border border-border p-3">
+                  <legend className="px-1 text-sm font-semibold">Contato para emergência</legend>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <InputPadrao rotulo="Nome" name="emergenciaNome" value={form.emergenciaNome ?? ''} onChange={(e) => set('emergenciaNome', e.target.value)} />
+                    <InputPadrao rotulo="Telefone" name="emergenciaTelefone" value={form.emergenciaTelefone ?? ''} onChange={(e) => set('emergenciaTelefone', mascaraTelefone(e.target.value))} />
+                    <SelectNativo
+                      rotulo="Grau de parentesco"
+                      name="emergenciaParentesco"
+                      valor={form.emergenciaParentesco ?? ''}
+                      aoMudar={(v) => set('emergenciaParentesco', v)}
+                      opcoes={PARENTESCOS.map((p) => ({ valor: p, rotulo: p }))}
+                    />
+                  </div>
+                </fieldset>
                 <div className="flex justify-end">
                   <Button type="button" variant="outline" onClick={() => setAba('contrato')}>Próximo: Contrato →</Button>
                 </div>
@@ -642,7 +687,8 @@ function ConteudoContratacao() {
                           onChange={() => set('documentos', form.documentos.map((x, idx) => (idx === i ? { ...x, entregue: !x.entregue } : x)))} />
                         <label htmlFor={`doc-${d.chave}`} className="flex-1 cursor-pointer">
                           {d.nome}
-                          {d.obrigatorio && <span className="ml-0.5 text-destructive">*</span>}
+                          {documentoExigido(d.chave, form) && <span className="ml-0.5 text-destructive">*</span>}
+                          {!DOCUMENTOS_ADMISSAO.some((x) => x.chave === d.chave) && <span className="block text-xs text-muted-foreground">Documento da lista antiga</span>}
                         </label>
                         <span className={cn('text-xs', d.entregue ? 'text-emerald-700' : 'text-muted-foreground')}>{d.entregue ? 'Entregue' : 'Pendente'}</span>
                       </div>
