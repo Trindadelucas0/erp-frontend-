@@ -16,10 +16,10 @@ import { Modal } from '@/components/ui/modal'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
-import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
+import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import { FONTES_METRICA, validarCargo, type Cargo, type FonteMetrica, type MetricaCargo } from '@/lib/rh/desempenho'
 import type { Funcionario } from '@/lib/funcionarios'
-import { GRAUS_INSALUBRIDADE, regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
+import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { Abas } from '@/components/ui/abas'
@@ -29,7 +29,7 @@ import { FUNCOES_LOGISTICA } from '@/lib/logistica'
 type FormCargo = Omit<Cargo, 'id' | 'acesso' | 'fixo'> & { acesso: AcessoCargo }
 type AbaCargo = 'dados' | 'acesso'
 const ID_FORM = 'form-cargo'
-const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO }, funcoes: [], cbo: '', insalubridade: 'nao', periculosidade: false }
+const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: { ...ACESSO_CARGO_VAZIO }, funcoes: [], cbo: '' }
 
 function resumoAcesso(a: AcessoCargo | undefined): string {
   if (!a) return 'Sem acesso'
@@ -80,8 +80,6 @@ function ConteudoCargos() {
             acesso: { ...ACESSO_CARGO_VAZIO, ...(c.acesso ?? {}) },
             funcoes: [...(c.funcoes ?? [])],
             cbo: c.cbo ?? '',
-            insalubridade: c.insalubridade ?? 'nao',
-            periculosidade: !!c.periculosidade,
           }
         : { ...CARGO_VAZIO, acesso: { ...ACESSO_CARGO_VAZIO }, metricas: [novaMetrica('assiduidade')] }
     )
@@ -289,7 +287,7 @@ function ConteudoCargos() {
 
           <fieldset className="space-y-3 rounded-md border border-border p-3">
             <legend className="px-1 text-sm font-medium">Dados trabalhistas</legend>
-            <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+            <div className="sm:w-60">
               <InputPadrao
                 rotulo="CBO"
                 name="cbo"
@@ -299,33 +297,10 @@ function ConteudoCargos() {
                 onChange={(e) => setForm((f) => ({ ...f, cbo: e.target.value }))}
                 mensagemDeErro={tentou ? erros.cbo : undefined}
               />
-              <SelectNativo
-                rotulo="Insalubridade (conforme laudo)"
-                name="insalubridade"
-                valor={form.insalubridade ?? 'nao'}
-                aoMudar={(v) => setForm((f) => ({ ...f, insalubridade: v as FormCargo['insalubridade'] }))}
-                opcoes={GRAUS_INSALUBRIDADE.map((g) => ({ valor: g.valor, rotulo: g.rotulo }))}
-              />
             </div>
-            <label htmlFor="cargo-periculosidade" className="flex cursor-pointer items-start gap-2 text-sm">
-              <input
-                id="cargo-periculosidade"
-                name="periculosidade"
-                type="checkbox"
-                className="mt-0.5 size-4"
-                checked={!!form.periculosidade}
-                onChange={(e) => setForm((f) => ({ ...f, periculosidade: e.target.checked }))}
-              />
-              <span>
-                Periculosidade (30% do salário, art. 193 da CLT)
-                <span className="block text-xs text-muted-foreground">
-                  Inflamáveis, explosivos, eletricidade, segurança patrimonial ou motocicleta, conforme laudo. Não se acumula com
-                  insalubridade: a folha paga só o maior.
-                </span>
-              </span>
-            </label>
             <p className="text-xs text-muted-foreground">
-              O CBO (Classificação Brasileira de Ocupações) é obrigatório no eSocial. Os adicionais entram sozinhos no contracheque.
+              O CBO (Classificação Brasileira de Ocupações) é obrigatório no eSocial. Salário e adicionais (insalubridade, periculosidade e outros) ficam na
+              regra de salário do cargo, em Pessoas › Salários.
             </p>
           </fieldset>
           <fieldset className="space-y-2">

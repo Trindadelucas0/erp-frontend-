@@ -207,7 +207,7 @@ function Conteudo() {
               )}
               {!a.salario && (
                 <Aviso tipo="alerta">
-                  Sem salário, o contrato não é gerado. Defina o salário na contratação ou uma regra de salário para o cargo (Pessoas › Salários) antes de aprovar.
+                  Sem salário, o contrato não é gerado. Cadastre a regra de salário do cargo (Pessoas › Salários) antes de aprovar.
                 </Aviso>
               )}
               {recusando === a.funcionarioId ? (

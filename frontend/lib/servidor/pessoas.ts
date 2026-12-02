@@ -27,7 +27,6 @@ import {
   regraDoCargo,
   validarConfigFolha,
   type ConfigFolha,
-  type GrauInsalubridade,
   type RegraComissao,
   type RegraSalario,
 } from '@/lib/rh/folha'
@@ -629,7 +628,8 @@ export async function tratarPessoas(
         empresaIds: adm.empresaIds,
         dataAdmissao: adm.dataAdmissao,
         contratoExperiencia: adm.contratoExperiencia || null,
-        salario: adm.salario ?? null,
+        // Sem salário por pessoa: vale a regra de salário do cargo (Pessoas › Salários).
+        salario: null,
         dataDesligamento: null,
         tipoDesligamento: null,
         rg: adm.rg || null,
@@ -784,7 +784,6 @@ export async function tratarPessoas(
             id: f.id,
             nome: String(f.nome),
             cargo: (f.cargo as string) ?? '',
-            salario: (f.salario as number) ?? null,
             dataAdmissao: admissao,
             dataDesligamento: desligamento,
             dependentesIrrf: (f.dependentesIrrf as number) ?? 0,
@@ -796,10 +795,7 @@ export async function tratarPessoas(
               linhasTransporte(banco)
             ),
           },
-          adicionaisCargo: (() => {
-            const cargo = colecao(banco, 'cargos').find((c) => c.id === f.cargoId)
-            return cargo ? { insalubridade: (cargo.insalubridade as GrauInsalubridade) ?? 'nao', periculosidade: !!cargo.periculosidade } : null
-          })(),
+          // Salário e adicionais (inclusive insalubridade/periculosidade) só da regra de salário do cargo.
           regra,
           comissao,
           config,

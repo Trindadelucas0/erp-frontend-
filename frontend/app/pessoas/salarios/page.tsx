@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import {
   CONFIG_FOLHA_PADRAO,
+  GRAUS_INSALUBRIDADE,
   calcularInss,
   calcularIrrf,
   cargosDaRegra,
@@ -31,6 +32,7 @@ import {
   validarConfigFolha,
   validarRegraSalario,
   type ConfigFolha,
+  type GrauInsalubridade,
   type RegraSalario,
 } from '@/lib/rh/folha'
 import type { Cargo } from '@/lib/rh/desempenho'
@@ -51,6 +53,8 @@ type FormRegra = {
   valorFixo: string
   regraComissaoId: string
   valeAlimentacaoDia: string
+  insalubridade: GrauInsalubridade
+  periculosidade: boolean
   /** incideInss: '' enquanto ninguém respondeu (obrigatório responder). */
   adicionais: { descricao: string; valor: string; incideInss: '' | 'sim' | 'nao' }[]
 }
@@ -62,6 +66,8 @@ const REGRA_VAZIA: FormRegra = {
   valorFixo: '',
   regraComissaoId: '',
   valeAlimentacaoDia: '',
+  insalubridade: 'nao',
+  periculosidade: false,
   adicionais: [],
 }
 
@@ -73,6 +79,8 @@ function regraParaForm(r: RegraSalario): FormRegra {
     valorFixo: formatarValor(r.valorFixo),
     regraComissaoId: r.regraComissaoId ?? '',
     valeAlimentacaoDia: formatarValor(r.valeAlimentacaoDia),
+    insalubridade: r.insalubridade ?? 'nao',
+    periculosidade: !!r.periculosidade,
     adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor), incideInss: a.incideInss === false ? 'nao' : 'sim' })),
   }
 }
@@ -91,6 +99,8 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
     valorFixo: f.base === 'fixo' ? num(f.valorFixo) : null,
     regraComissaoId: f.regraComissaoId || null,
     valeAlimentacaoDia: num(f.valeAlimentacaoDia),
+    insalubridade: f.insalubridade,
+    periculosidade: f.periculosidade,
     // O VT agora é de cada funcionário (Pessoas › Vale-transporte): limpa o valor antigo da regra.
     valeTransporteDia: null,
     adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN, incideInss: a.incideInss !== 'nao' })),
@@ -273,7 +283,8 @@ function AbaRegrasSalario({
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Uma regra pode valer para vários cargos (cada cargo fica em uma regra só). O salário do cadastro do funcionário, se preenchido, prevalece sobre a base da regra.
+          Uma regra pode valer para vários cargos (cada cargo fica em uma regra só). É aqui, e só aqui, que ficam o salário e os adicionais de cada cargo: o
+          contracheque, o contrato de trabalho e as férias usam esta regra.
         </p>
         <BotaoPrimario type="button" onClick={() => abrir()}>+ Nova regra de salário</BotaoPrimario>
       </div>
@@ -414,6 +425,36 @@ function AbaRegrasSalario({
             </p>
           </div>
 
+          <fieldset className="space-y-2 rounded-md border border-border p-3">
+            <legend className="px-1 text-sm font-medium">+ Adicionais de risco (conforme laudo)</legend>
+            <div className="grid items-end gap-3 sm:grid-cols-2">
+              <SelectNativo
+                rotulo="Insalubridade (% do salário mínimo)"
+                name="insalubridade"
+                valor={form.insalubridade}
+                aoMudar={(v) => setForm((f) => ({ ...f, insalubridade: v as GrauInsalubridade }))}
+                opcoes={GRAUS_INSALUBRIDADE.map((g) => ({ valor: g.valor, rotulo: g.rotulo }))}
+              />
+              <div className="flex items-start gap-2 pb-2">
+                <input
+                  id="regra-periculosidade"
+                  name="periculosidade"
+                  type="checkbox"
+                  className="mt-0.5 size-4"
+                  checked={form.periculosidade}
+                  onChange={(e) => setForm((f) => ({ ...f, periculosidade: e.target.checked }))}
+                />
+                <label htmlFor="regra-periculosidade" className="cursor-pointer text-sm">
+                  Periculosidade (30% do salário, art. 193 da CLT)
+                </label>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Inflamáveis, explosivos, eletricidade, segurança patrimonial ou motocicleta, conforme laudo. Insalubridade e periculosidade não se acumulam: o
+              contracheque paga só o maior.
+            </p>
+          </fieldset>
+
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">+ Adicionais fixos por mês</legend>
             {form.adicionais.map((a, i) => {
@@ -474,6 +515,8 @@ function AbaRegrasSalario({
             <strong>Resumo:</strong> {form.base === 'minimo' ? 'Mínimo' : 'Fixo'} {formatarMoeda(salarioBase)}
             {form.regraComissaoId && ' + comissão'}
             {interpretarValor(form.valeAlimentacaoDia) ? ` + V.A. ${formatarMoeda(interpretarValor(form.valeAlimentacaoDia))}/dia` : ''}
+            {form.insalubridade !== 'nao' ? ` + insalubridade ${GRAUS_INSALUBRIDADE.find((g) => g.valor === form.insalubridade)?.percentual ?? 0}%` : ''}
+            {form.periculosidade ? ' + periculosidade 30%' : ''}
             {form.adicionais.length ? ` + ${form.adicionais.length} adicional(is)` : ''}
           </Aviso>
         </form>

@@ -4,7 +4,7 @@
  * Pessoas › Férias — saldo de cada funcionário por período aquisitivo e programação
  * das férias (até 3 partes, uma com 14+ dias, venda de até 10 dias).
  */
-import { FormEvent, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { BadgeStatus } from '@/components/ui/badge-status'
@@ -33,7 +33,7 @@ import {
 import type { Funcionario } from '@/lib/funcionarios'
 import type { Jornada } from '@/lib/rh/jornadas'
 import type { RegistroPonto } from '@/lib/rh/ponto'
-import { formatarMoeda } from '@/lib/rh/folha'
+import { CONFIG_FOLHA_PADRAO, formatarMoeda, regraDoCargo, salarioDaRegra, type ConfigFolha, type RegraSalario } from '@/lib/rh/folha'
 
 type FormProgramacao = { periodoAquisitivoInicio: string; inicio: string; dias: string; abonoDias: string; observacao: string }
 const FORM_VAZIO: FormProgramacao = { periodoAquisitivoInicio: '', inicio: '', dias: '30', abonoDias: '0', observacao: '' }
@@ -43,6 +43,14 @@ function ConteudoFerias() {
   const ferias = useColecao<ProgramacaoFerias>('/ferias', 'ferias')
   const jornadas = useColecao<Jornada>('/jornadas', 'jornadas')
   const registros = useColecao<RegistroPonto>('/registros-ponto', 'registros')
+  const regrasSalario = useColecao<RegraSalario>('/regras-salario', 'regras')
+  const [configFolha, setConfigFolha] = useState<ConfigFolha>(CONFIG_FOLHA_PADRAO)
+  useEffect(() => {
+    clienteHttp
+      .get<{ config?: ConfigFolha }>('/configuracoes-rh')
+      .then(({ data }) => data.config && setConfigFolha(data.config))
+      .catch(() => undefined)
+  }, [])
   const [selecionadoId, setSelecionadoId] = useState<string | null>(null)
   const [form, setForm] = useState<FormProgramacao>(FORM_VAZIO)
   const [tentou, setTentou] = useState(false)
@@ -86,7 +94,8 @@ function ConteudoFerias() {
   }
   const errosProgramacao = atual ? validarProgramacao(nova, periodoEscolhido, periodoEscolhido?.programacoes ?? [], atual.progs) : []
   const avisos = atual ? avisosProgramacao(nova, periodoEscolhido, hoje) : []
-  const salarioAtual = Number(atual?.f.salario) || 0
+  // Salário da regra de salário do cargo (Pessoas › Salários): é o único lugar onde o salário fica.
+  const salarioAtual = atual ? salarioDaRegra(regraDoCargo(regrasSalario.itens, atual.f.cargoId), configFolha) : 0
   const estimativa = salarioAtual > 0 && nova.dias > 0 ? valorEstimadoFerias(salarioAtual, nova.dias, nova.abonoDias) : null
   const abonoMax = periodoEscolhido ? maximoAbono(periodoEscolhido.direito) : 10
 
@@ -258,7 +267,7 @@ function ConteudoFerias() {
                 <p className="text-sm text-muted-foreground">
                   Valor estimado: férias {formatarMoeda(estimativa.ferias)} + 1/3 {formatarMoeda(estimativa.terco)}
                   {estimativa.abono ? ` + abono ${formatarMoeda(estimativa.abono)} + 1/3 ${formatarMoeda(estimativa.tercoAbono)}` : ''} ={' '}
-                  <strong>{formatarMoeda(estimativa.total)}</strong> (sobre o salário do cadastro, sem médias de extras e comissões; INSS e IRRF à parte).
+                  <strong>{formatarMoeda(estimativa.total)}</strong> (sobre o salário da regra do cargo, sem médias de extras e comissões; INSS e IRRF à parte).
                 </p>
               )}
               {avisos.length > 0 && (

@@ -212,8 +212,11 @@ export const CAMPOS_DO_CONTRATADO = [
   'emergenciaParentesco',
 ] as const
 
-/** Campos do contrato: só o RH altera, mesmo enquanto o contratado preenche. */
-export const CAMPOS_DO_RH = ['cargoId', 'jornadaId', 'empresaIds', 'dataAdmissao', 'contratoExperiencia', 'salario', 'observacoes'] as const
+/**
+ * Campos do contrato: só o RH altera, mesmo enquanto o contratado preenche. O salário não é da
+ * admissão: vem da regra de salário do cargo (Pessoas › Salários).
+ */
+export const CAMPOS_DO_RH = ['cargoId', 'jornadaId', 'empresaIds', 'dataAdmissao', 'contratoExperiencia', 'observacoes'] as const
 
 export type Admissao = {
   id: string

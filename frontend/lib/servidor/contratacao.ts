@@ -257,10 +257,8 @@ export function salarioDoCargo(banco: Banco, cargoId: string): { salario: number
   return { salario: regra.valorFixo ?? null, origem: `Regra “${regra.nome}”` }
 }
 
-/** Salário do funcionário: o definido na contratação ou, se vazio, o da regra do cargo. */
+/** O salário é só o da regra de salário do cargo (Pessoas › Salários): não há salário por pessoa. */
 function salarioDoFuncionario(banco: Banco, f: Registro): { salario: number | null; origem: string } {
-  const definido = Number(f.salario)
-  if (definido > 0) return { salario: definido, origem: 'Definido na contratação' }
   return salarioDoCargo(banco, String(f.cargoId ?? ''))
 }
 

@@ -111,7 +111,17 @@ export type RegraSalario = {
    */
   valeTransporteDia?: number | null
   adicionais: AdicionalFixo[]
+  /** Adicional de insalubridade (art. 192 da CLT), conforme laudo: % do salário mínimo. */
+  insalubridade?: GrauInsalubridade
+  /** Adicional de periculosidade de 30% do salário (art. 193 da CLT), conforme laudo. */
+  periculosidade?: boolean
   ativo?: boolean
+}
+
+/** Salário base da regra (mínimo vigente ou valor fixo). É o único lugar onde o salário é definido. */
+export function salarioDaRegra(regra: Pick<RegraSalario, 'base' | 'valorFixo'> | null | undefined, config: Pick<ConfigFolha, 'salarioMinimo'>): number {
+  if (!regra) return 0
+  return regra.base === 'minimo' ? config.salarioMinimo : Number(regra.valorFixo) || 0
 }
 
 export type GrauInsalubridade = 'nao' | 'minimo' | 'medio' | 'maximo'
@@ -234,6 +244,9 @@ export function descreverRegraSalario(
   const comissao = comissoes.find((c) => c.id === r.regraComissaoId)
   if (comissao) partes.push(`Comissão ${comissao.nome}`)
   if (r.valeAlimentacaoDia) partes.push(`V.A. ${formatarMoeda(r.valeAlimentacaoDia)}/dia`)
+  const grau = GRAUS_INSALUBRIDADE.find((g) => g.valor === r.insalubridade)
+  if (grau && grau.percentual) partes.push(`Insalubridade ${grau.percentual}%`)
+  if (r.periculosidade) partes.push('Periculosidade 30%')
   for (const a of r.adicionais) partes.push(`${a.descricao} ${formatarMoeda(a.valor)}${a.incideInss === false ? ' (sem INSS)' : ''}`)
   return partes.join(' + ')
 }
@@ -302,7 +315,6 @@ export type EntradaContracheque = {
     id: string
     nome: string
     cargo?: string | null
-    salario?: number | null
     dataAdmissao?: string | null
     dataDesligamento?: string | null
     dependentesIrrf?: number | null
@@ -310,8 +322,7 @@ export type EntradaContracheque = {
     /** Custo por dia do trajeto aprovado pelo RH (null = ainda não aprovado). */
     valeTransporteDia?: number | null
   }
-  /** Adicionais do cargo (insalubridade ou periculosidade). */
-  adicionaisCargo?: { insalubridade?: GrauInsalubridade | null; periculosidade?: boolean | null } | null
+  /** Regra de salário do cargo: salário, adicionais (inclusive insalubridade/periculosidade), V.A. e comissão. */
   regra: RegraSalario | null
   comissao: RegraComissao | null
   config: ConfigFolha
@@ -361,19 +372,13 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
   const descontos: LinhaContracheque[] = []
   const { config, regra, apuracao } = e
 
-  const salarioContratual =
-    e.funcionario.salario != null && e.funcionario.salario > 0
-      ? e.funcionario.salario
-      : regra
-        ? regra.base === 'minimo'
-          ? config.salarioMinimo
-          : regra.valorFixo ?? 0
-        : 0
-  if (!salarioContratual) avisos.push('Sem salário: cadastre o salário do funcionário ou uma regra para o cargo.')
+  // O salário vem só da regra de salário do cargo (Pessoas › Salários).
+  const salarioContratual = salarioDaRegra(regra, config)
+  if (!regra) avisos.push('Nenhuma regra de salário para o cargo: cadastre em Pessoas › Salários (salário zero neste contracheque).')
+  else if (!salarioContratual) avisos.push('A regra de salário do cargo está sem valor: confira em Pessoas › Salários.')
   if (salarioContratual > 0 && salarioContratual < config.salarioMinimo) {
     avisos.push(`Salário abaixo do mínimo nacional (${formatarMoeda(config.salarioMinimo)}) — CF art. 7º, IV. Confira (jornada parcial paga proporcional).`)
   }
-  if (!regra) avisos.push('Nenhuma regra de salário para o cargo — usado só o salário do cadastro.')
   if (!apuracao) avisos.push('Funcionário sem jornada: faltas, extras, noturno e V.A. não foram calculados.')
   if (apuracao?.compensacao === 'banco_horas' && apuracao.bancoHoras) {
     const h = Math.abs(apuracao.bancoHoras) / 60
@@ -388,9 +393,9 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
   proventos.push({ codigo: '001', descricao: 'Salário base', referencia: `${dias} dias`, valor: salarioMes })
 
   // Insalubridade e periculosidade não se acumulam (art. 193 §2º): vale a maior.
-  const grau = GRAUS_INSALUBRIDADE.find((g) => g.valor === (e.adicionaisCargo?.insalubridade ?? 'nao')) ?? GRAUS_INSALUBRIDADE[0]
+  const grau = GRAUS_INSALUBRIDADE.find((g) => g.valor === (regra?.insalubridade ?? 'nao')) ?? GRAUS_INSALUBRIDADE[0]
   const valorInsalubridade = (config.salarioMinimo * grau.percentual) / 100
-  const valorPericulosidade = e.adicionaisCargo?.periculosidade ? salarioContratual * 0.3 : 0
+  const valorPericulosidade = regra?.periculosidade ? salarioContratual * 0.3 : 0
   let adicionalRisco = 0
   if (valorPericulosidade > 0 && valorPericulosidade >= valorInsalubridade) {
     adicionalRisco = valorPericulosidade
@@ -400,7 +405,7 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     proventos.push({ codigo: '051', descricao: `Adicional de insalubridade ${grau.percentual}%`, referencia: `${dias} dias`, valor: arredondar((valorInsalubridade / 30) * dias) })
   }
   if (valorPericulosidade > 0 && valorInsalubridade > 0) {
-    avisos.push('O cargo tem insalubridade e periculosidade: pago só o maior (art. 193 §2º da CLT).')
+    avisos.push('A regra de salário tem insalubridade e periculosidade: pago só o maior (art. 193 §2º da CLT).')
   }
 
   // Os adicionais de risco integram a hora para extras e noturno (Súmula 132 e OJ 47 do TST).

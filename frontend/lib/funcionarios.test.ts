@@ -20,7 +20,6 @@ const formValido: FormFuncionario = {
   empresaIds: ['emp-1'],
   dataAdmissao: '2026-11-02',
   contratoExperiencia: '45/45',
-  salario: '2.500,00',
 }
 
 describe('interpretarContratoExperiencia', () => {
@@ -94,7 +93,7 @@ describe('acesso ao sistema e externos', () => {
     expect(validarFormFuncionario(externo)).toEqual({})
     expect(validarFormFuncionario({ ...externo, acessoHabilitado: true, temSenha: true }).paginasExtras).toBeTruthy()
     expect(validarFormFuncionario({ ...externo, acessoHabilitado: true, temSenha: true, paginasExtras: ['contas-a-pagar'] })).toEqual({})
-    const corpo = formParaCorpoFuncionario({ ...externo, dataAdmissao: '2026-01-01', salario: '1.000,00' })
+    const corpo = formParaCorpoFuncionario({ ...externo, dataAdmissao: '2026-01-01' })
     expect(corpo).toMatchObject({ externo: true, dataAdmissao: '', salario: null, jornadaId: null })
   })
 
@@ -115,7 +114,8 @@ describe('conversão form ↔ API', () => {
     )
     expect(corpo).toMatchObject({
       cpf: '12345678909',
-      salario: 2500,
+      // Sem salário por pessoa: o valor antigo é limpo (vale a regra de salário do cargo).
+      salario: null,
       contratoExperiencia: '45/45',
       tipoDesligamento: null,
       cargoId: 'cargo-conferente',
@@ -124,7 +124,6 @@ describe('conversão form ↔ API', () => {
     })
     const volta = funcionarioParaForm({ id: 'f1', ...corpo })
     expect(volta.cpf).toBe('123.456.789-09')
-    expect(volta.salario).toBe('2.500,00')
     expect(volta.jornadaId).toBe('jornada-logistica')
   })
 })

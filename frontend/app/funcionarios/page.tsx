@@ -582,20 +582,7 @@ function ConteudoDaPaginaDeFuncionarios() {
                   </p>
                 )}
               </div>
-              <InputPadrao
-                rotulo="Salário na folha (R$)"
-                name="salario"
-                inputMode="decimal"
-                placeholder="Ex.: 2.500,00"
-                value={form.salario}
-                onChange={(e) => set('salario', e.target.value)}
-                onBlur={() => tocarCampo('salario')}
-                mensagemDeErro={erroVisivel('salario')}
-              />
-            </div>
-
             <SelectNativo
-              className="sm:w-1/2 sm:pr-1.5"
               rotulo="Jornada (escala de trabalho)"
               name="jornadaId"
               valor={form.jornadaId}
@@ -611,6 +598,14 @@ function ConteudoDaPaginaDeFuncionarios() {
                 return 'Usada no controle de ponto e no contracheque.'
               })()}
             />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Salário e adicionais vêm da regra de salário do cargo, em{' '}
+              <a className="text-primary underline" href="/pessoas/salarios">
+                Pessoas › Salários
+              </a>
+              .
+            </p>
             </>
             )}
           </fieldset>

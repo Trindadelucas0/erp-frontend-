@@ -67,14 +67,15 @@ const REGRAS: Record<string, RegraRecurso> = {
   ponto: { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto'] },
   'registros-ponto': { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto', 'desempenho', 'contra-cheques', 'ferias'] },
   admissoes: { telasGravar: ['contratacao'], telasLer: ['contratacao'] },
-  'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos'] },
+  // Férias lê a regra para estimar o valor (o salário só existe na regra de salário do cargo).
+  'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos', 'ferias'] },
   'regras-comissao': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
   // Vale-transporte: linhas/tarifas e aprovação dos trajetos ficam na tela Pessoas › Vale-transporte.
   'vale-transporte': { telasGravar: ['vale-transporte'], telasLer: ['vale-transporte'] },
   'linhas-transporte': { telasGravar: ['vale-transporte'], telasLer: ['vale-transporte', 'funcionarios', 'contratacao'] },
   // Regras de comissão de vendas: ficam na tela Pessoas › Salários.
   'comissao-vendas': { telasGravar: ['salarios'], telasLer: ['salarios'] },
-  'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
+  'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'ferias'] },
   contracheques: { telasGravar: ['contra-cheques'], telasLer: ['contra-cheques'] },
   ferias: { telasGravar: ['ferias'], telasLer: ['ferias'] },
   // Calendário de feriados: grava quem tem a tela; o ponto, o contracheque e as férias leem.

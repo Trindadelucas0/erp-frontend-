@@ -262,10 +262,12 @@ describe('folha (CLT)', () => {
     const cc = calcularContracheque({
       competencia: '2026-11',
       // VT do trajeto aprovado do funcionário: R$ 10 por dia.
-      funcionario: { id: 'f', nome: 'Bruno', salario: 2200, dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: 10 },
-      adicionaisCargo: { insalubridade: 'medio', periculosidade: false },
-      // O valor antigo na regra do cargo é ignorado.
-      regra: { id: 'r', nome: 'Logística', cargoId: 'c', base: 'fixo', valorFixo: 2200, regraComissaoId: null, valeAlimentacaoDia: null, valeTransporteDia: 99, adicionais: [] },
+      funcionario: { id: 'f', nome: 'Bruno', dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: 10 },
+      // Salário e insalubridade vêm da regra de salário; o VT antigo da regra é ignorado.
+      regra: {
+        id: 'r', nome: 'Logística', cargoId: 'c', base: 'fixo', valorFixo: 2200, regraComissaoId: null, valeAlimentacaoDia: null, valeTransporteDia: 99, adicionais: [],
+        insalubridade: 'medio', periculosidade: false,
+      },
       comissao: null,
       config: CONFIG_FOLHA_PADRAO,
       apuracao,
@@ -280,8 +282,7 @@ describe('folha (CLT)', () => {
     // Optou pelo VT, mas o RH ainda não aprovou o trajeto: não desconta e avisa.
     const semAprovacao = calcularContracheque({
       competencia: '2026-11',
-      funcionario: { id: 'f', nome: 'Bruno', salario: 2200, dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: null },
-      adicionaisCargo: null,
+      funcionario: { id: 'f', nome: 'Bruno', dataAdmissao: '2025-01-01', optaValeTransporte: true, valeTransporteDia: null },
       regra: null,
       comissao: null,
       config: CONFIG_FOLHA_PADRAO,
@@ -290,14 +291,20 @@ describe('folha (CLT)', () => {
     })
     expect(semAprovacao.descontos.some((l) => l.codigo === '120')).toBe(false)
     expect(semAprovacao.avisos.join()).toMatch(/sem trajeto aprovado/)
+    // Sem regra de salário: salário zero e aviso para cadastrar em Pessoas › Salários.
+    expect(semAprovacao.proventos.find((l) => l.codigo === '001')?.valor).toBe(0)
+    expect(semAprovacao.avisos.join()).toMatch(/Pessoas › Salários/)
   })
 
-  it('periculosidade e insalubridade não se acumulam: paga a maior', () => {
+  it('periculosidade e insalubridade (da regra de salário) não se acumulam: paga a maior', () => {
     const cc = calcularContracheque({
       competencia: '2026-11',
-      funcionario: { id: 'f', nome: 'C', salario: 3000, dataAdmissao: '2025-01-01' },
-      adicionaisCargo: { insalubridade: 'maximo', periculosidade: true },
-      regra: null, comissao: null, config: CONFIG_FOLHA_PADRAO, apuracao: null, baseComissao: 0,
+      funcionario: { id: 'f', nome: 'C', dataAdmissao: '2025-01-01' },
+      regra: {
+        id: 'r', nome: 'Risco', cargoIds: ['c'], base: 'fixo', valorFixo: 3000, regraComissaoId: null, valeAlimentacaoDia: null, adicionais: [],
+        insalubridade: 'maximo', periculosidade: true,
+      },
+      comissao: null, config: CONFIG_FOLHA_PADRAO, apuracao: null, baseComissao: 0,
     })
     expect(cc.proventos.find((l) => l.codigo === '050')?.valor).toBe(900)
     expect(cc.proventos.some((l) => l.codigo === '051')).toBe(false)

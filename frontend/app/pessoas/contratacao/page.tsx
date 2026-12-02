@@ -60,19 +60,19 @@ function avisoEnderecoLocal(link: string): string {
 }
 
 type Empresa = { id: string; name: string; active?: boolean }
-type FormAdmissao = Omit<Admissao, 'id' | 'salario'> & { salario: string }
+type FormAdmissao = Omit<Admissao, 'id' | 'salario'>
 type Aba = 'pessoais' | 'contrato' | 'documentos'
 
 function paraForm(a?: Admissao): FormAdmissao {
   // Admissões antigas não têm os campos novos: completa com os padrões.
   const base = a ? { ...novaAdmissao(), ...a } : { ...novaAdmissao(), id: '' }
-  const { id: _id, ...resto } = base
-  return { ...resto, documentos: normalizarDocumentos(base.documentos), cpf: base.cpf ? mascaraCpf(base.cpf) : '', salario: formatarValor(base.salario) }
+  // O salário não é da admissão (vem da regra de salário do cargo): fica fora do formulário.
+  const { id: _id, salario: _salario, ...resto } = base
+  return { ...resto, documentos: normalizarDocumentos(base.documentos), cpf: base.cpf ? mascaraCpf(base.cpf) : '' }
 }
 
 function paraCorpo(f: FormAdmissao): Omit<Admissao, 'id'> {
-  const salario = interpretarValor(f.salario)
-  return { ...f, cpf: f.cpf.replace(/\D/g, ''), nome: f.nome.trim(), salario: salario == null || Number.isNaN(salario) ? null : salario }
+  return { ...f, cpf: f.cpf.replace(/\D/g, ''), nome: f.nome.trim(), salario: null }
 }
 
 function ConteudoContratacao() {
@@ -510,32 +510,21 @@ function ConteudoContratacao() {
                 />
                 <InputPadrao rotulo="Data de admissão" name="confirmar-dataAdmissao" type="date" obrigatorio value={form.dataAdmissao} onChange={(e) => set('dataAdmissao', e.target.value)} />
               </div>
-              <div className="grid gap-3 sm:grid-cols-[14rem_1fr] sm:items-end">
-                <InputPadrao
-                  rotulo="Salário (R$)"
-                  name="confirmar-salario"
-                  inputMode="decimal"
-                  placeholder="Vazio = salário do cargo"
-                  value={form.salario}
-                  onChange={(e) => set('salario', e.target.value)}
-                  mensagemDeErro={form.salario && Number.isNaN(interpretarValor(form.salario)) ? 'Valor inválido. Ex.: 2.500,00' : undefined}
-                />
-                <p className="text-sm" role="status">
-                  {interpretarValor(form.salario) ? (
-                    <strong>{formatarMoeda(interpretarValor(form.salario))}: definido nesta contratação</strong>
-                  ) : salarioCargo === null ? (
-                    <span className="text-muted-foreground">Consultando o salário do cargo...</span>
-                  ) : salarioCargo.salario ? (
-                    <strong>
-                      {formatarMoeda(salarioCargo.salario)}: {salarioCargo.origem}
-                    </strong>
-                  ) : (
-                    <span className="text-destructive">
-                      {salarioCargo.origem} Informe o salário ao lado: sem salário, o contrato de trabalho não é gerado.
-                    </span>
-                  )}
-                </p>
-              </div>
+              {/* O salário não se define aqui: vem da regra de salário do cargo (Pessoas › Salários). */}
+              <p className="text-sm" role="status">
+                <span className="font-medium">Salário: </span>
+                {salarioCargo === null ? (
+                  <span className="text-muted-foreground">consultando o salário do cargo...</span>
+                ) : salarioCargo.salario ? (
+                  <strong>
+                    {formatarMoeda(salarioCargo.salario)} ({salarioCargo.origem})
+                  </strong>
+                ) : (
+                  <span className="text-destructive">
+                    {salarioCargo.origem} Cadastre a regra de salário do cargo em Pessoas › Salários: sem salário, o contrato de trabalho não é gerado.
+                  </span>
+                )}
+              </p>
               <section aria-labelledby="titulo-confirmar-vt" className="space-y-2 rounded-md border border-border p-3">
                 <h4 id="titulo-confirmar-vt" className="text-sm font-semibold">
                   Vale-transporte
@@ -757,7 +746,6 @@ function ConteudoContratacao() {
                     })()}
                   />
                   <InputPadrao rotulo="Data de admissão" name="dataAdmissao" type="date" obrigatorio value={form.dataAdmissao} onChange={(e) => set('dataAdmissao', e.target.value)} />
-                  <InputPadrao rotulo="Salário na folha (R$)" name="salario" inputMode="decimal" placeholder="Vazio = usa a regra do cargo" value={form.salario} onChange={(e) => set('salario', e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
                   <InputPadrao rotulo="Contrato de experiência (dias)" name="contratoExperiencia" placeholder="Ex.: 45/45" value={form.contratoExperiencia} onChange={(e) => set('contratoExperiencia', e.target.value)} className="sm:w-60" />

@@ -31,7 +31,8 @@ export type Funcionario = {
   empresaIds: string[]
   dataAdmissao: string
   contratoExperiencia: string | null
-  salario: number | null
+  /** Formato antigo: não é mais usado. O salário vem da regra de salário do cargo (Pessoas › Salários). */
+  salario?: number | null
   escalaTrabalho: string | null
   dataDesligamento: string | null
   tipoDesligamento: TipoDesligamento | null
@@ -53,7 +54,6 @@ export type FormFuncionario = {
   empresaIds: string[]
   dataAdmissao: string
   contratoExperiencia: string
-  salario: string
   dataDesligamento: string
   tipoDesligamento: TipoDesligamento | ''
   acessoHabilitado: boolean
@@ -74,7 +74,6 @@ export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
   empresaIds: [],
   dataAdmissao: '',
   contratoExperiencia: '',
-  salario: '',
   dataDesligamento: '',
   tipoDesligamento: '',
   acessoHabilitado: false,
@@ -197,11 +196,6 @@ export function validarFormFuncionario(form: FormFuncionario): ErrosFuncionario 
   const contrato = interpretarContratoExperiencia(form.contratoExperiencia)
   if (contrato.erro) erros.contratoExperiencia = contrato.erro
 
-  const salario = interpretarSalario(form.salario)
-  if (salario !== null && (Number.isNaN(salario) || salario < 0)) {
-    erros.salario = 'Valor inválido. Ex.: 2.500,00'
-  }
-
   if (form.dataDesligamento) {
     if (form.dataAdmissao && form.dataDesligamento < form.dataAdmissao) {
       erros.dataDesligamento = 'O desligamento não pode ser antes da admissão.'
@@ -229,21 +223,19 @@ export function funcionarioParaForm(f: Partial<Funcionario>): FormFuncionario {
     empresaIds: Array.isArray(f.empresaIds) ? [...f.empresaIds] : [],
     dataAdmissao: f.dataAdmissao ?? '',
     contratoExperiencia: f.contratoExperiencia ?? '',
-    salario: formatarSalario(f.salario),
     dataDesligamento: f.dataDesligamento ?? '',
     tipoDesligamento: f.tipoDesligamento ?? '',
   }
 }
 
 /**
- * Corpo enviado à API (CPF só com dígitos, salário em número).
+ * Corpo enviado à API (CPF só com dígitos).
  * `nomes` traz o nome do cargo e da jornada escolhidos, copiados para exibição.
  */
 export function formParaCorpoFuncionario(
   form: FormFuncionario,
   nomes: { cargo?: string; jornada?: string } = {}
 ) {
-  const salario = interpretarSalario(form.salario)
   const externo = form.externo
   return {
     tipo: 'PF' as const,
@@ -258,7 +250,8 @@ export function formParaCorpoFuncionario(
     empresaIds: form.empresaIds,
     dataAdmissao: externo ? '' : form.dataAdmissao,
     contratoExperiencia: externo ? null : normalizarContratoExperiencia(form.contratoExperiencia) || null,
-    salario: externo || salario === null || Number.isNaN(salario) ? null : salario,
+    // Sem salário por pessoa: limpa o valor antigo; vale a regra de salário do cargo (Pessoas › Salários).
+    salario: null,
     dataDesligamento: externo ? null : form.dataDesligamento || null,
     tipoDesligamento: !externo && form.dataDesligamento && form.tipoDesligamento ? form.tipoDesligamento : null,
     acesso: {
