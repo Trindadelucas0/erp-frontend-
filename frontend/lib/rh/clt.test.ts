@@ -13,7 +13,7 @@ describe('Calculadora de horas da jornada', () => {
   })
 })
 import { apurarMes, batidasEfetivas, minutosNoturnos, planejarAjustes, proximaMarcacao, type ApuracaoMes } from './ponto'
-import { CONFIG_FOLHA_PADRAO, calcularContracheque, calcularInss, calcularIrrf, completarConfigFolha, validarConfigFolha } from './folha'
+import { CONFIG_FOLHA_PADRAO, calcularContracheque, calcularInss, calcularIrrf, completarConfigFolha, validarConfigFolha, validarRegraSalario } from './folha'
 import { avisosProgramacao, diasDeDireito, maximoAbono, periodosAquisitivos, validarProgramacao, valorEstimadoFerias } from './ferias'
 import {
   documentoExigido,
@@ -294,6 +294,19 @@ describe('folha (CLT)', () => {
     // Sem regra de salário: salário zero e aviso para cadastrar em Pessoas › Salários.
     expect(semAprovacao.proventos.find((l) => l.codigo === '001')?.valor).toBe(0)
     expect(semAprovacao.avisos.join()).toMatch(/Pessoas › Salários/)
+  })
+
+  it('quebra de caixa (% do salário ou valor fixo) entra na base do INSS', () => {
+    const base = { id: 'r', nome: 'Caixa', cargoIds: ['c'], base: 'fixo' as const, valorFixo: 2000, regraComissaoId: null, valeAlimentacaoDia: null, adicionais: [] }
+    const calc = (regra: Parameters<typeof calcularContracheque>[0]['regra']) =>
+      calcularContracheque({ competencia: '2026-11', funcionario: { id: 'f', nome: 'C', dataAdmissao: '2025-01-01' }, regra, comissao: null, config: CONFIG_FOLHA_PADRAO, apuracao: null, baseComissao: 0 })
+    const pct = calc({ ...base, quebraCaixa: { tipo: 'percentual', valor: 10 } })
+    expect(pct.proventos.find((l) => l.codigo === '025')?.valor).toBe(200)
+    expect(pct.baseInss).toBe(2200)
+    const fixo = calc({ ...base, quebraCaixa: { tipo: 'fixo', valor: 150 } })
+    expect(fixo.proventos.find((l) => l.codigo === '025')?.valor).toBe(150)
+    expect(calc(base).proventos.some((l) => l.codigo === '025')).toBe(false)
+    expect(validarRegraSalario({ ...base, quebraCaixa: { tipo: 'percentual', valor: 150 } }).quebraCaixa).toMatch(/percentual/)
   })
 
   it('periculosidade e insalubridade (da regra de salário) não se acumulam: paga a maior', () => {

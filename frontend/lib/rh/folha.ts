@@ -115,7 +115,18 @@ export type RegraSalario = {
   insalubridade?: GrauInsalubridade
   /** Adicional de periculosidade de 30% do salário (art. 193 da CLT), conforme laudo. */
   periculosidade?: boolean
+  /** Quebra de caixa (quem trabalha com caixa; valor conforme a convenção coletiva). null/ausente = não tem. */
+  quebraCaixa?: QuebraCaixa | null
   ativo?: boolean
+}
+
+/** Quebra de caixa: % do salário base ou valor fixo por mês. */
+export type QuebraCaixa = { tipo: 'percentual' | 'fixo'; valor: number }
+
+/** Valor mensal da quebra de caixa (antes da proporção pelos dias de contrato). */
+export function valorQuebraCaixa(q: QuebraCaixa | null | undefined, salarioBase: number): number {
+  if (!q || !(q.valor > 0)) return 0
+  return q.tipo === 'percentual' ? (salarioBase * q.valor) / 100 : q.valor
 }
 
 /** Salário base da regra (mínimo vigente ou valor fixo). É o único lugar onde o salário é definido. */
@@ -247,6 +258,9 @@ export function descreverRegraSalario(
   const grau = GRAUS_INSALUBRIDADE.find((g) => g.valor === r.insalubridade)
   if (grau && grau.percentual) partes.push(`Insalubridade ${grau.percentual}%`)
   if (r.periculosidade) partes.push('Periculosidade 30%')
+  if (r.quebraCaixa && r.quebraCaixa.valor > 0) {
+    partes.push(`Quebra de caixa ${r.quebraCaixa.tipo === 'percentual' ? `${r.quebraCaixa.valor.toLocaleString('pt-BR')}%` : formatarMoeda(r.quebraCaixa.valor)}`)
+  }
   for (const a of r.adicionais) partes.push(`${a.descricao} ${formatarMoeda(a.valor)}${a.incideInss === false ? ' (sem INSS)' : ''}`)
   return partes.join(' + ')
 }
@@ -262,6 +276,11 @@ export function validarRegraSalario(r: Omit<RegraSalario, 'id'>): Record<string,
     e.valeTransporteDia = 'Valor do vale-transporte inválido.'
   }
   if (r.adicionais.some((a) => !a.descricao.trim() || !(a.valor > 0))) e.adicionais = 'Cada adicional precisa de descrição e valor.'
+  if (r.quebraCaixa) {
+    const v = r.quebraCaixa.valor
+    if (r.quebraCaixa.tipo === 'percentual' && !(v > 0 && v <= 100)) e.quebraCaixa = 'Quebra de caixa: percentual entre 0 e 100.'
+    if (r.quebraCaixa.tipo === 'fixo' && !(v > 0)) e.quebraCaixa = 'Quebra de caixa: informe o valor por mês.'
+  }
   return e
 }
 
@@ -452,6 +471,17 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
       descricao: 'DSR sobre extras, noturno e comissão',
       referencia: `${domingos} dom. / ${diasUteis} úteis`,
       valor: arredondar((variaveis / diasUteis) * domingos),
+    })
+  }
+
+  // Quebra de caixa: natureza salarial (Súmula 247 do TST) → entra na base do INSS e do FGTS.
+  const quebraMensal = valorQuebraCaixa(regra?.quebraCaixa, salarioContratual)
+  if (quebraMensal > 0 && regra?.quebraCaixa) {
+    proventos.push({
+      codigo: '025',
+      descricao: 'Quebra de caixa',
+      referencia: regra.quebraCaixa.tipo === 'percentual' ? `${regra.quebraCaixa.valor.toLocaleString('pt-BR')}% · ${dias} dias` : `${dias} dias`,
+      valor: arredondar((quebraMensal / 30) * dias),
     })
   }
 

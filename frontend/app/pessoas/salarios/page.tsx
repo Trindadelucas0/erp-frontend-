@@ -55,6 +55,8 @@ type FormRegra = {
   valeAlimentacaoDia: string
   insalubridade: GrauInsalubridade
   periculosidade: boolean
+  quebraTipo: 'nao' | 'percentual' | 'fixo'
+  quebraValor: string
   /** incideInss: '' enquanto ninguém respondeu (obrigatório responder). */
   adicionais: { descricao: string; valor: string; incideInss: '' | 'sim' | 'nao' }[]
 }
@@ -68,6 +70,8 @@ const REGRA_VAZIA: FormRegra = {
   valeAlimentacaoDia: '',
   insalubridade: 'nao',
   periculosidade: false,
+  quebraTipo: 'nao',
+  quebraValor: '',
   adicionais: [],
 }
 
@@ -81,6 +85,8 @@ function regraParaForm(r: RegraSalario): FormRegra {
     valeAlimentacaoDia: formatarValor(r.valeAlimentacaoDia),
     insalubridade: r.insalubridade ?? 'nao',
     periculosidade: !!r.periculosidade,
+    quebraTipo: r.quebraCaixa?.tipo ?? 'nao',
+    quebraValor: !r.quebraCaixa ? '' : r.quebraCaixa.tipo === 'percentual' ? String(r.quebraCaixa.valor).replace('.', ',') : formatarValor(r.quebraCaixa.valor),
     adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor), incideInss: a.incideInss === false ? 'nao' : 'sim' })),
   }
 }
@@ -101,6 +107,10 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
     valeAlimentacaoDia: num(f.valeAlimentacaoDia),
     insalubridade: f.insalubridade,
     periculosidade: f.periculosidade,
+    quebraCaixa:
+      f.quebraTipo === 'nao'
+        ? null
+        : { tipo: f.quebraTipo, valor: f.quebraTipo === 'percentual' ? pct(f.quebraValor) : num(f.quebraValor) ?? NaN },
     // O VT agora é de cada funcionário (Pessoas › Vale-transporte): limpa o valor antigo da regra.
     valeTransporteDia: null,
     adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN, incideInss: a.incideInss !== 'nao' })),
@@ -455,6 +465,46 @@ function AbaRegrasSalario({
             </p>
           </fieldset>
 
+          <fieldset className="space-y-2 rounded-md border border-border p-3">
+            <legend className="px-1 text-sm font-medium">+ Quebra de caixa (quem trabalha com caixa)</legend>
+            <div className="flex flex-wrap gap-4">
+              {([
+                ['nao', 'Não tem'],
+                ['percentual', '% do salário base'],
+                ['fixo', 'Valor fixo por mês'],
+              ] as const).map(([valor, rotulo]) => (
+                <div key={valor} className="flex items-center gap-2">
+                  <input
+                    id={`quebra-caixa-${valor}`}
+                    name="quebra-caixa-tipo"
+                    type="radio"
+                    className="size-4"
+                    checked={form.quebraTipo === valor}
+                    onChange={() => setForm((f) => ({ ...f, quebraTipo: valor, quebraValor: valor === 'nao' ? '' : f.quebraValor }))}
+                  />
+                  <label htmlFor={`quebra-caixa-${valor}`} className="text-sm">
+                    {rotulo}
+                  </label>
+                </div>
+              ))}
+            </div>
+            {form.quebraTipo !== 'nao' && (
+              <InputPadrao
+                rotulo={form.quebraTipo === 'percentual' ? 'Quebra de caixa (% do salário base)' : 'Quebra de caixa (R$ por mês)'}
+                name="quebraCaixaValor"
+                inputMode="decimal"
+                placeholder={form.quebraTipo === 'percentual' ? 'Ex.: 10' : 'Ex.: 150,00'}
+                value={form.quebraValor}
+                onChange={(e) => setForm((f) => ({ ...f, quebraValor: e.target.value }))}
+                mensagemDeErro={tentou ? erros.quebraCaixa : undefined}
+                className="sm:w-72"
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              Valor conforme a convenção coletiva da categoria. Tem natureza salarial: entra na base do INSS e do FGTS.
+            </p>
+          </fieldset>
+
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">+ Adicionais fixos por mês</legend>
             {form.adicionais.map((a, i) => {
@@ -517,6 +567,8 @@ function AbaRegrasSalario({
             {interpretarValor(form.valeAlimentacaoDia) ? ` + V.A. ${formatarMoeda(interpretarValor(form.valeAlimentacaoDia))}/dia` : ''}
             {form.insalubridade !== 'nao' ? ` + insalubridade ${GRAUS_INSALUBRIDADE.find((g) => g.valor === form.insalubridade)?.percentual ?? 0}%` : ''}
             {form.periculosidade ? ' + periculosidade 30%' : ''}
+            {form.quebraTipo === 'percentual' && form.quebraValor ? ` + quebra de caixa ${form.quebraValor}%` : ''}
+            {form.quebraTipo === 'fixo' && interpretarValor(form.quebraValor) ? ` + quebra de caixa ${formatarMoeda(interpretarValor(form.quebraValor))}` : ''}
             {form.adicionais.length ? ` + ${form.adicionais.length} adicional(is)` : ''}
           </Aviso>
         </form>
