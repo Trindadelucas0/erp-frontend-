@@ -58,6 +58,7 @@ import { ErroCompras, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib
 import { montarDashboard } from '@/lib/servidor/dashboard'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
+import { normalizarParametrizacao, validarParametrizacao } from '@/lib/parametrizacao-custos'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
 
 export const dynamic = 'force-dynamic'
@@ -582,7 +583,10 @@ async function rotaEspecial(
 
   if (caminho === 'orcamentos/proximo-numero') {
     const banco = await lerBanco()
-    return json({ numero: String(proximoNumero(colecao(banco, 'orcamentos'))) })
+    return json({
+      numero: String(proximoNumero(colecao(banco, 'orcamentos'))),
+      validadeOrcamentoDias: normalizarParametrizacao(banco.parametrizacaoCustos).validadeOrcamentoDias,
+    })
   }
   if (caminho === 'orcamentos/opcoes-pagamento') {
     return json({
@@ -754,6 +758,23 @@ async function rotaEspecial(
     }
   }
 
+  // Configurações › Vendas: parametrização de custos e tributos da venda (um único registro).
+  if (caminho === 'configuracoes/parametrizacao-custos') {
+    if (metodo === 'GET') {
+      return json({ parametrizacao: normalizarParametrizacao((await lerBanco()).parametrizacaoCustos) })
+    }
+    if (metodo === 'PUT' || metodo === 'PATCH') {
+      const salvo = metodo === 'PATCH' ? normalizarParametrizacao((await lerBanco()).parametrizacaoCustos) : {}
+      const nova = normalizarParametrizacao({ ...salvo, ...corpo })
+      const erros = validarParametrizacao(nova)
+      if (Object.keys(erros).length) return json({ mensagem: Object.values(erros)[0], erros }, 400)
+      await alterarBanco((banco) => {
+        banco.parametrizacaoCustos = nova
+      })
+      return json({ parametrizacao: nova, ok: true })
+    }
+  }
+
   // Agenda do mês: a tela espera um objeto (não lista). Sem lançamentos previstos no banco local.
   if (caminho === 'recorrencias-financeiras/agenda' && metodo === 'GET') {
     const banco = await lerBanco()
@@ -791,6 +812,12 @@ async function rotaEspecial(
   // ─── Receber pagamento (caixa) ─────────────────────────────────────────────
   // Pagar gera o pedido de venda; entrega "no ato" emite a nota na hora (impressa no caixa).
   if (segmentos[0] === 'receber-pagamento') {
+    if (metodo === 'GET' && caminho === 'receber-pagamento/opcoes-totem') {
+      return json({
+        chavePix: normalizarParametrizacao((await lerBanco()).parametrizacaoCustos).chavePix,
+        parcelasCredito: [1, 2, 3, 4, 5, 6, 10, 12].map((numeroParcelas) => ({ numeroParcelas })),
+      })
+    }
     if (metodo === 'GET' && caminho === 'receber-pagamento/a-receber') {
       const banco = await lerBanco()
       const pedidos = colecao(banco, 'pedidosVenda')
