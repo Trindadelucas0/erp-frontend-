@@ -357,22 +357,6 @@ function ConteudoDaPagina() {
     )
   }
 
-  /** Validade e próximo contato do orçamento em aberto (o que os cartões do funil mostravam). */
-  function DetalhesAberto({ o, crm }: { o: Orcamento; crm: CrmOrcamento }) {
-    const atrasado = contatoAtrasado(o, hoje)
-    const dias = o.validade ? diasAte(o.validade, hoje) : null
-    return (
-      <>
-        {dias != null && <span className="block text-xs text-muted-foreground">{dias === 0 ? 'vence hoje' : `vence em ${dias} dia(s)`}</span>}
-        <span className={`block text-xs ${atrasado ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
-          {crm.proximoContato
-            ? `${atrasado ? 'Contato atrasado: era ' : 'Próximo contato: '}${formatarDataCivil(crm.proximoContato)}`
-            : 'Sem próximo contato agendado'}
-        </span>
-      </>
-    )
-  }
-
   const abasVisao = [
     { id: 'abertos', rotulo: `Orçamentos em aberto (${indicadores.negociacao})` },
     { id: 'vencidos', rotulo: `Vencidos para justificar (${indicadores.vencidos})` },
@@ -496,8 +480,19 @@ function ConteudoDaPagina() {
                     {variosVendedores && <td className="px-2 py-3">{nomeVendedor(o.vendedorId)}</td>}
                     <td className="px-2 py-3">{formatarDataCivil(o.data)}</td>
                     <td className="px-2 py-3">
-                      {o.validade ? formatarDataCivil(o.validade) : '—'}
-                      {situacao === 'negociacao' && <DetalhesAberto o={o} crm={crm} />}
+                      {o.validade ? (
+                        // No dia do vencimento a data fica em vermelho (o "vence hoje" fica só para leitor de tela).
+                        situacao === 'negociacao' && o.validade.slice(0, 10) === hoje ? (
+                          <span className="font-semibold text-destructive" title="Vence hoje">
+                            {formatarDataCivil(o.validade)}
+                            <span className="sr-only"> (vence hoje)</span>
+                          </span>
+                        ) : (
+                          formatarDataCivil(o.validade)
+                        )
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-2 py-3">
                       <BadgeStatus variante={VARIANTE_SITUACAO[situacao]}>{ROTULO_SITUACAO_CRM[situacao]}</BadgeStatus>
