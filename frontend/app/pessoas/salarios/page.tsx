@@ -106,14 +106,14 @@ function pct(t: string) {
 
 /** Regra de comissão da aba "Comissão de vendas" (lista vinda de /regras-comissao). */
 type RegraComissaoVendas = { id: string; nome: string; descricao: string }
-type ComissoesVendas = { regras: RegraComissaoVendas[]; ativo: boolean; carregado: boolean }
+type ComissoesVendas = { regras: RegraComissaoVendas[]; carregado: boolean }
 
 // ─── Página ──────────────────────────────────────────────────────────────────
 
 function ConteudoSalarios() {
   const [aba, setAba] = useState<Aba>('salarios')
   const regras = useColecao<RegraSalario>('/regras-salario', 'regras')
-  const [comissoes, setComissoes] = useState<ComissoesVendas>({ regras: [], ativo: true, carregado: false })
+  const [comissoes, setComissoes] = useState<ComissoesVendas>({ regras: [], carregado: false })
   const cargos = useColecao<Cargo>('/cargos', 'cargos')
   const [config, setConfig] = useState<ConfigFolha>(CONFIG_FOLHA_PADRAO)
   const [configCarregada, setConfigCarregada] = useState(false)
@@ -122,8 +122,8 @@ function ConteudoSalarios() {
 
   function carregarComissoes() {
     clienteHttp
-      .get<{ regras: RegraComissaoVendas[]; ativo: boolean }>('/regras-comissao')
-      .then(({ data }) => setComissoes({ regras: data.regras ?? [], ativo: data.ativo !== false, carregado: true }))
+      .get<{ regras: RegraComissaoVendas[] }>('/regras-comissao')
+      .then(({ data }) => setComissoes({ regras: data.regras ?? [], carregado: true }))
       .catch(() => setComissoes((c) => ({ ...c, carregado: true })))
   }
 
@@ -401,9 +401,6 @@ function AbaRegrasSalario({
                     : 'Regras da aba “Comissão de vendas”. A escolhida aqui vale para os funcionários destes cargos; o valor sai das vendas do mês.'
                 }
               />
-              {form.regraComissaoId && !comissoes.ativo && (
-                <p className="text-xs text-destructive">A comissão de vendas está desligada (aba “Comissão de vendas”): o contracheque não paga comissão.</p>
-              )}
             </div>
             <InputPadrao
               rotulo="+ Vale-alimentação por dia trabalhado (R$)"

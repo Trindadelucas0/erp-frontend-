@@ -29,7 +29,7 @@ type Vendedor = {
   pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]
 }
 type Relatorio = {
-  config: { ativo: boolean; momento: 'pago' | 'fechado'; descontarDevolucoes: boolean; regras: number }
+  config: { regras: number }
   vendedores: Vendedor[]
   totais: { vendas: number; comissao: number }
 }
@@ -65,16 +65,15 @@ function Conteudo() {
         <Periodo inicio={inicio} fim={fim} aoMudarInicio={setInicio} aoMudarFim={setFim} />
         {dados && (
           <p className="mt-3 text-xs text-muted-foreground">
-            Regra: venda conta {dados.config.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}
-            {' · só produtos marcados “Gera comissão” e clientes que calculam comissão'}
-            {` · ${dados.config.regras} regra${dados.config.regras === 1 ? '' : 's'}`}
-            {dados.config.descontarDevolucoes ? ' · devoluções descontadas' : ''}. Para mudar: Pessoas › Salários › aba “Comissão de vendas”.
+            {`${dados.config.regras} regra${dados.config.regras === 1 ? '' : 's'} de comissão`}
+            {' · quando a venda conta (pagamento ou fechamento) depende da regra de cada vendedor, na coluna “Regra”'}
+            {' · só produtos marcados “Gera comissão” e clientes que calculam comissão · devoluções descontadas'}. Para mudar: Pessoas › Salários › aba “Comissão
+            de vendas”.
           </p>
         )}
       </CardPadrao>
 
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
-      {dados && !dados.config.ativo && <Aviso tipo="alerta">A comissão de vendas está desligada na configuração: os valores aparecem zerados.</Aviso>}
       {dados && (
         <>
           <section aria-label="Totais" className="grid grid-cols-2 gap-3 md:grid-cols-3">

@@ -142,7 +142,7 @@ export async function tratarPessoas(
     const banco = await lerBanco()
     const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
     const regras = config.regras.map((r) => ({ id: r.id, nome: r.nome, descricao: descreverRegra(r) }))
-    return { corpo: { regras, ativo: config.ativo, total: regras.length } }
+    return { corpo: { regras, total: regras.length } }
   }
 
   // Salário mínimo publicado pelo Banco Central (só consulta; quem salva é o RH).

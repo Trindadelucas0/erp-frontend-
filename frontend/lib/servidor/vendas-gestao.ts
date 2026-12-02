@@ -24,7 +24,9 @@ import {
   descreverRegra,
   validarConfigComissao,
   type ConfigComissaoVendas,
+  regraEfetiva,
   type ItemComissao,
+  type MomentoComissao,
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
@@ -694,8 +696,16 @@ export function escolhaComissaoDoCargo(banco: Banco, funcionarioId: string): str
   return regra.regraComissaoId || null
 }
 
-/** Vendas (itens e devoluções) de cada vendedor no período, pelo momento da configuração. */
+/**
+ * Vendas (itens e devoluções) de cada vendedor no período. A data que conta (pagamento ou
+ * fechamento do pedido) é a da regra de comissão do vendedor; sem regra, o pagamento.
+ */
 function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inicio: string; fim: string }, soDoVendedor?: string): Map<string, VendasDoVendedor> {
+  const momentos = new Map<string, MomentoComissao>()
+  const momentoDo = (vendedor: string): MomentoComissao => {
+    if (!momentos.has(vendedor)) momentos.set(vendedor, regraEfetiva(config, vendedor, escolhaComissaoDoCargo(banco, vendedor))?.momento ?? 'pago')
+    return momentos.get(vendedor)!
+  }
   const produtos = colecao(banco, 'produtos')
   // Cliente marcado "Calcula comissão sobre este cliente? Não": a venda conta, mas não paga comissão.
   const clientesSemComissao = new Set(colecao(banco, 'clientes').filter((c) => c.calculaComissao === false).map((c) => String(c.id)))
@@ -707,11 +717,11 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const ped of pedidos) {
     if (ped.status === 'cancelado') continue
-    const pago = ped.pagamento as { recebidoEm?: string } | undefined
-    const dataBase = config.momento === 'pago' ? (pago ? String(pago.recebidoEm ?? ped.data).slice(0, 10) : '') : String(ped.data ?? '')
-    if (!dentro(dataBase, p)) continue
     const vendedor = vendedorDoPedido(banco, ped)
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
+    const pago = ped.pagamento as { recebidoEm?: string } | undefined
+    const dataBase = momentoDo(vendedor) === 'pago' ? (pago ? String(pago.recebidoEm ?? ped.data).slice(0, 10) : '') : String(ped.data ?? '')
+    if (!dentro(dataBase, p)) continue
     const a = acumulado(vendedor)
     const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
     let valorPedido = 0
@@ -753,7 +763,6 @@ export function comissaoDoFuncionario(
   competencia: string
 ): { regra: RegraComissaoNomeada; base: number; comissao: number } | null {
   const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
-  if (!config.ativo) return null
   const [a, m] = competencia.split('-').map(Number)
   const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate()
   const p = { inicio: `${competencia}-01`, fim: `${competencia}-${String(ultimo).padStart(2, '0')}` }
@@ -783,10 +792,10 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       devolucoes: arred(a.devolucoes),
       baseRegra: calculo.baseRegra,
       baseEspecial: calculo.baseEspecial,
-      comissao: config.ativo ? calculo.comissao : 0,
+      comissao: calculo.comissao,
       baseSemComissao: calculo.baseSemComissao,
       regra: calculo.regra
-        ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)}${escolha ? ' (regra de salário do cargo)' : ''}`
+        ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)} · conta ${calculo.regra.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}${escolha ? ' (regra de salário do cargo)' : ''}`
         : textoSemRegra(escolha),
       pedidos: a.pedidos.sort((x, y) => x.data.localeCompare(y.data)),
     }
@@ -795,7 +804,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
   return {
     corpo: {
       periodo: p,
-      config: { ativo: config.ativo, momento: config.momento, descontarDevolucoes: config.descontarDevolucoes, regras: config.regras.length },
+      config: { regras: config.regras.length },
       vendedores,
       totais: {
         vendas: arred(vendedores.reduce((s, v) => s + v.vendas, 0)),

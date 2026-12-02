@@ -32,22 +32,29 @@ export type RegraComissaoNomeada = RegraComissaoVenda & {
   vendedorIds: string[]
   /** Produtos que pagam um percentual próprio em vez do da regra. */
   produtosEspeciais: ProdutoComissaoEspecial[]
+  /** 'pago': a venda conta quando o cliente paga; 'fechado': quando o pedido é fechado. */
+  momento: MomentoComissao
+  /** Aparece para quem confere a comissão. */
+  observacoes: string
 }
+
+export type MomentoComissao = 'pago' | 'fechado'
 
 /** Formato antigo (uma regra geral + exceções por vendedor): só lido para converter. */
 type ExcecaoVendedorAntiga = RegraComissaoVenda & { vendedorId: string }
 
+/**
+ * A comissão é sempre paga e as devoluções do período sempre descontadas (não há mais opção).
+ * "Quando a venda conta" e observações ficam em cada regra.
+ */
 export type ConfigComissaoVendas = {
-  ativo: boolean
-  /** 'pago': só entra pedido pago pelo cliente; 'fechado': entra quando o pedido é fechado. */
-  momento: 'pago' | 'fechado'
   regras: RegraComissaoNomeada[]
-  /** Desconta da base o valor das devoluções do período. */
-  descontarDevolucoes: boolean
-  observacoes: string
   atualizadoEm?: string
   atualizadoPor?: string
 }
+
+/** Campos antigos (configuração única), só lidos para converter. */
+type ConfigAntiga = { momento?: string; observacoes?: string; regraGeral?: RegraComissaoVenda; excecoes?: ExcecaoVendedorAntiga[] }
 
 export const REGRA_GERAL_PADRAO: RegraComissaoNomeada = {
   id: 'geral',
@@ -57,20 +64,21 @@ export const REGRA_GERAL_PADRAO: RegraComissaoNomeada = {
   tipo: 'percentual',
   percentual: 2,
   faixas: [],
-}
-
-export const CONFIG_COMISSAO_PADRAO: ConfigComissaoVendas = {
-  ativo: true,
   momento: 'pago',
-  regras: [REGRA_GERAL_PADRAO],
-  descontarDevolucoes: true,
   observacoes: '',
 }
 
-function regraLimpa(r: Partial<RegraComissaoNomeada>, i: number): RegraComissaoNomeada {
+export const CONFIG_COMISSAO_PADRAO: ConfigComissaoVendas = {
+  regras: [REGRA_GERAL_PADRAO],
+}
+
+function regraLimpa(r: Partial<RegraComissaoNomeada>, i: number, antiga: ConfigAntiga = {}): RegraComissaoNomeada {
+  const momento = r.momento ?? antiga.momento
   return {
     id: String(r.id || `regra-${i + 1}`),
     nome: String(r.nome ?? '').slice(0, 80),
+    momento: momento === 'fechado' ? 'fechado' : 'pago',
+    observacoes: String(r.observacoes ?? antiga.observacoes ?? '').slice(0, 500),
     vendedorIds: Array.isArray(r.vendedorIds) ? r.vendedorIds.map(String) : [],
     produtosEspeciais: Array.isArray(r.produtosEspeciais)
       ? r.produtosEspeciais.filter((p) => p && p.produtoId).map((p) => ({ produtoId: String(p.produtoId), percentual: Number(p.percentual) || 0 }))
@@ -83,26 +91,24 @@ function regraLimpa(r: Partial<RegraComissaoNomeada>, i: number): RegraComissaoN
 
 /** Completa a configuração salva e converte o formato antigo (regra geral + exceções). */
 export function completarConfigComissao(
-  parcial: (Partial<ConfigComissaoVendas> & { regraGeral?: RegraComissaoVenda; excecoes?: ExcecaoVendedorAntiga[] }) | null | undefined
+  parcial: (Partial<Omit<ConfigComissaoVendas, 'regras'>> & { regras?: Partial<RegraComissaoNomeada>[] } & ConfigAntiga) | null | undefined
 ): ConfigComissaoVendas {
   const p = parcial ?? {}
+  // Configuração antiga: "quando a venda conta" e observações eram gerais → vão para cada regra.
+  const antiga: ConfigAntiga = { momento: p.momento, observacoes: p.observacoes }
   let regras: RegraComissaoNomeada[]
   if (Array.isArray(p.regras)) {
-    regras = p.regras.map(regraLimpa)
+    regras = p.regras.map((r, i) => regraLimpa(r, i, antiga))
   } else if (p.regraGeral || p.excecoes) {
     regras = [
-      { ...REGRA_GERAL_PADRAO, ...(p.regraGeral ?? {}), id: 'geral', nome: 'Regra geral', vendedorIds: [], produtosEspeciais: [] },
-      ...(p.excecoes ?? []).map((e, i) => ({ ...regraLimpa(e, i), id: `vendedor-${e.vendedorId || i}`, nome: 'Regra do vendedor', vendedorIds: e.vendedorId ? [e.vendedorId] : [] })),
+      regraLimpa({ ...REGRA_GERAL_PADRAO, ...(p.regraGeral ?? {}), id: 'geral', nome: 'Regra geral', vendedorIds: [], produtosEspeciais: [], momento: undefined, observacoes: undefined }, 0, antiga),
+      ...(p.excecoes ?? []).map((e, i) => ({ ...regraLimpa(e, i, antiga), id: `vendedor-${e.vendedorId || i}`, nome: 'Regra do vendedor', vendedorIds: e.vendedorId ? [e.vendedorId] : [] })),
     ]
   } else {
-    regras = [REGRA_GERAL_PADRAO]
+    regras = [regraLimpa(REGRA_GERAL_PADRAO, 0, antiga)]
   }
   return {
-    ativo: p.ativo ?? CONFIG_COMISSAO_PADRAO.ativo,
-    momento: p.momento === 'fechado' ? 'fechado' : 'pago',
     regras,
-    descontarDevolucoes: p.descontarDevolucoes ?? CONFIG_COMISSAO_PADRAO.descontarDevolucoes,
-    observacoes: p.observacoes ?? '',
     ...(p.atualizadoEm ? { atualizadoEm: p.atualizadoEm, atualizadoPor: p.atualizadoPor } : {}),
   }
 }
@@ -253,7 +259,8 @@ export function calcularComissaoVendedor(
   }
   const baseEspecial = [...especiais.values()].reduce((s, v) => s + v, 0)
   const total = baseRegra + baseEspecial
-  const fator = c.descontarDevolucoes && total ? Math.max(0, total - devolucoes) / total : 1
+  // Devoluções do período sempre descontadas.
+  const fator = total ? Math.max(0, total - devolucoes) / total : 1
   const comissaoRegra = regra ? comissaoPelaRegra(regra, baseRegra * fator) : 0
   const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * fator * pct) / 100, 0)
   return {
