@@ -18,6 +18,7 @@ import { Modal } from '@/components/ui/modal'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, LinhaVazia, LinhasCarregando, Th, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { EditorTrajetoVt } from '@/components/pessoas/editor-trajeto-vt'
+import { ImportarLinhasDf } from '@/components/pessoas/importar-linhas-df'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda, formatarValor, interpretarValor } from '@/lib/rh/folha'
 import {
@@ -168,7 +169,12 @@ function Conteudo() {
           </div>
         )}
 
-        {aba === 'linhas' && dados && <AbaLinhas linhas={dados.linhas} aoAbrir={setLinhaAberta} />}
+        {aba === 'linhas' && dados && (
+          <div className="space-y-4">
+            <ImportarLinhasDf config={dados.config} aoMudar={(texto) => void depoisDeSalvar(texto)} />
+            <AbaLinhas linhas={dados.linhas} aoAbrir={setLinhaAberta} />
+          </div>
+        )}
       </CardPadrao>
 
       {aberto && dados && (

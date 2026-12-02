@@ -4,7 +4,14 @@
  *
  *   GET|PUT /configuracoes-rh            → salário mínimo, tabela do INSS
  *   GET      /configuracoes-rh/salario-minimo-oficial → valor publicado pelo Banco Central
- *   GET|PUT /feriados/:ano               → calendário de feriados (trabalha/folga e feriados locais)
+ *   GET|POST|PUT|DELETE /linhas-transporte[/:id]  → linhas e tarifas do vale-transporte
+ *   GET      /vale-transporte                → trajetos, linhas e configuração do VT
+ *   PUT      /vale-transporte/config         → teto por dia e local da empresa
+ *   POST     /vale-transporte/linhas-df      → { raio } linhas do DF no Ponto perto da empresa
+ *   POST     /vale-transporte/importar-linhas-df → { linhas } importa as escolhidas
+ *   PUT      /vale-transporte/:id/declaracao → RH registra a declaração do funcionário
+ *   POST     /vale-transporte/:id/aprovar    → RH aprova o trajeto (motivo se ajustou)
+ *   GET|PUT /feriados/:ano              → calendário de feriados (trabalha/folga e feriados locais)
  *   GET      /meu-ponto                  → marcações de hoje (o ponto é registrado só no terminal de ponto)
  *   POST    /registros-ponto/ajustar     → gestor inclui/desconsidera marcações ou abona, com motivo
  *   POST    /admissoes/:id/concluir      → valida e cria o funcionário
@@ -42,6 +49,7 @@ import {
   type TipoConducao,
   type ValeTransporteFuncionario,
 } from '@/lib/rh/vale-transporte'
+import { linhasProximas, nomeParaCadastro, urlPercursosNaCaixa, type LinhaDf } from '@/lib/rh/linhas-df'
 import { datasDeFolga, feriadosDoAno, validarFeriadoLocal, type CalendarioAno, type DecisaoFeriado } from '@/lib/rh/feriados'
 import {
   TIPOS_ABONO,
@@ -96,7 +104,31 @@ export function linhasTransporte(banco: Banco): LinhaTransporte[] {
 
 function configVt(banco: Banco): ConfigValeTransporte {
   const c = banco.configValeTransporte as Partial<ConfigValeTransporte> | undefined
-  return { tetoDia: c?.tetoDia ?? null }
+  return { tetoDia: c?.tetoDia ?? null, localEmpresa: c?.localEmpresa ?? null }
+}
+
+/** Local para buscar as linhas: o do VT, senão o ponto de saída do frete. */
+function localDaEmpresa(banco: Banco): { latitude: number; longitude: number; descricao: string; origem: 'vale-transporte' | 'frete' } | null {
+  const vt = configVt(banco).localEmpresa
+  if (vt) return { ...vt, origem: 'vale-transporte' }
+  const frete = (banco.configFrete as { origem?: { latitude?: number; longitude?: number; descricao?: string } | null } | undefined)?.origem
+  if (frete && Number.isFinite(frete.latitude) && Number.isFinite(frete.longitude)) {
+    return { latitude: Number(frete.latitude), longitude: Number(frete.longitude), descricao: String(frete.descricao ?? 'Ponto de saída do frete'), origem: 'frete' }
+  }
+  return null
+}
+
+/** Linhas do DF no Ponto (Semob) que passam a até `raioM` do local da empresa. */
+async function buscarLinhasDf(local: { latitude: number; longitude: number }, raioM: number): Promise<LinhaDf[] | null> {
+  try {
+    const resposta = await fetch(urlPercursosNaCaixa(local, raioM), { signal: AbortSignal.timeout(45000), cache: 'no-store' })
+    if (!resposta.ok) return null
+    const dados = (await resposta.json()) as { features?: unknown[] }
+    if (!Array.isArray(dados.features)) return null
+    return linhasProximas(dados.features as Parameters<typeof linhasProximas>[0], local, raioM)
+  } catch {
+    return null
+  }
 }
 
 /** Nomes de quem tem a linha no trajeto (declarado ou aprovado), inclusive em admissões abertas. */
@@ -239,14 +271,71 @@ export async function tratarPessoas(
       return { corpo: { linhas, config: configVt(banco), funcionarios } }
     }
     if (id === 'config' && (metodo === 'PUT' || metodo === 'PATCH')) {
-      const teto = corpo.tetoDia === null || corpo.tetoDia === '' || corpo.tetoDia === undefined ? null : Math.round(Number(corpo.tetoDia) * 100) / 100
-      const config: ConfigValeTransporte = { tetoDia: teto }
+      const atual = configVt(await lerBanco())
+      // Cada campo só muda se vier no corpo (o teto e o local são salvos em lugares diferentes da tela).
+      const teto =
+        !('tetoDia' in corpo) ? atual.tetoDia : corpo.tetoDia === null || corpo.tetoDia === '' ? null : Math.round(Number(corpo.tetoDia) * 100) / 100
+      const l = corpo.localEmpresa as { latitude?: unknown; longitude?: unknown; descricao?: unknown } | null | undefined
+      const localEmpresa = !('localEmpresa' in corpo)
+        ? atual.localEmpresa ?? null
+        : l
+          ? { latitude: Number(l.latitude), longitude: Number(l.longitude), descricao: String(l.descricao ?? 'Local da empresa').slice(0, 120) }
+          : null
+      const config: ConfigValeTransporte = { tetoDia: teto, localEmpresa }
       const erro = validarConfigVt(config)
       if (erro) return falha(erro)
       await alterarBanco((b) => {
         b.configValeTransporte = config
       })
       return { corpo: { config } }
+    }
+    // Linhas do DF no Ponto que passam perto da empresa (só consulta; importar é outra rota).
+    // POST porque o raio vem no corpo ({ raio }).
+    if (id === 'linhas-df' && metodo === 'POST') {
+      const banco = await lerBanco()
+      const local = localDaEmpresa(banco)
+      if (!local) {
+        return falha('Informe o local da empresa (coordenadas do Google Maps) ou marque o ponto de saída do frete em Configurações › Logística › Frete.')
+      }
+      const raio = Math.min(2000, Math.max(100, Math.round(Number(corpo.raio ?? 500)) || 500))
+      const linhas = await buscarLinhasDf(local, raio)
+      if (!linhas) return falha('O DF no Ponto (Semob) não respondeu agora. Tente de novo em alguns minutos ou cadastre as linhas à mão.', 502)
+      const jaCadastradas = linhasTransporte(banco)
+        .map((l) => l.codigoDf)
+        .filter((c): c is string => !!c)
+      return { corpo: { local, raio, linhas, jaCadastradas } }
+    }
+    // Importa as linhas escolhidas (as já importadas, pelo número, ficam como estão).
+    if (id === 'importar-linhas-df' && metodo === 'POST') {
+      const pedidas = Array.isArray(corpo.linhas) ? (corpo.linhas as Record<string, unknown>[]).slice(0, 500) : []
+      if (!pedidas.length) return falha('Escolha pelo menos uma linha para importar.')
+      const novas: LinhaTransporte[] = []
+      for (const p of pedidas) {
+        const numero = String(p.numero ?? '').trim().slice(0, 20)
+        const linha: LinhaTransporte = {
+          id: novoId(),
+          nome: nomeParaCadastro({ numero, nome: String(p.nome ?? '').trim() }),
+          tipo: 'onibus',
+          tarifa: Math.round(Number(p.tarifa) * 100) / 100,
+          ativa: true,
+          codigoDf: numero,
+        }
+        const erro = !numero ? 'Linha sem número.' : validarLinha(linha)
+        if (erro) return falha(`Linha ${numero || '?'}: ${erro}`)
+        novas.push(linha)
+      }
+      let importadas = 0
+      await alterarBanco((b) => {
+        const lista = colecao(b, 'linhasTransporte')
+        const existentes = new Set(lista.map((l) => String(l.codigoDf ?? '')).filter(Boolean))
+        for (const l of novas) {
+          if (existentes.has(String(l.codigoDf))) continue
+          lista.push(l as unknown as Registro)
+          existentes.add(String(l.codigoDf))
+          importadas++
+        }
+      })
+      return { corpo: { importadas, ignoradas: novas.length - importadas } }
     }
     // RH registra o que o funcionário declarou (usa ou não; trajeto). O aprovado continua valendo até nova aprovação.
     if (id && acao === 'declaracao' && (metodo === 'PUT' || metodo === 'POST')) {

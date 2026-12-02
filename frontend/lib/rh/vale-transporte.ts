@@ -28,6 +28,8 @@ export type LinhaTransporte = {
   tarifa: number
   /** Inativa: não aparece para escolher, mas trajetos antigos continuam com ela. */
   ativa: boolean
+  /** Número da linha no DF no Ponto, quando foi importada de lá (evita importar duas vezes). */
+  codigoDf?: string | null
 }
 
 /** Uma condução do trajeto: a linha e quantas vezes por dia (ida + volta = 2). */
@@ -51,6 +53,11 @@ export type ValeTransporteFuncionario = {
 export type ConfigValeTransporte = {
   /** Custo máximo por dia antes de avisar o RH (null = sem teto). */
   tetoDia: number | null
+  /**
+   * Local da empresa para buscar as linhas que passam perto. null = usa o ponto de saída do
+   * frete (Configurações › Logística › Frete).
+   */
+  localEmpresa?: { latitude: number; longitude: number; descricao: string } | null
 }
 
 export type SituacaoVT = 'nao_usa' | 'sem_trajeto' | 'aguardando' | 'aprovado'
@@ -151,6 +158,10 @@ export function validarLinha(l: Pick<LinhaTransporte, 'nome' | 'tipo' | 'tarifa'
 
 export function validarConfigVt(c: ConfigValeTransporte): string {
   if (c.tetoDia != null && (!Number.isFinite(c.tetoDia) || c.tetoDia <= 0 || c.tetoDia > 500)) return 'Teto por dia entre R$ 0,01 e R$ 500,00 (ou deixe vazio).'
+  const l = c.localEmpresa
+  if (l && !(Number.isFinite(l.latitude) && Number.isFinite(l.longitude) && Math.abs(l.latitude) <= 90 && Math.abs(l.longitude) <= 180)) {
+    return 'Local da empresa inválido: cole as coordenadas do Google Maps (ex.: -15.8338, -48.0563).'
+  }
   return ''
 }
 
