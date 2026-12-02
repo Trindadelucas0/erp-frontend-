@@ -585,7 +585,7 @@ function ConteudoDaPaginaDeFuncionarios() {
               name="jornadaId"
               valor={form.jornadaId}
               aoMudar={(v) => set('jornadaId', v)}
-              opcoes={jornadas.map((j) => ({ valor: j.id, rotulo: j.setor ? `${j.nome} (${j.setor})` : j.nome }))}
+              opcoes={jornadas.map((j) => ({ valor: j.id, rotulo: j.nome }))}
               placeholder={jornadas.length ? 'Selecione a jornada...' : 'Nenhuma jornada cadastrada'}
               dica={(() => {
                 const j = jornadas.find((x) => x.id === form.jornadaId)

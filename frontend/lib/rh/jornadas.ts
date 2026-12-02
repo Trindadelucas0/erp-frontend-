@@ -30,7 +30,8 @@ export type PeriodoJornada = {
 export type Jornada = {
   id: string
   nome: string
-  setor: string
+  /** Campo antigo, não usado mais (jornadas cadastradas antes podem ter). */
+  setor?: string
   dias: DiaSemana[]
   periodos: PeriodoJornada[]
   /** Minutos de tolerância para atraso/saída antecipada (CLT: até 10 min/dia). */
@@ -40,7 +41,6 @@ export type Jornada = {
 
 export const JORNADA_VAZIA: Omit<Jornada, 'id'> = {
   nome: '',
-  setor: '',
   dias: ['seg', 'ter', 'qua', 'qui', 'sex'],
   periodos: [
     { tipo: 'trabalho', nome: 'Manhã', inicio: '08:00', fim: '12:00' },
@@ -90,6 +90,29 @@ export function minutosTrabalhoPorDia(j: Pick<Jornada, 'periodos'>): number {
 
 export function minutosPorSemana(j: Pick<Jornada, 'periodos' | 'dias'>): number {
   return minutosTrabalhoPorDia(j) * j.dias.length
+}
+
+/** Limite semanal da CLT (CF art. 7º, XIII): 44h. */
+export const LIMITE_SEMANAL_MINUTOS = 44 * 60
+
+/**
+ * Calculadora de horas da escala (atualiza conforme os dias e horários preenchidos).
+ * Mês: horas da semana × 5 (o "divisor da hora", usado no valor da hora extra; 44h → 220).
+ */
+export function calcularHorasJornada(j: Pick<Jornada, 'periodos' | 'dias'>) {
+  const trabalhoDia = minutosTrabalhoPorDia(j)
+  const intervaloDia = j.periodos.filter((p) => p.tipo === 'intervalo').reduce((s, p) => s + duracaoPeriodo(p.inicio, p.fim), 0)
+  const semana = trabalhoDia * j.dias.length
+  return {
+    trabalhoDia,
+    intervaloDia,
+    dias: j.dias.length,
+    semana,
+    mes: semana * 5,
+    divisorHora: Math.round((semana / 60) * 5),
+    /** Positivo: quanto ainda cabe até 44h. Negativo: quanto passa. */
+    folgaSemana: LIMITE_SEMANAL_MINUTOS - semana,
+  }
 }
 
 export function diaDaSemana(dataIso: string): DiaSemana {

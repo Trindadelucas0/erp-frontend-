@@ -5,6 +5,7 @@
  * Ex.: Logística — 08:00–12:00, almoço 12:00–13:00, 13:00–17:00, seg a sex.
  */
 import { FormEvent, useMemo, useState } from 'react'
+import { Calculator, Trash2 } from 'lucide-react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { BadgeStatus } from '@/components/ui/badge-status'
@@ -28,6 +29,7 @@ import {
   DIAS_SEMANA,
   JORNADA_VAZIA,
   avisosJornada,
+  calcularHorasJornada,
   duracaoPeriodo,
   formatarMinutos,
   minutosPorSemana,
@@ -41,6 +43,43 @@ import type { Funcionario } from '@/lib/funcionarios'
 
 type FormJornada = Omit<Jornada, 'id'>
 const ID_FORM = 'form-jornada'
+
+/** Calculadora de horas: recalcula a cada mudança nos dias e horários. */
+function CalculadoraHoras({ form }: { form: FormJornada }) {
+  const c = calcularHorasJornada(form)
+  const passou = c.folgaSemana < 0
+  const itens = [
+    { rotulo: 'Por dia', valor: formatarMinutos(c.trabalhoDia), detalhe: c.intervaloDia ? `+ ${formatarMinutos(c.intervaloDia)} de intervalo` : 'sem intervalo' },
+    { rotulo: 'Dias por semana', valor: String(c.dias), detalhe: resumoDias(form.dias) },
+    { rotulo: 'Por semana', valor: formatarMinutos(c.semana), detalhe: passou ? `${formatarMinutos(-c.folgaSemana)} acima de 44h` : `${formatarMinutos(c.folgaSemana)} abaixo de 44h` },
+    { rotulo: 'Por mês', valor: formatarMinutos(c.mes), detalhe: `divisor da hora: ${c.divisorHora}` },
+  ]
+  return (
+    <section aria-labelledby="titulo-calculadora-horas" className="space-y-2 rounded-md border border-border p-3">
+      <h3 id="titulo-calculadora-horas" className="flex items-center gap-1.5 text-sm font-semibold">
+        <Calculator className="size-4" aria-hidden="true" />
+        Calculadora de horas
+      </h3>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {itens.map((i) => (
+          <div
+            key={i.rotulo}
+            className={cn('rounded-md bg-muted/50 p-2', i.rotulo === 'Por semana' && passou && 'bg-destructive/10')}
+          >
+            <dt className="text-xs text-muted-foreground">{i.rotulo}</dt>
+            <dd className={cn('text-lg font-semibold tabular-nums', i.rotulo === 'Por semana' && passou && 'text-destructive')}>{i.valor}</dd>
+            <dd className={cn('text-xs text-muted-foreground', i.rotulo === 'Por semana' && passou && 'font-medium text-destructive')}>{i.detalhe}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={cn('text-xs', passou ? 'font-medium text-destructive' : 'text-muted-foreground')} role="status">
+        {passou
+          ? 'Passa do limite de 44h por semana da CLT: ajuste os horários ou os dias.'
+          : 'Dentro do limite de 44h por semana da CLT. O mês usa semana × 5 (o divisor da hora, usado no valor da hora extra).'}
+      </p>
+    </section>
+  )
+}
 
 function ConteudoJornadas() {
   const jornadas = useColecao<Jornada>('/jornadas', 'jornadas')
@@ -64,7 +103,7 @@ function ConteudoJornadas() {
     setIdEdicao(j?.id ?? null)
     setForm(
       j
-        ? { nome: j.nome, setor: j.setor ?? '', dias: [...j.dias], periodos: j.periodos.map((p) => ({ ...p })), toleranciaMinutos: j.toleranciaMinutos ?? 10 }
+        ? { nome: j.nome, dias: [...j.dias], periodos: j.periodos.map((p) => ({ ...p })), toleranciaMinutos: j.toleranciaMinutos ?? 10 }
         : { ...JORNADA_VAZIA, periodos: JORNADA_VAZIA.periodos.map((p) => ({ ...p })), dias: [...JORNADA_VAZIA.dias] }
     )
     setTentou(false)
@@ -101,7 +140,8 @@ function ConteudoJornadas() {
     setSalvando(true)
     setErroSalvar('')
     try {
-      const corpo = { ...form, nome: form.nome.trim(), setor: form.setor.trim() }
+      // setor: '' limpa o campo antigo das jornadas que já tinham.
+      const corpo = { ...form, nome: form.nome.trim(), setor: '' }
       if (idEdicao) await clienteHttp.put(`/jornadas/${idEdicao}`, corpo)
       else await clienteHttp.post('/jornadas', corpo)
       setModalAberto(false)
@@ -163,7 +203,7 @@ function ConteudoJornadas() {
       >
         <form id={ID_FORM} onSubmit={salvar} noValidate className="space-y-5">
           {erroSalvar && <Aviso tipo="erro">{erroSalvar}</Aviso>}
-          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_10rem]">
+          <div className="grid gap-3 sm:grid-cols-[1fr_10rem] sm:items-end">
             <InputPadrao
               rotulo="Nome da jornada"
               name="nome"
@@ -172,13 +212,6 @@ function ConteudoJornadas() {
               value={form.nome}
               onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))}
               mensagemDeErro={tentou ? erros.nome : undefined}
-            />
-            <InputPadrao
-              rotulo="Setor"
-              name="setor"
-              placeholder="Ex.: Expedição"
-              value={form.setor}
-              onChange={(e) => setForm((f) => ({ ...f, setor: e.target.value }))}
             />
             <InputPadrao
               rotulo="Tolerância (min)"
@@ -229,7 +262,16 @@ function ConteudoJornadas() {
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Horários do dia</legend>
             <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full min-w-[560px] text-sm">
+              {/* Colunas de largura fixa: as caixas ficam alinhadas e cabem na janela. */}
+              <table className="w-full min-w-[600px] table-fixed text-sm">
+                <colgroup>
+                  <col className="w-[8.5rem]" />
+                  <col />
+                  <col className="w-[7.5rem]" />
+                  <col className="w-[7.5rem]" />
+                  <col className="w-[6.5rem]" />
+                  <col className="w-12" />
+                </colgroup>
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
                     <Th>Tipo</Th>
@@ -237,7 +279,9 @@ function ConteudoJornadas() {
                     <Th>Início</Th>
                     <Th>Fim</Th>
                     <Th>Duração</Th>
-                    <Th className="sr-only">Ações</Th>
+                    <Th>
+                      <span className="sr-only">Remover</span>
+                    </Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -245,36 +289,39 @@ function ConteudoJornadas() {
                     <tr key={i} className="border-b border-border last:border-0">
                       <td className="px-2 py-1.5">
                         <label className="sr-only" htmlFor={`periodo-${i}-tipo`}>Tipo do período {i + 1}</label>
-                        <select id={`periodo-${i}-tipo`} name={`periodo-${i}-tipo`} value={p.tipo} onChange={(e) => alterarPeriodo(i, 'tipo', e.target.value)} className={cn(classesCampo, 'w-32')}>
+                        <select id={`periodo-${i}-tipo`} name={`periodo-${i}-tipo`} value={p.tipo} onChange={(e) => alterarPeriodo(i, 'tipo', e.target.value)} className={cn(classesCampo, 'w-full')}>
                           <option value="trabalho">Trabalho</option>
                           <option value="intervalo">Intervalo</option>
                         </select>
                       </td>
                       <td className="px-2 py-1.5">
                         <label className="sr-only" htmlFor={`periodo-${i}-nome`}>Nome do período {i + 1}</label>
-                        <input id={`periodo-${i}-nome`} name={`periodo-${i}-nome`} value={p.nome} onChange={(e) => alterarPeriodo(i, 'nome', e.target.value)} placeholder="Ex.: Almoço" className={cn(classesCampo, 'min-w-28')} />
+                        <input id={`periodo-${i}-nome`} name={`periodo-${i}-nome`} value={p.nome} onChange={(e) => alterarPeriodo(i, 'nome', e.target.value)} placeholder="Ex.: Almoço" className={cn(classesCampo, 'w-full')} />
                       </td>
                       <td className="px-2 py-1.5">
                         <label className="sr-only" htmlFor={`periodo-${i}-inicio`}>Início do período {i + 1}</label>
-                        <input id={`periodo-${i}-inicio`} name={`periodo-${i}-inicio`} type="time" value={p.inicio} onChange={(e) => alterarPeriodo(i, 'inicio', e.target.value)} className={cn(classesCampo, 'w-32')} />
+                        <input id={`periodo-${i}-inicio`} name={`periodo-${i}-inicio`} type="time" value={p.inicio} onChange={(e) => alterarPeriodo(i, 'inicio', e.target.value)} className={cn(classesCampo, 'w-full')} />
                       </td>
                       <td className="px-2 py-1.5">
                         <label className="sr-only" htmlFor={`periodo-${i}-fim`}>Fim do período {i + 1}</label>
-                        <input id={`periodo-${i}-fim`} name={`periodo-${i}-fim`} type="time" value={p.fim} onChange={(e) => alterarPeriodo(i, 'fim', e.target.value)} className={cn(classesCampo, 'w-32')} />
+                        <input id={`periodo-${i}-fim`} name={`periodo-${i}-fim`} type="time" value={p.fim} onChange={(e) => alterarPeriodo(i, 'fim', e.target.value)} className={cn(classesCampo, 'w-full')} />
                       </td>
-                      <td className={cn('px-2 py-1.5 whitespace-nowrap', p.tipo === 'intervalo' && 'text-muted-foreground')}>
+                      <td className={cn('px-2 py-1.5 leading-tight', p.tipo === 'intervalo' && 'text-muted-foreground')}>
                         {formatarMinutos(duracaoPeriodo(p.inicio, p.fim))}
-                        {p.tipo === 'intervalo' && ' (não conta)'}
+                        {p.tipo === 'intervalo' && <span className="block text-xs">não conta</span>}
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td className="px-1 py-1.5 text-center">
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          aria-label={`Remover período ${i + 1}`}
+                          size="icon"
+                          name={`remover-periodo-${i}`}
+                          aria-label={`Remover o período ${p.nome || i + 1}`}
+                          title={`Remover o período ${p.nome || i + 1}`}
+                          className="text-muted-foreground hover:text-destructive"
                           onClick={() => setForm((f) => ({ ...f, periodos: f.periodos.filter((_, idx) => idx !== i) }))}
                         >
-                          Remover
+                          <Trash2 className="size-4" aria-hidden="true" />
                         </Button>
                       </td>
                     </tr>
@@ -293,11 +340,7 @@ function ConteudoJornadas() {
             {tentou && erros.periodos && <p className="text-sm text-destructive">{erros.periodos}</p>}
           </fieldset>
 
-          <Aviso>
-            <strong>{resumoDias(form.dias)}</strong> · {formatarMinutos(minutosTrabalhoPorDia(form))} por dia ·{' '}
-            {formatarMinutos(minutosPorSemana(form))} por semana · divisor da hora{' '}
-            {Math.round((minutosPorSemana(form) / 60) * 5)}
-          </Aviso>
+          <CalculadoraHoras form={form} />
           {avisosJornada(form).length > 0 && (
             <Aviso tipo="alerta">
               <ul className="list-disc pl-4">
@@ -329,7 +372,6 @@ function ConteudoJornadas() {
             <thead>
               <tr className="border-b border-border bg-muted/50">
                 <Th>Jornada</Th>
-                <Th>Setor</Th>
                 <Th>Dias</Th>
                 <Th>Horários</Th>
                 <Th>Carga</Th>
@@ -337,15 +379,14 @@ function ConteudoJornadas() {
               </tr>
             </thead>
             <tbody>
-              {jornadas.carregando && <LinhasCarregando colunas={6} />}
+              {jornadas.carregando && <LinhasCarregando colunas={5} />}
               {!jornadas.carregando && ordenadas.length === 0 && (
-                <LinhaVazia colunas={6}>Nenhuma jornada cadastrada. Clique em “+ Nova jornada”.</LinhaVazia>
+                <LinhaVazia colunas={5}>Nenhuma jornada cadastrada. Clique em “+ Nova jornada”.</LinhaVazia>
               )}
               {!jornadas.carregando &&
                 ordenadas.map((j) => (
                   <LinhaTabelaClicavel key={j.id} aoClicar={() => abrir(j)} ariaLabel={`Abrir jornada ${j.nome}`}>
                     <td className="px-2 py-2 font-medium">{j.nome}</td>
-                    <td className="px-2 py-2 text-muted-foreground">{j.setor || '—'}</td>
                     <td className="px-2 py-2">{resumoDias(j.dias)}</td>
                     <td className="px-2 py-2 text-muted-foreground">
                       {j.periodos.map((p, i) => (

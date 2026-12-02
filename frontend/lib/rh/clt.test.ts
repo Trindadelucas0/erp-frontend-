@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { JORNADA_VAZIA, avisosJornada, validarJornada } from './jornadas'
+import { JORNADA_VAZIA, avisosJornada, calcularHorasJornada, validarJornada } from './jornadas'
+
+describe('Calculadora de horas da jornada', () => {
+  it('soma o trabalho, separa o intervalo e compara com 44h', () => {
+    // Seg a Sex, 8h por dia com 1h de almoço
+    const c = calcularHorasJornada(JORNADA_VAZIA)
+    expect(c).toMatchObject({ trabalhoDia: 480, intervaloDia: 60, dias: 5, semana: 2400, mes: 12000, divisorHora: 200, folgaSemana: 240 })
+    // Seg a Sáb: 48h, passa 4h do limite
+    const sabado = calcularHorasJornada({ ...JORNADA_VAZIA, dias: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab'] })
+    expect(sabado.semana).toBe(2880)
+    expect(sabado.folgaSemana).toBe(-240)
+  })
+})
 import { apurarMes, batidasEfetivas, minutosNoturnos, planejarAjustes, proximaMarcacao, type ApuracaoMes } from './ponto'
 import { CONFIG_FOLHA_PADRAO, calcularContracheque, calcularInss, calcularIrrf, completarConfigFolha, validarConfigFolha } from './folha'
 import { avisosProgramacao, diasDeDireito, maximoAbono, periodosAquisitivos, validarProgramacao, valorEstimadoFerias } from './ferias'
