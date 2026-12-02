@@ -451,7 +451,8 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
             ))}
           </fieldset>
           <p className="text-sm">
-            Só entram os produtos marcados <strong>“Gera comissão”</strong> no cadastro de produtos (sempre).
+            Só entram os produtos marcados <strong>“Gera comissão”</strong> no cadastro de produtos (sempre). Vendas para cliente marcado{' '}
+            <strong>“Calcula comissão sobre este cliente?”: não</strong> (aprovação de clientes) também ficam de fora, com as devoluções dele.
           </p>
           <div className="flex items-start gap-2">
             <input id="descontar-devolucoes" name="descontar-devolucoes" type="checkbox" className="mt-1 size-4" checked={config.descontarDevolucoes} onChange={(e) => alterar('descontarDevolucoes', e.target.checked)} />

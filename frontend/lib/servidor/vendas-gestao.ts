@@ -697,6 +697,8 @@ export function escolhaComissaoDoCargo(banco: Banco, funcionarioId: string): str
 /** Vendas (itens e devoluções) de cada vendedor no período, pelo momento da configuração. */
 function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inicio: string; fim: string }, soDoVendedor?: string): Map<string, VendasDoVendedor> {
   const produtos = colecao(banco, 'produtos')
+  // Cliente marcado "Calcula comissão sobre este cliente? Não": a venda conta, mas não paga comissão.
+  const clientesSemComissao = new Set(colecao(banco, 'clientes').filter((c) => c.calculaComissao === false).map((c) => String(c.id)))
   const porVendedor = new Map<string, VendasDoVendedor>()
   const acumulado = (v: string) => {
     if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: 0 })
@@ -711,13 +713,14 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     const vendedor = vendedorDoPedido(banco, ped)
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     const a = acumulado(vendedor)
+    const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
     let valorPedido = 0
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
       const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
       const valor = num(item.total)
       valorPedido += valor
-      // Produto sem "Gera comissão" nunca gera comissão (nem se estiver numa regra).
-      a.itens.push({ valor, geraComissao: !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
+      // Produto sem "Gera comissão" ou cliente sem comissão: nunca gera comissão (nem se estiver numa regra).
+      a.itens.push({ valor, geraComissao: clientePaga && !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
     }
     a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
   }
@@ -726,6 +729,8 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     const ped = pedidos.find((x) => x.id === d.pedidoId)
     const vendedor = ped ? vendedorDoPedido(banco, ped) : ''
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
+    // Devolução de cliente sem comissão não mexe na comissão (a venda dele também não entrou).
+    if (clientesSemComissao.has(String(ped?.clienteId ?? ''))) continue
     acumulado(vendedor).devolucoes += num(d.total ?? d.valorTotal)
   }
   return porVendedor

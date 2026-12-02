@@ -23,7 +23,7 @@ type Vendedor = {
   /** Vendido em produtos com percentual próprio na regra. */
   baseEspecial: number
   comissao: number
-  /** Vendido em produtos sem "Gera comissão" (não entra em regra nenhuma). */
+  /** Vendido em produtos sem "Gera comissão" ou para clientes sem comissão (não entra em regra nenhuma). */
   baseSemComissao?: number
   regra: string
   pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]
@@ -66,7 +66,7 @@ function Conteudo() {
         {dados && (
           <p className="mt-3 text-xs text-muted-foreground">
             Regra: venda conta {dados.config.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}
-            {' · só produtos marcados “Gera comissão”'}
+            {' · só produtos marcados “Gera comissão” e clientes que calculam comissão'}
             {` · ${dados.config.regras} regra${dados.config.regras === 1 ? '' : 's'}`}
             {dados.config.descontarDevolucoes ? ' · devoluções descontadas' : ''}. Para mudar: Pessoas › Salários › aba “Comissão de vendas”.
           </p>

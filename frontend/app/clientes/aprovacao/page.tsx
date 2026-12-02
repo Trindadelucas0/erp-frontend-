@@ -87,7 +87,8 @@ const FORM_APROVACAO_VAZIO: FormAprovacao = {
   limiteCredito: '0',
   condicaoPagamento: '',
   vendedorId: '',
-  calculaComissao: false,
+  // Padrão: paga comissão. Desmarcar tira as vendas deste cliente da comissão dos vendedores.
+  calculaComissao: true,
   motivoReprovacao: '',
 }
 
@@ -573,17 +574,26 @@ function ConteudoAprovacao() {
                     Se definido, somente este vendedor poderá vender ou calcular comissão (módulo Vendas).
                   </p>
 
-                  <label className="flex cursor-pointer items-center gap-2">
+                  <div className="flex items-start gap-2">
                     <input
+                      id="calcula-comissao"
+                      name="calculaComissao"
                       type="checkbox"
                       checked={form.calculaComissao}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, calculaComissao: e.target.checked }))
                       }
-                      className="h-4 w-4 rounded border-input accent-primary"
+                      className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
                     />
-                    <span className="text-sm font-medium">Calcula comissão sobre este cliente?</span>
-                  </label>
+                    <label htmlFor="calcula-comissao" className="cursor-pointer text-sm">
+                      <span className="font-medium">Calcula comissão sobre este cliente?</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {form.calculaComissao
+                          ? 'Sim: as vendas para este cliente pagam comissão pelas regras de Pessoas › Salários.'
+                          : 'Não: as vendas para este cliente não pagam comissão a nenhum vendedor.'}
+                      </span>
+                    </label>
+                  </div>
                 </>
               )}
             </form>
