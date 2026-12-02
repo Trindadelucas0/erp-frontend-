@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * Botão "Aprovações pendentes" na barra lateral (junto do "Meu ponto hoje"), só para o
- * Administrador. Mostra quantos contratados aguardam a liberação do acesso.
+ * "Aprovações pendentes" na barra superior, só para o Administrador.
+ * Mostra quantos contratados aguardam a liberação do acesso.
  */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -14,8 +14,7 @@ import { cn } from '@/lib/utils'
 /** Disparado pela tela Aprovações pendentes quando uma decisão é registrada. */
 export const EVENTO_APROVACOES = 'erp:aprovacoes-atualizadas'
 
-/** aoNavegar: fecha o menu no celular ao abrir a tela (como os outros itens do menu). */
-export function BotaoAprovacoesPendentes({ aoNavegar }: { aoNavegar?: () => void }) {
+export function BotaoAprovacoesPendentes() {
   const caminho = usePathname()
   const [total, setTotal] = useState<number | null>(null)
 
@@ -35,22 +34,22 @@ export function BotaoAprovacoesPendentes({ aoNavegar }: { aoNavegar?: () => void
   }, [caminho])
 
   const ativo = caminho === '/aprovacoes-pendentes'
+  const situacao = total === null ? '' : total === 0 ? 'nenhuma' : `${total} aguardando`
   return (
     <Link
       href="/aprovacoes-pendentes"
       aria-current={ativo ? 'page' : undefined}
-      onClick={aoNavegar}
+      aria-label={`Aprovações pendentes${situacao ? `: ${situacao}` : ''}`}
+      title="Aprovações pendentes"
       className={cn(
-        'flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs font-semibold',
+        'flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-semibold hover:bg-muted',
         total ? 'border-amber-500/60 bg-amber-500/10' : 'border-border',
         ativo && 'ring-2 ring-primary'
       )}
     >
-      <span className="flex items-center gap-1.5">
-        <UserCheck className="size-3.5" aria-hidden="true" />
-        Aprovações pendentes
-      </span>
-      <span>{total === null ? '' : total === 0 ? 'nenhuma' : `${total} aguardando`}</span>
+      <UserCheck className="size-4 shrink-0" aria-hidden="true" />
+      <span className="sm:hidden xl:inline">Aprovações:</span>
+      {total !== null && <span>{total === 0 ? <span className="sm:hidden xl:inline">nenhuma</span> : total}</span>}
     </Link>
   )
 }

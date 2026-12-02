@@ -1,4 +1,3 @@
-import { BadgeStatus } from '@/components/ui/badge-status'
 import type { PerfilDoUsuario } from '@/types/sessao'
 
 function montarIniciaisDoNome(nome: string): string {
@@ -32,27 +31,30 @@ type Props = {
   perfil: PerfilDoUsuario
 }
 
+/**
+ * Usuário logado na barra superior: iniciais, nome, cargo e e-mail.
+ * No celular aparecem só as iniciais (o texto completo fica no aria-label e no title).
+ */
 export function ResumoDoPerfil({ perfil }: Props) {
   const { usuario } = perfil
   const iniciais = montarIniciaisDoNome(usuario.name)
   const rotuloDoPapel = montarRotuloDoPapel(perfil)
+  const descricao = `${usuario.name} · ${rotuloDoPapel} · ${usuario.email}`
 
   return (
-    <div className="rounded-md border border-border bg-muted/30 p-3">
-      <div className="flex items-center gap-3">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-          {iniciais}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{usuario.name}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {usuario.email}
-          </p>
-        </div>
+    <div className="flex min-w-0 items-center gap-2" title={descricao} aria-label={`Usuário: ${descricao}`} role="group">
+      <div
+        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+        aria-hidden="true"
+      >
+        {iniciais}
       </div>
-      <BadgeStatus variante="info" className="mt-2">
-        {rotuloDoPapel}
-      </BadgeStatus>
+      <div className="hidden min-w-0 leading-tight lg:block">
+        <p className="max-w-[12rem] truncate text-xs font-medium">{usuario.name}</p>
+        <p className="max-w-[12rem] truncate text-[11px] text-muted-foreground">
+          {rotuloDoPapel} · {usuario.email}
+        </p>
+      </div>
     </div>
   )
 }

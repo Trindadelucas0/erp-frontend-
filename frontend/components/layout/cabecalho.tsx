@@ -6,6 +6,10 @@ import { Button } from '@/components/ui/button'
 import { SeletorDeEmpresa } from '@/components/layout/seletor-de-empresa'
 import { AlternadorDeTema } from '@/components/layout/alternador-de-tema'
 import { SinoPendencias } from '@/components/pendencias/sino-pendencias'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
+import { ResumoDoPerfil } from '@/components/layout/resumo-do-perfil'
+import { CartaoMeuPonto } from '@/components/layout/cartao-meu-ponto'
+import { BotaoAprovacoesPendentes } from '@/components/layout/botao-aprovacoes-pendentes'
 import { textoVersaoSistema } from '@/lib/versao-sistema'
 
 const TITULOS_POR_ROTA: Record<string, string> = {
@@ -99,9 +103,11 @@ type Props = {
 export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
   const caminhoAtual = usePathname()
   const tituloExibido = titulo ?? resolverTituloRota(caminhoAtual)
+  const { estaAutenticado, perfil } = useSessaoDoUsuario()
+  const logado = estaAutenticado && perfil
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-4 print:hidden md:px-6">
+    <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-background px-4 py-2 print:hidden sm:h-14 sm:flex-nowrap sm:py-0 md:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-3">
         <Button
           type="button"
@@ -117,6 +123,13 @@ export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
           {tituloExibido}
         </h2>
       </div>
+      {logado && (
+        // No celular vira uma segunda linha da barra (com o texto); nas telas maiores fica ao lado dos outros itens.
+        <div className="order-last flex w-full items-center gap-1.5 sm:order-none sm:w-auto sm:shrink-0 sm:gap-3">
+          <CartaoMeuPonto key={perfil.usuario.id} />
+          {perfil.ehAdmin && <BotaoAprovacoesPendentes />}
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
         <span
           className="hidden max-w-[11rem] truncate text-[11px] text-muted-foreground sm:inline lg:max-w-none"
@@ -128,6 +141,7 @@ export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
         <AlternadorDeTema />
         <SeletorDeEmpresa />
         {acoes && <div className="flex items-center gap-2">{acoes}</div>}
+        {logado && <ResumoDoPerfil perfil={perfil} />}
       </div>
     </header>
   )

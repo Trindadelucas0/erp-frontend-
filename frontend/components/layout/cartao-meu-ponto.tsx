@@ -1,11 +1,12 @@
 'use client'
 
 /**
- * Cartão "Meu ponto hoje" da barra lateral (acima de "Sair").
- * Só mostra as marcações do dia e o link dos comprovantes: o ponto é registrado
- * no terminal de ponto com leitor de digital (Portaria 671/2021), não por aqui.
+ * "Ponto hoje" na barra superior: as marcações do dia do usuário logado.
+ * Clicar abre "Meus comprovantes de ponto". O ponto em si é registrado no
+ * terminal de ponto com leitor de digital (Portaria 671/2021), não por aqui.
  */
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Clock } from 'lucide-react'
 import { clienteHttp } from '@/services/api'
@@ -15,32 +16,37 @@ type MeuPonto = {
   batidas?: string[]
 }
 
-/** aoNavegar: fecha o menu no celular ao abrir os comprovantes. */
-export function CartaoMeuPonto({ aoNavegar }: { aoNavegar?: () => void } = {}) {
+export function CartaoMeuPonto() {
+  const caminho = usePathname()
   const [dados, setDados] = useState<MeuPonto | null>(null)
 
+  // Recarrega ao trocar de tela, porque a barra superior não é remontada.
   useEffect(() => {
+    let ativo = true
     clienteHttp
       .get<MeuPonto>('/meu-ponto')
-      .then(({ data }) => setDados(data))
-      .catch(() => setDados(null))
-  }, [])
+      .then(({ data }) => ativo && setDados(data))
+      .catch(() => ativo && setDados(null))
+    return () => {
+      ativo = false
+    }
+  }, [caminho])
 
   if (!dados?.funcionario) return null
   const batidas = dados.batidas ?? []
+  const texto = batidas.length ? batidas.join(' · ') : 'nenhuma marcação'
 
   return (
-    <section aria-labelledby="titulo-meu-ponto" className="space-y-2 rounded-md border border-border p-3">
-      <h3 id="titulo-meu-ponto" className="flex items-center gap-1.5 text-xs font-semibold">
-        <Clock className="size-3.5" aria-hidden="true" />
-        Meu ponto hoje
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        {batidas.length ? `Marcações: ${batidas.join(' · ')}` : 'Nenhuma marcação hoje.'}
-      </p>
-      <Link href="/comprovante-ponto" className="block text-xs text-muted-foreground underline" onClick={aoNavegar}>
-        Meus comprovantes de ponto
-      </Link>
-    </section>
+    <Link
+      href="/comprovante-ponto"
+      aria-label={`Ponto hoje: ${texto}. Abrir meus comprovantes de ponto`}
+      title="Meus comprovantes de ponto"
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2 text-xs hover:bg-muted"
+    >
+      <Clock className="size-4 shrink-0" aria-hidden="true" />
+      <span className="sm:hidden xl:inline">
+        <span className="font-semibold">Ponto hoje:</span> {texto}
+      </span>
+    </Link>
   )
 }
