@@ -5,6 +5,7 @@
  * A hora é a do servidor; cada marcação gera um comprovante com o NSR (Portaria 671/2021).
  * Pede confirmação antes de registrar, porque a marcação não se apaga depois.
  */
+import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Clock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -16,9 +17,11 @@ type MeuPonto = {
   batidas?: string[]
   proxima?: 'Entrada' | 'Saída'
   jornada?: string | null
+  /** Falso quando a empresa exige o terminal com leitor de digital. */
+  botaoLiberado?: boolean
 }
 
-type Comprovante = { nsr: number; nome: string; data: string; hora: string }
+type Comprovante = { nsr: number; nome: string; data: string; hora: string; duplicada?: boolean }
 
 export function BotaoBaterPonto() {
   const [dados, setDados] = useState<MeuPonto | null>(null)
@@ -69,7 +72,9 @@ export function BotaoBaterPonto() {
       <p className="text-xs text-muted-foreground">
         {batidas.length ? `Marcações: ${batidas.join(' · ')}` : 'Nenhuma marcação hoje.'}
       </p>
-      {!confirmando ? (
+      {dados.botaoLiberado === false ? (
+        <p className="text-xs">Registre o ponto no terminal com leitor de digital.</p>
+      ) : !confirmando ? (
         <Button
           type="button"
           size="sm"
@@ -97,10 +102,19 @@ export function BotaoBaterPonto() {
         </div>
       )}
       {comprovante && (
-        <p role="status" className="rounded border border-emerald-500/30 bg-emerald-500/5 px-2 py-1 text-xs text-emerald-800 dark:text-emerald-300">
-          Ponto registrado às {comprovante.hora} de {comprovante.data.split('-').reverse().join('/')} · NSR {String(comprovante.nsr).padStart(9, '0')}
-        </p>
+        <div role="status" className="space-y-1 rounded border border-emerald-500/30 bg-emerald-500/5 px-2 py-1 text-xs text-emerald-800 dark:text-emerald-300">
+          <p>
+            Ponto registrado às {comprovante.hora} de {comprovante.data.split('-').reverse().join('/')} · NSR {String(comprovante.nsr).padStart(9, '0')}
+            {comprovante.duplicada ? ' (repetida no mesmo minuto: não conta duas vezes)' : ''}
+          </p>
+          <Link href={`/comprovante-ponto?nsr=${comprovante.nsr}`} className="font-medium underline">
+            Ver comprovante
+          </Link>
+        </div>
       )}
+      <Link href="/comprovante-ponto" className="block text-xs text-muted-foreground underline">
+        Meus comprovantes de ponto
+      </Link>
       {erro && (
         <p role="alert" className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1 text-xs text-destructive">
           {erro}

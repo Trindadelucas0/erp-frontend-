@@ -5,7 +5,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
-const ROTAS_PUBLICAS = ['/login', '/assinatura', '/portal-fornecedor', '/uploads']
+const ROTAS_PUBLICAS = ['/login', '/assinatura', '/portal-fornecedor', '/uploads', '/terminal-ponto']
 
 export function middleware(requisicao: NextRequest) {
   const { pathname } = requisicao.nextUrl

@@ -27,6 +27,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
+import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -1184,6 +1185,13 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   const { rota } = await contexto.params
   const segmentos = rota.map(decodeURIComponent).filter(Boolean)
   const caminho = segmentos.join('/')
+  // Terminal de ponto: sem login (o leitor de digital assina as chamadas; ver lib/servidor/ponto-rep.ts).
+  if (segmentos[0] === 'terminal-ponto') {
+    const texto = req.method === 'GET' ? '' : await req.text()
+    const resposta = await tratarTerminalPonto(req.method, segmentos, req.headers, texto)
+    return json(resposta.corpo, resposta.status)
+  }
+
   const corpo = await lerCorpo(req)
 
   // Uma vez: papéis viram cargos com acesso e usuários viram funcionários.
@@ -1280,6 +1288,9 @@ async function rotear(
       throw falha
     }
   }
+
+  const pontoRep = await tratarPontoRep(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
+  if (pontoRep) return json(pontoRep.corpo, pontoRep.status)
 
   const ehAdminPessoas = segmentos[0] === 'registros-ponto' ? montarPerfilPessoa(await lerBanco(), usuario).ehAdmin : false
   const pessoas = await tratarPessoas(req.method, segmentos, corpo, usuario, ehAdminPessoas)

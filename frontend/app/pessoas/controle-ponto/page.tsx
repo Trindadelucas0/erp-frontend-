@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * Pessoas › Controle de ponto — gestão do ponto (não é onde se bate o ponto: cada
- * colaborador bate o próprio no botão "Bater ponto" da barra lateral).
+ * Pessoas › Controle de ponto — gestão do ponto (não é onde se bate o ponto: o colaborador
+ * marca no terminal com leitor de digital ou no botão "Bater ponto" da barra lateral).
+ * No fim da tela, o painel da Portaria 671 (REP-P): AFD, AEJ, integridade e digitais.
  *
  * O gestor acompanha o mês, trata as pendências (marcação faltando, falta, alertas
  * da CLT), ajusta marcações com motivo e abona faltas justificadas. As marcações
@@ -45,6 +46,7 @@ import {
   type TipoAbono,
 } from '@/lib/rh/ponto'
 import type { Funcionario } from '@/lib/funcionarios'
+import { PainelPortaria671 } from '@/components/pessoas/painel-portaria-671'
 
 type Variante = 'ativo' | 'inativo' | 'pendente' | 'reprovado' | 'sucesso' | 'info'
 
@@ -191,8 +193,8 @@ function ConteudoPonto() {
       {mensagem && <Aviso tipo={mensagem.tipo}>{mensagem.texto}</Aviso>}
 
       <Aviso className="print:hidden">
-        Esta tela é a gestão do ponto. Cada colaborador bate o próprio ponto no botão <strong>Bater ponto</strong> da barra lateral,
-        com a hora do servidor e comprovante. As marcações originais não se apagam: o ajuste inclui ou desconsidera, sempre com motivo.
+        Esta tela é a gestão do ponto. O colaborador marca no <strong>Terminal de ponto</strong> (leitor de digital) ou, se a empresa
+        permitir, no botão <strong>Bater ponto</strong> da barra lateral, sempre com a hora do servidor e comprovante. As marcações originais não se apagam: o ajuste inclui ou desconsidera, sempre com motivo.
       </Aviso>
 
       <CardPadrao
@@ -457,6 +459,8 @@ function ConteudoPonto() {
           )}
         </form>
       </Modal>
+
+      <PainelPortaria671 funcionarios={ativos} competencia={competencia} />
     </div>
   )
 }

@@ -34,6 +34,7 @@ import {
   type RegistroPonto,
 } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { baterPontoDaSessao, configRepP } from '@/lib/servidor/ponto-rep'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -104,48 +105,13 @@ export async function tratarPessoas(
           batidas,
           proxima: proximaMarcacao(batidas),
           jornada: jornada ? String(jornada.nome ?? '') : null,
+          botaoLiberado: configRepP(banco).permitirBotaoLateral,
         },
       }
     }
     if (metodo === 'POST') {
-      let mensagemErro = ''
-      const resultado = await alterarBanco((banco) => {
-        const funcionario = colecao(banco, 'funcionarios').find((f) => f.id === funcionarioId && !f.externo)
-        if (!funcionario) {
-          mensagemErro = 'Seu usuário não é um funcionário com ponto. Fale com o RH.'
-          return null
-        }
-        if (funcionario.dataDesligamento && String(funcionario.dataDesligamento) < data) {
-          mensagemErro = 'Contrato encerrado: não é possível registrar o ponto.'
-          return null
-        }
-        const registros = colecao(banco, 'registrosPonto')
-        let r = registros.find((x) => x.funcionarioId === funcionarioId && x.data === data)
-        if (!r) {
-          r = { id: novoId(), funcionarioId, data, batidas: [], originais: [], nsr: {}, ajustes: [], abono: null, observacao: null }
-          registros.push(r)
-        }
-        const originais = (r.originais as string[] | undefined) ?? [...((r.batidas as string[]) ?? [])]
-        if (originais.includes(hora)) {
-          mensagemErro = `Ponto já registrado às ${hora}. Aguarde um minuto para a próxima marcação.`
-          return null
-        }
-        const nsr = (Number(banco.nsrPonto) || 0) + 1
-        banco.nsrPonto = nsr
-        r.originais = ordenarBatidas([...originais, hora])
-        r.nsr = { ...((r.nsr as Record<string, number>) ?? {}), [hora]: nsr }
-        r.batidas = batidasEfetivas(r.originais as string[], (r.ajustes as AjustePonto[]) ?? [])
-        return { nsr, nome: String(funcionario.nome ?? ''), batidas: r.batidas as string[] }
-      })
-      if (!resultado) return falha(mensagemErro, 409)
-      return {
-        corpo: {
-          comprovante: { nsr: resultado.nsr, nome: resultado.nome, data, hora },
-          batidas: resultado.batidas,
-          proxima: proximaMarcacao(resultado.batidas),
-        },
-        status: 201,
-      }
+      // Marcação do REP-P: NSR, hash encadeado e comprovante (lib/servidor/ponto-rep.ts).
+      return baterPontoDaSessao(funcionarioId)
     }
     return null
   }

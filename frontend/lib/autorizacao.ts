@@ -64,6 +64,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   funcionarios: { modulo: 'funcionarios', telasLer: PESSOAS_LEITURA },
   cargos: { telasGravar: ['cargos'] },
   jornadas: { telasGravar: ['jornadas'] },
+  ponto: { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto'] },
   'registros-ponto': { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto', 'desempenho', 'contra-cheques', 'ferias'] },
   admissoes: { telasGravar: ['contratacao'], telasLer: ['contratacao'] },
   'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos'] },
