@@ -2,6 +2,8 @@
  * Gestão de vendas na API local.
  *
  *   GET|PUT /configuracoes/comissao-vendas     → regra de comissão dos vendedores (PUT: Administrador)
+ *   GET|PUT /configuracoes/metas-vendas?competencia=AAAA-MM → metas geral e por vendedor, com o realizado (Administrador)
+ *   GET     /metas-vendas/minha                → meta e realizado do mês de quem está logado
  *   GET     /promocoes                         → promoções (com a situação)
  *   GET     /promocoes/vigentes                → preço promocional por produto, hoje
  *   POST|PUT|DELETE /promocoes[/:id]           → Administrador; preço nunca abaixo do custo
@@ -25,6 +27,7 @@ import {
 } from '@/lib/vendas/comissao'
 import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, type Promocao } from '@/lib/vendas/promocoes'
 import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
+import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
 import { saldosDoProduto } from '@/lib/servidor/estoque'
 import { montarPerfilPessoa } from '@/lib/servidor/acessos'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
@@ -89,6 +92,8 @@ export async function tratarVendasGestao(
 ): Promise<Resposta | null> {
   const [recurso, id, acao] = segmentos
   if (recurso === 'configuracoes' && id === 'comissao-vendas') return tratarConfigComissao(metodo, corpo, usuario)
+  if (recurso === 'configuracoes' && id === 'metas-vendas') return tratarConfigMetas(metodo, query, corpo, usuario)
+  if (recurso === 'metas-vendas' && id === 'minha' && metodo === 'GET') return minhaMeta(usuario)
   if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
   if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque'].includes(id ?? '') && metodo === 'GET') {
     const banco = await lerBanco()
@@ -129,6 +134,103 @@ async function tratarConfigComissao(metodo: string, corpo: Record<string, unknow
     b.configComissaoVendas = final
   })
   return { corpo: { config: final, ok: true } }
+}
+
+// ─── Metas de vendas ─────────────────────────────────────────────────────────
+
+function competenciaAnterior(c: string): string {
+  const [a, m] = c.split('-').map(Number)
+  return m === 1 ? `${a - 1}-12` : `${a}-${dois(m - 1)}`
+}
+
+function metasDoBanco(banco: Banco): Record<string, MetaMes> {
+  return (banco.metasVendas as Record<string, MetaMes> | undefined) ?? {}
+}
+
+/** Vendido no mês (produtos dos pedidos não cancelados, sem frete) menos as devoluções. */
+export function realizadoDoMes(banco: Banco, competencia: string): { geral: number; porVendedor: Record<string, number> } {
+  const porVendedor: Record<string, number> = {}
+  let geral = 0
+  const somar = (vendedor: string, valor: number) => {
+    geral += valor
+    if (vendedor) porVendedor[vendedor] = (porVendedor[vendedor] ?? 0) + valor
+  }
+  const pedidos = colecao(banco, 'pedidosVenda')
+  for (const p of pedidos) {
+    if (p.status === 'cancelado' || !String(p.data ?? '').startsWith(competencia)) continue
+    const valor = ((p.itens as Registro[] | undefined) ?? []).reduce((s, i) => s + num(i.total), 0)
+    somar(vendedorDoPedido(banco, p), valor)
+  }
+  for (const d of colecao(banco, 'devolucoesVenda')) {
+    if (['cancelada', 'solicitada'].includes(String(d.status)) || !String(d.data ?? d.createdAt ?? '').startsWith(competencia)) continue
+    const pedido = pedidos.find((x) => x.id === d.pedidoId)
+    somar(pedido ? vendedorDoPedido(banco, pedido) : '', -num(d.total ?? d.valorTotal))
+  }
+  return { geral: arred(geral), porVendedor: Object.fromEntries(Object.entries(porVendedor).map(([k, v]) => [k, arred(v)])) }
+}
+
+async function tratarConfigMetas(metodo: string, query: URLSearchParams, corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta> {
+  const banco = await lerBanco()
+  if (!montarPerfilPessoa(banco, usuario).ehAdmin) return falha('Só o Administrador vê e define as metas de todos. O vendedor vê a própria meta em Orçamentos.', 403)
+  if (metodo === 'GET') {
+    const competencia = /^\d{4}-\d{2}$/.test(query.get('competencia') ?? '') ? String(query.get('competencia')) : hoje().slice(0, 7)
+    const metas = metasDoBanco(banco)
+    const meta = metas[competencia] ?? metaVazia(competencia)
+    const realizado = realizadoDoMes(banco, competencia)
+    const cargos = colecao(banco, 'cargos')
+    const vendedores = colecao(banco, 'funcionarios')
+      .filter((f) => !f.externo && (!f.dataDesligamento || String(f.dataDesligamento) >= `${competencia}-01`))
+      .map((f) => {
+        const cargo = String(cargos.find((c) => c.id === f.cargoId)?.nome ?? f.cargo ?? '')
+        return { id: String(f.id), nome: String(f.nome ?? ''), cargo, ehVendedor: /vendedor/i.test(cargo) }
+      })
+      .sort((a, b) => Number(b.ehVendedor) - Number(a.ehVendedor) || a.nome.localeCompare(b.nome, 'pt-BR'))
+    const d = hoje()
+    return {
+      corpo: {
+        meta,
+        anterior: metas[competenciaAnterior(competencia)] ?? null,
+        realizado,
+        progressoGeral: progresso(meta.geral, realizado.geral, competencia, d),
+        progressoPorVendedor: Object.fromEntries(
+          vendedores.map((v) => [v.id, progresso(meta.porVendedor[v.id] ?? null, realizado.porVendedor[v.id] ?? 0, competencia, d)])
+        ),
+        avisos: avisosMeta(meta),
+        vendedores,
+      },
+    }
+  }
+  if (metodo !== 'PUT' && metodo !== 'PATCH') return falha('Rota não encontrada.', 404)
+  const porVendedorBruto = (corpo.porVendedor ?? {}) as Record<string, unknown>
+  const nova: MetaMes = {
+    competencia: String(corpo.competencia ?? ''),
+    geral: corpo.geral == null || corpo.geral === '' ? null : Number(corpo.geral),
+    porVendedor: Object.fromEntries(
+      Object.entries(porVendedorBruto)
+        .filter(([, v]) => v != null && v !== '')
+        .map(([k, v]) => [k, Number(v)])
+    ),
+    observacoes: String(corpo.observacoes ?? '').slice(0, 1000),
+  }
+  const erro = validarMeta(nova)
+  if (erro) return falha(erro)
+  const funcionarios = colecao(banco, 'funcionarios')
+  if (Object.keys(nova.porVendedor).some((id) => !funcionarios.some((f) => f.id === id))) return falha('Vendedor não encontrado.')
+  const final = { ...nova, atualizadoEm: new Date().toISOString(), atualizadoPor: String(usuario.nome ?? usuario.id) }
+  await alterarBanco((b) => {
+    b.metasVendas = { ...metasDoBanco(b), [final.competencia]: final }
+  })
+  return { corpo: { meta: final, avisos: avisosMeta(final), ok: true } }
+}
+
+/** Meta do mês de quem está logado (tela de Orçamentos). */
+async function minhaMeta(usuario: Registro): Promise<Resposta> {
+  const banco = await lerBanco()
+  const competencia = hoje().slice(0, 7)
+  const meta = metasDoBanco(banco)[competencia]
+  const valor = meta?.porVendedor[String(usuario.id)] ?? null
+  const realizado = realizadoDoMes(banco, competencia).porVendedor[String(usuario.id)] ?? 0
+  return { corpo: { competencia, ...progresso(valor, realizado, competencia, hoje()) } }
 }
 
 // ─── Promoções ───────────────────────────────────────────────────────────────

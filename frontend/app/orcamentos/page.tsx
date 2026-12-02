@@ -111,6 +111,7 @@ function ConteudoDaPagina() {
   const [detalhe, setDetalhe] = useState('')
   const [novaValidade, setNovaValidade] = useState('')
   const [erroModal, setErroModal] = useState('')
+  const [minhaMeta, setMinhaMeta] = useState<{ meta: number | null; realizado: number; percentual: number | null; faltaPorDia: number | null } | null>(null)
   const [enviando, setEnviando] = useState(false)
   const hoje = hojeIso()
 
@@ -126,6 +127,11 @@ function ConteudoDaPagina() {
 
   useEffect(() => {
     void carregar()
+    // Meta do mês de quem está logado (Configurações › Vendas › Metas de Vendas).
+    clienteHttp
+      .get<{ meta: number | null; realizado: number; percentual: number | null; faltaPorDia: number | null }>('/metas-vendas/minha')
+      .then(({ data }) => setMinhaMeta(data))
+      .catch(() => setMinhaMeta(null))
     clienteHttp
       .get<{ usuarios: Usuario[] }>('/users')
       .then(({ data }) => setUsuarios(data.usuarios ?? []))
@@ -333,6 +339,28 @@ function ConteudoDaPagina() {
   return (
     <div className="min-w-0 space-y-6">
       <TituloPagina caminho="Vendas > Orçamentos">Orçamentos</TituloPagina>
+
+      {minhaMeta?.meta != null && (
+        <section aria-label="Minha meta do mês" className="space-y-2 rounded-md border border-border p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">Minha meta do mês</h2>
+            <p className="text-sm tabular-nums">
+              {formatarMoeda(minhaMeta.realizado)} de {formatarMoeda(minhaMeta.meta)} · <strong>{(minhaMeta.percentual ?? 0).toLocaleString('pt-BR')}% atingido</strong>
+            </p>
+          </div>
+          <div className="h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
+            <div
+              className={`h-full ${(minhaMeta.percentual ?? 0) >= 100 ? 'bg-emerald-600' : (minhaMeta.percentual ?? 0) >= 70 ? 'bg-amber-500' : 'bg-destructive'}`}
+              style={{ width: `${Math.min(100, minhaMeta.percentual ?? 0)}%` }}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {(minhaMeta.percentual ?? 0) >= 100
+              ? 'Meta batida! Tudo o que vender agora passa da meta.'
+              : `Para bater a meta, venda em média ${formatarMoeda(minhaMeta.faltaPorDia ?? 0)} por dia até o fim do mês.`}
+          </p>
+        </section>
+      )}
 
       <section aria-label="Indicadores dos orçamentos" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Indicador rotulo="Em negociação" valor={String(indicadores.negociacao)} detalhe={formatarMoeda(indicadores.valorNegociacao)} />

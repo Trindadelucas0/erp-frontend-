@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CONFIG_COMISSAO_PADRAO, calcularComissaoVendedor, comissaoPelaRegra, completarConfigComissao, validarConfigComissao } from './comissao'
 import { melhorPromocao, precoNaPromocao, situacaoPromocao, validarPromocao, type Promocao } from './promocoes'
 import { contatoAtrasado, situacaoCrm } from './crm'
+import { avisosMeta, metaVazia, progresso, validarMeta } from './metas'
 
 describe('Comissão de vendas', () => {
   const faixas = { tipo: 'faixas' as const, percentual: 0, faixas: [{ ate: 50000, percentual: 1 }, { ate: null, percentual: 2 }] }
@@ -58,6 +59,27 @@ describe('Promoções', () => {
     const fixo: Promocao = { ...base, id: 'y', tipo: 'preco_fixo', valor: 35 }
     expect(melhorPromocao([base, fixo], 'p1', 40, '2026-12-03')?.preco).toBe(35)
     expect(melhorPromocao([base], 'p1', 40, '2026-12-10')).toBeNull()
+  })
+})
+
+describe('Metas de vendas', () => {
+  it('validação e aviso da soma', () => {
+    const m = { ...metaVazia('2026-12'), geral: 100000, porVendedor: { a: 40000, b: 40000 } }
+    expect(validarMeta(m)).toBe('')
+    expect(validarMeta({ ...m, geral: -1 })).toMatch(/negativa/)
+    expect(avisosMeta(m)[0]).toMatch(/falta/)
+    expect(avisosMeta({ ...m, porVendedor: { a: 60000, b: 50000 } })[0]).toMatch(/passa/)
+    expect(avisosMeta({ ...m, porVendedor: { a: 50000, b: 50000 } })).toEqual([])
+  })
+
+  it('percentual, projeção e quanto falta por dia', () => {
+    // dia 10 de dezembro (31 dias): vendeu 30 mil de 100 mil
+    const p = progresso(100000, 30000, '2026-12', '2026-12-10')
+    expect(p.percentual).toBe(30)
+    expect(p.projecao).toBe(93000)
+    expect(p.faltaPorDia).toBe(Math.round((70000 / 22) * 100) / 100)
+    expect(progresso(100000, 120000, '2026-11', '2026-12-10').projecao).toBe(120000)
+    expect(progresso(null, 5000, '2026-12', '2026-12-10').percentual).toBeNull()
   })
 })
 
