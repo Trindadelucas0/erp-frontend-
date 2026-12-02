@@ -73,16 +73,14 @@ export function PainelConfiguracaoZapsign() {
     setResultadoTeste(null)
 
     try {
+      // Sem token novo, o servidor mantém o que já está salvo (dá para trocar só o ambiente).
       const corpo: Record<string, unknown> = { sandbox, webhookSecret }
-      if (apiToken) corpo.apiToken = apiToken
-
-      if (!apiToken && config?.configurado) {
-        setErroSalvo('Para atualizar, insira o token novamente (não exibimos o token salvo por segurança).')
-        return
-      }
+      if (apiToken) corpo.apiToken = apiToken.trim()
 
       await clienteHttp.post('/zapsign/config', corpo)
-      setMensagemSalvo('Configuração salva com sucesso.')
+      setMensagemSalvo(
+        `Configuração salva. Ambiente: ${sandbox ? 'sandbox (testes, sem validade jurídica)' : 'produção'}. Clique em “Testar conexão” para conferir o token.`
+      )
       setApiToken('')
       await carregarConfig()
     } catch (err) {
@@ -125,7 +123,7 @@ export function PainelConfiguracaoZapsign() {
       )}
 
       {mensagemSalvo && (
-        <p className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">
+        <p role="status" className="rounded-md border border-emerald-500/40 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
           {mensagemSalvo}
         </p>
       )}
@@ -134,6 +132,30 @@ export function PainelConfiguracaoZapsign() {
           {erroSalvo}
         </p>
       )}
+
+      <div
+        role="status"
+        className={`rounded-md border px-4 py-3 text-sm ${config?.configurado ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-amber-500/50 bg-amber-500/5'}`}
+      >
+        {config?.configurado ? (
+          <>
+            <p className="font-medium">
+              ZapSign configurada · {config.sandbox ? 'ambiente de testes (sandbox)' : 'produção'} · token {config.apiTokenMascarado}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Os contratos de trabalho são gerados aqui ao aprovar em Aprovações pendentes.
+              {config.sandbox ? ' No sandbox os documentos não têm validade jurídica.' : ''}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="font-medium">ZapSign ainda não configurada</p>
+            <p className="text-xs text-muted-foreground">
+              Cole o API token abaixo e clique em “Salvar configuração”. Sem ele, os contratos de trabalho não são gerados ao aprovar a contratação.
+            </p>
+          </>
+        )}
+      </div>
 
       <CardPadrao
         titulo="Credenciais ZapSign"
@@ -147,6 +169,7 @@ export function PainelConfiguracaoZapsign() {
             <div className="flex gap-2">
               <input
                 id="api-token"
+                name="zapsign-api-token"
                 type={mostrarToken ? 'text' : 'password'}
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
@@ -162,6 +185,8 @@ export function PainelConfiguracaoZapsign() {
                 type="button"
                 variant="outline"
                 size="sm"
+                name="mostrar-token-zapsign"
+                aria-label={mostrarToken ? 'Ocultar o token' : 'Mostrar o token'}
                 onClick={() => setMostrarToken((v) => !v)}
                 className="shrink-0"
               >
@@ -172,6 +197,7 @@ export function PainelConfiguracaoZapsign() {
 
           <InputPadrao
             rotulo="Webhook Secret (opcional)"
+            name="zapsign-webhook-secret"
             type="password"
             value={webhookSecret}
             onChange={(e) => setWebhookSecret(e.target.value)}
@@ -181,6 +207,7 @@ export function PainelConfiguracaoZapsign() {
           <div className="flex items-center gap-3">
             <input
               id="sandbox"
+              name="zapsign-sandbox"
               type="checkbox"
               checked={sandbox}
               onChange={(e) => setSandbox(e.target.checked)}
@@ -197,6 +224,7 @@ export function PainelConfiguracaoZapsign() {
           <div className="flex flex-wrap gap-2 pt-2">
             <BotaoPrimario
               type="button"
+              name="salvar-zapsign"
               onClick={salvar}
               disabled={salvando || testando}
             >
@@ -206,6 +234,7 @@ export function PainelConfiguracaoZapsign() {
             <Button
               type="button"
               variant="outline"
+              name="testar-zapsign"
               onClick={testar}
               disabled={testando || salvando || !config?.configurado}
               title={!config?.configurado ? 'Salve uma configuração antes de testar' : undefined}
@@ -220,7 +249,7 @@ export function PainelConfiguracaoZapsign() {
         <div
           className={`rounded-md px-4 py-3 text-sm ${
             resultadoTeste.sucesso
-              ? 'bg-primary/10 text-primary'
+              ? 'border border-emerald-500/40 bg-emerald-500/5 text-emerald-800 dark:text-emerald-300'
               : 'bg-destructive/10 text-destructive'
           }`}
         >
@@ -250,7 +279,10 @@ export function PainelConfiguracaoZapsign() {
             </a>
           </li>
           <li>Copie o <strong>API Token</strong> exibido na página</li>
-          <li>Para testes, mantenha <strong>Sandbox</strong> marcado</li>
+          <li>
+            Para testes, mantenha <strong>Sandbox</strong> marcado e use o token da sua conta de <strong>sandbox</strong> da ZapSign (é outro token, de outra
+            conta; o de produção não funciona no sandbox, e vice-versa)
+          </li>
           <li>
             Para produção, desmarque Sandbox — a conta precisa de um{' '}
             <a

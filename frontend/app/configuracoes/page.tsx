@@ -95,7 +95,7 @@ const ABAS_FINANCEIRO = [
 ]
 
 const ABAS_INTEGRACOES = [
-  { id: 'assinatura', rotulo: 'Assinatura digital' },
+  { id: 'assinatura', rotulo: 'ZapSign (assinatura digital)' },
   { id: 'buscador', rotulo: 'Buscador de NF' },
   { id: 'boleto', rotulo: 'Boleto' },
 ]
@@ -117,8 +117,8 @@ function SecaoAssinaturaDigital() {
 
   return (
     <CardPadrao
-      titulo="Assinatura digital"
-      descricao="Integração ZapSign — envio de documentos para assinatura eletrônica."
+      titulo="ZapSign"
+      descricao="Assinatura eletrônica: contratos de trabalho da contratação e outros documentos. Cole o token da ZapSign em Configuração."
     >
       <div className="space-y-4">
         <Abas abas={ABAS_ASSINATURA} abaAtiva={abaAtiva} aoMudar={setAbaAtiva} />

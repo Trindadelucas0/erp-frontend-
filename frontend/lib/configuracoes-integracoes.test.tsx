@@ -51,7 +51,7 @@ describe('Configurações — Integrações', () => {
     render(<PaginaDeConfiguracoes />)
     const nomes = screen.getAllByRole('button').map((b) => b.textContent)
     expect(nomes).toContain('Integrações')
-    expect(nomes.indexOf('Assinatura digital')).toBeLessThan(nomes.indexOf('Buscador de NF'))
+    expect(nomes.indexOf('ZapSign (assinatura digital)')).toBeLessThan(nomes.indexOf('Buscador de NF'))
     expect(nomes.indexOf('Buscador de NF')).toBeLessThan(nomes.indexOf('Boleto'))
     expect(screen.getByText('Painel ZapSign')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Documentos' }))
@@ -96,7 +96,7 @@ describe('Configurações — Integrações', () => {
     estado.params = new URLSearchParams(`aba=integracoes&secao=${secao}`)
     render(<PaginaDeConfiguracoes />)
     expect(screen.getByText('Painel Boleto')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Assinatura digital' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'ZapSign (assinatura digital)' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Buscador de NF' })).not.toBeInTheDocument()
     expect(screen.queryByText('Painel ZapSign')).not.toBeInTheDocument()
     expect(screen.queryByText('Painel Focus')).not.toBeInTheDocument()
@@ -115,7 +115,7 @@ describe('Configurações — Integrações', () => {
   it.each(['geral', 'fiscal', 'financeiro'])('remove as integrações do agrupamento %s', (aba) => {
     estado.params = new URLSearchParams(`aba=${aba}`)
     render(<PaginaDeConfiguracoes />)
-    for (const nome of ['Assinatura digital', 'Buscador de NF', 'Boleto']) {
+    for (const nome of ['ZapSign (assinatura digital)', 'Buscador de NF', 'Boleto']) {
       expect(screen.queryByRole('button', { name: nome })).not.toBeInTheDocument()
     }
   })
