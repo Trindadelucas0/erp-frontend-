@@ -18,6 +18,7 @@ export const OPCOES_STATUS_ORCAMENTO: readonly OpcaoFixa[] = [
   { value: 'em_aberto', label: 'Em aberto' },
   { value: 'expirado', label: 'Expirado' },
   { value: 'convertido', label: 'Convertido' },
+  { value: 'perdido', label: 'Perdido' },
 ]
 
 /** Pessoa que pode aparecer como vendedor (vem de GET /users: funcionários com acesso). */

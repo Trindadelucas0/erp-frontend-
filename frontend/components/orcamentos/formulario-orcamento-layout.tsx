@@ -65,6 +65,7 @@ import {
   type ItemOrcamentoLayout,
   type ModoClienteOrcamento,
   type OrcamentoLayout,
+  formatarDataCivil,
 } from '@/lib/orcamento-layout'
 import { compartilharPdfOrcamento, telefoneWhatsApp } from '@/lib/compartilhar-orcamento'
 import { notificarAberturaDropdownCatalogo, useFecharAoSairComMouse, useInstanciaDropdownCatalogo, useOuvirFechamentoDropdownCatalogo } from '@/lib/dropdown-catalogo'
@@ -123,7 +124,7 @@ function numeroDoCampo(valor: string): number {
 
 function varianteStatusOrcamento(status: string) {
   if (status === 'convertido') return 'sucesso' as const
-  if (status === 'expirado') return 'inativo' as const
+  if (status === 'expirado' || status === 'perdido') return 'inativo' as const
   return 'pendente' as const
 }
 
@@ -202,7 +203,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [modalCopiarAberto, setModalCopiarAberto] = useState(false)
   const [modalIaAberto, setModalIaAberto] = useState(false)
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([])
-  const bloqueado = orcamento.status === 'expirado' || orcamento.status === 'convertido'
+  const bloqueado = orcamento.status === 'expirado' || orcamento.status === 'convertido' || orcamento.status === 'perdido'
   const semFrete = entregaSemFrete(orcamento.prazoEntrega)
   const semEndereco = entregaSemEndereco(orcamento.prazoEntrega)
   const resumo = useMemo(
@@ -463,14 +464,24 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
   /** Monta a linha do orçamento a partir do cadastro do produto e do saldo em estoque. */
   async function montarLinhaProduto(idProduto: string, quantidade?: number): Promise<ItemOrcamentoLayout> {
-    const [{ data }, estoqueResposta] = await Promise.all([
+    const [{ data }, estoqueResposta, promocoesResposta] = await Promise.all([
       clienteHttp.get<{ produto: Record<string, unknown> }>(`/produtos/${idProduto}`),
       clienteHttp
         .get<{ qtdDisponivel?: number }>(`/estoque/${idProduto}/saldos`)
         .catch(() => ({ data: {} as { qtdDisponivel?: number } })),
+      // Promoção vigente (Configurações › Vendas › Promoções): o preço já entra promocional.
+      clienteHttp
+        .get<{ precos: Record<string, { preco: number; promocao: string; fim: string }> }>('/promocoes/vigentes')
+        .catch(() => ({ data: { precos: {} as Record<string, { preco: number; promocao: string; fim: string }> } })),
     ])
     const produto = data.produto
     const estoque = estoqueResposta.data
+    const promocao = promocoesResposta.data.precos?.[idProduto]
+    if (promocao) {
+      mostrarAviso(
+        `${String(produto.nomeVenda ?? 'Produto')} está na promoção “${promocao.promocao}” até ${formatarDataCivil(promocao.fim)}: preço de R$ ${promocao.preco.toFixed(2).replace('.', ',')}.`
+      )
+    }
     const base = itemOrcamentoVazio(`linha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
     return {
       ...base,
@@ -483,8 +494,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       multiploVenda: Number(produto.multiploVenda ?? 1),
       permiteVendaFracionada: Boolean(produto.permiteVendaFracionada),
       miniatura: typeof produto.urlFotoMiniatura === 'string' ? produto.urlFotoMiniatura : null,
-      precoUnitario:
-        produto.precoVenda != null && Number.isFinite(Number(produto.precoVenda))
+      precoUnitario: promocao
+        ? promocao.preco
+        : produto.precoVenda != null && Number.isFinite(Number(produto.precoVenda))
           ? Number(produto.precoVenda)
           : 0,
       estoque: Number(estoque.qtdDisponivel ?? 0),

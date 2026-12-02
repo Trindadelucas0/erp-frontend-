@@ -87,6 +87,13 @@ function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   return 'edit'
 }
 
+const TELA_DO_RELATORIO: Record<string, string> = {
+  dashboard: 'dashboard',
+  dre: 'relatorio-dre',
+  comissao: 'relatorio-comissao',
+  estoque: 'relatorio-estoque',
+}
+
 const temTela = (p: PerfilAutorizacao, telas: string[]) => telas.some((t) => p.paginas.includes(t))
 
 /** Motivo da recusa, ou '' se pode. */
@@ -94,6 +101,11 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (perfil.ehAdmin) return ''
   const recurso = segmentos[0] ?? ''
   if (!recurso || LIVRES.has(recurso)) return ''
+  // Cada relatório tem a sua tela (Relatórios › Dashboard, DRE, Comissão, Estoque).
+  if (recurso === 'relatorios') {
+    const chave = TELA_DO_RELATORIO[segmentos[1] ?? '']
+    return chave && temTela(perfil, [chave]) ? '' : 'Você não tem acesso a este relatório.'
+  }
   // Consulta de pessoa por CPF/CNPJ (cadastro compartilhado) é leitura de apoio.
   if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
   // Ações com permissão própria.

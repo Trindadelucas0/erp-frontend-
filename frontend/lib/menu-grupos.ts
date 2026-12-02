@@ -24,6 +24,8 @@ import {
   Factory,
   FileInput,
   FileText,
+  BadgePercent,
+  Boxes,
   IdCard,
   MapPin,
   MonitorSmartphone,
@@ -109,7 +111,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
   {
     id: 'relatorios',
     rotulo: 'Relatórios',
-    chaves: ['dashboard'],
+    chaves: ['dashboard', 'relatorio-dre', 'relatorio-comissao', 'relatorio-estoque'],
   },
   {
     id: 'pessoas',
@@ -151,6 +153,9 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'pedidos-compra': ShoppingCart,
   'sugestao-compras': Lightbulb,
   dashboard: LayoutDashboard,
+  'relatorio-dre': FileText,
+  'relatorio-comissao': BadgePercent,
+  'relatorio-estoque': Boxes,
   'entrada-notas': FileInput,
   contagens: ClipboardCheck,
   'auditoria-entradas': SearchCheck,

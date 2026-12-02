@@ -15,6 +15,8 @@ import { ListaDocumentosZapsign } from '@/components/assinatura-zapsign/lista-do
 import { PainelConfiguracaoFocusNfe } from '@/components/focus-nfe/painel-configuracao-focus-nfe'
 import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades-medida'
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
+import { PainelComissaoVendas } from '@/components/configuracoes/painel-comissao-vendas'
+import { PainelPromocoes } from '@/components/configuracoes/painel-promocoes'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
 import { PainelNcm } from '@/components/configuracoes/painel-ncm'
 import { PainelCompras, type SecaoCompras } from '@/components/configuracoes/painel-compras'
@@ -54,6 +56,13 @@ type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
+type SecaoVendas = 'parametrizacao' | 'comissao' | 'promocoes'
+
+const ABAS_VENDAS = [
+  { id: 'parametrizacao', rotulo: 'Parametrização de custos' },
+  { id: 'comissao', rotulo: 'Comissão de Vendas' },
+  { id: 'promocoes', rotulo: 'Promoções' },
+]
 
 // Usuários e papéis saíram daqui: usuários = funcionários com acesso (Cadastros ›
 // Funcionários) e papéis = cargos (Pessoas › Cargos).
@@ -440,9 +449,12 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeIntegracoes = podeAssinatura || podeBuscadorNf || podeBoleto
   // Compras (limite e metas): vê quem acessa configurações; altera quem pode editar configurações.
   const podeCompras = temAcessoConfiguracoes && usuarioTemAbaConfig(perfil, 'compras:limites')
-  const podeVendasParam =
+  const podeParametrizacao =
     temAcessoConfiguracoes &&
     ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:parametrizacao')
+  const podeComissaoVendas = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:comissao')
+  const podePromocoes = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:promocoes')
+  const podeVendasParam = podeParametrizacao || podeComissaoVendas || podePromocoes
 
   const abasDisponiveis = useMemo(() => {
     const lista: Array<{ id: AbaConfig; rotulo: string }> = []
@@ -562,6 +574,23 @@ function ConteudoDaPaginaDeConfiguracoes() {
     return (secoesLogistica[0]?.id as SecaoLogistica) ?? 'unidades'
   }, [abaAtiva, secaoParam, secoesLogistica])
 
+  const secoesVendas = useMemo(
+    () =>
+      ABAS_VENDAS.filter((s) =>
+        s.id === 'parametrizacao' ? podeParametrizacao : s.id === 'comissao' ? podeComissaoVendas : podePromocoes
+      ),
+    [podeParametrizacao, podeComissaoVendas, podePromocoes]
+  )
+
+  const secaoVendas: SecaoVendas =
+    abaAtiva === 'vendas' && secaoParam && secoesVendas.some((s) => s.id === secaoParam)
+      ? (secaoParam as SecaoVendas)
+      : ((secoesVendas[0]?.id as SecaoVendas) ?? 'parametrizacao')
+
+  function mudarSecaoVendas(id: string) {
+    router.replace(`/configuracoes?aba=vendas&secao=${id}`)
+  }
+
   const secoesGeral = useMemo(() => {
     return ABAS_GERAL.filter((s) => (s.id === 'atalhos' ? podeAtalhos : false))
   }, [podeAtalhos])
@@ -586,6 +615,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
     if (id === 'integracoes') params.set('secao', secaoIntegracoes)
     if (id === 'financeiro') params.set('secao', secaoFinanceiro)
     if (id === 'logistica' && secaoLogistica) params.set('secao', secaoLogistica)
+    if (id === 'vendas') params.set('secao', secaoVendas)
     router.replace(`/configuracoes?${params.toString()}`)
   }
 
@@ -633,7 +663,14 @@ function ConteudoDaPaginaDeConfiguracoes() {
         </div>
       )}
 
-      {abaAtiva === 'vendas' && podeVendasParam && <PainelParametrizacaoCustos />}
+      {abaAtiva === 'vendas' && podeVendasParam && (
+        <div className="space-y-4">
+          {secoesVendas.length > 1 && <Abas abas={secoesVendas} abaAtiva={secaoVendas} aoMudar={mudarSecaoVendas} />}
+          {secaoVendas === 'parametrizacao' && podeParametrizacao && <PainelParametrizacaoCustos />}
+          {secaoVendas === 'comissao' && podeComissaoVendas && <PainelComissaoVendas />}
+          {secaoVendas === 'promocoes' && podePromocoes && <PainelPromocoes />}
+        </div>
+      )}
 
       {abaAtiva === 'logistica' && podeLogistica && (
         <div className="space-y-4">

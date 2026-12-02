@@ -29,6 +29,7 @@ import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
+import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -293,8 +294,12 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
       const qtd = Number(item.quantidade) || 0
       const preco = Number(item.precoUnitario) || 0
       const desconto = Number(item.percentualDesconto) || 0
+      const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
       return {
         id: String(item.id ?? novoId()),
+        // Produto e custo do dia da venda: base da comissão e do custo no DRE.
+        produtoId: item.produtoId ?? produto?.id ?? null,
+        precoCusto: Number(produto?.precoCusto) || 0,
         codigo: item.codigo,
         descricao: item.descricao,
         marca: item.marca,
@@ -315,6 +320,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     clienteNome: orcamento.clienteNome,
     orcamentoId: orcamento.id,
     orcamentoNumero: orcamento.numero,
+    vendedorId: orcamento.vendedorId || orcamento.criadoPor || null,
     orcamento: { numero: orcamento.numero },
     condicaoPagamento: orcamento.condicaoPagamento,
     prazosBoleto: orcamento.prazosBoleto ?? [],
@@ -1301,6 +1307,11 @@ async function rotear(
     const ehAdmin = montarPerfilPessoa(await lerBanco(), usuario).ehAdmin
     const contratacao = await tratarContratacao(req.method, segmentos, corpo, usuario, ehAdmin)
     if (contratacao) return json(contratacao.corpo, contratacao.status)
+  }
+
+  if (['orcamentos', 'pedidos-venda', 'promocoes', 'relatorios', 'configuracoes'].includes(segmentos[0])) {
+    const vendas = await tratarVendasGestao(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
+    if (vendas) return json(vendas.corpo, vendas.status)
   }
 
   const pontoRep = await tratarPontoRep(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)

@@ -1,0 +1,591 @@
+/**
+ * Gestão de vendas na API local.
+ *
+ *   GET|PUT /configuracoes/comissao-vendas     → regra de comissão dos vendedores (PUT: Administrador)
+ *   GET     /promocoes                         → promoções (com a situação)
+ *   GET     /promocoes/vigentes                → preço promocional por produto, hoje
+ *   POST|PUT|DELETE /promocoes[/:id]           → Administrador; preço nunca abaixo do custo
+ *   Orçamentos e pedidos de venda: o vendedor só vê e mexe nos dele (Administrador e
+ *   demais cargos veem todos).
+ *   POST /orcamentos/:id/crm                   → { etapa?, proximoContato?, texto? }
+ *   POST /orcamentos/:id/perder                → { motivo, detalhe } justificativa obrigatória
+ *   POST /orcamentos/:id/reabrir               → { validade } volta para negociação
+ *   GET  /relatorios/dre?inicio&fim&regime     → DRE pelos planos financeiros
+ *   GET  /relatorios/comissao?inicio&fim       → comissão por vendedor
+ *   GET  /relatorios/estoque                   → posição e valor do estoque
+ */
+import {
+  CONFIG_COMISSAO_PADRAO,
+  calcularComissaoVendedor,
+  completarConfigComissao,
+  descreverRegra,
+  validarConfigComissao,
+  type ConfigComissaoVendas,
+  type ItemComissao,
+} from '@/lib/vendas/comissao'
+import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, type Promocao } from '@/lib/vendas/promocoes'
+import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
+import { saldosDoProduto } from '@/lib/servidor/estoque'
+import { montarPerfilPessoa } from '@/lib/servidor/acessos'
+import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+
+type Resposta = { corpo: unknown; status?: number }
+
+function falha(mensagem: string, status = 400): Resposta {
+  return { corpo: { mensagem }, status }
+}
+
+const dois = (n: number) => String(n).padStart(2, '0')
+function hoje(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`
+}
+const arred = (v: number) => Math.round(v * 100) / 100
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
+
+// ─── Quem vê o quê ───────────────────────────────────────────────────────────
+
+/** Vendedor (cargo "Vendedor", sem ser Administrador): vê só os próprios orçamentos e pedidos. */
+export function ehVendedorRestrito(banco: Banco, usuario: Registro): boolean {
+  if (montarPerfilPessoa(banco, usuario).ehAdmin) return false
+  const cargo = colecao(banco, 'cargos').find((c) => c.id === usuario.cargoId)
+  return /vendedor/i.test(String(cargo?.nome ?? usuario.cargo ?? ''))
+}
+
+function donoDoOrcamento(o: Registro): string {
+  return String(o.vendedorId || o.criadoPor || '')
+}
+
+function vendedorDoPedido(banco: Banco, p: Registro): string {
+  if (p.vendedorId) return String(p.vendedorId)
+  const o = colecao(banco, 'orcamentos').find((x) => x.id === p.orcamentoId)
+  return o ? donoDoOrcamento(o) : ''
+}
+
+function filtrarParametros(lista: Registro[], params: URLSearchParams): Registro[] {
+  let saida = lista
+  const termo = (params.get('q') ?? params.get('busca') ?? '').trim().toLowerCase()
+  if (termo) saida = saida.filter((i) => JSON.stringify(i).toLowerCase().includes(termo))
+  params.forEach((valor, chave) => {
+    if (!valor || ['q', 'busca', 'termo', 'pagina', 'limite'].includes(chave)) return
+    if (!saida.some((i) => chave in i)) return
+    saida = saida.filter((i) => String(i[chave]) === valor)
+  })
+  return saida
+}
+
+function semSegredos<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v, (k, valor) => (k === 'senhaHash' || k === 'login' ? undefined : valor))) as T
+}
+
+// ─── Entrada ─────────────────────────────────────────────────────────────────
+
+export async function tratarVendasGestao(
+  metodo: string,
+  segmentos: string[],
+  query: URLSearchParams,
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Promise<Resposta | null> {
+  const [recurso, id, acao] = segmentos
+  if (recurso === 'configuracoes' && id === 'comissao-vendas') return tratarConfigComissao(metodo, corpo, usuario)
+  if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
+  if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque'].includes(id ?? '') && metodo === 'GET') {
+    const banco = await lerBanco()
+    if (id === 'dre') return relatorioDre(banco, query)
+    if (id === 'comissao') return relatorioComissao(banco, query, usuario)
+    return relatorioEstoque(banco)
+  }
+  if (recurso === 'orcamentos') return tratarOrcamento(metodo, id, acao, query, corpo, usuario)
+  if (recurso === 'pedidos-venda' && metodo === 'GET') {
+    const banco = await lerBanco()
+    if (!ehVendedorRestrito(banco, usuario)) return null
+    const meus = colecao(banco, 'pedidosVenda').filter((p) => vendedorDoPedido(banco, p) === usuario.id)
+    if (!id) {
+      const lista = filtrarParametros(meus, query)
+      return { corpo: { pedidos: semSegredos(lista), total: lista.length } }
+    }
+    const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === id)
+    if (pedido && !meus.includes(pedido)) return falha('Este pedido é de outro vendedor.', 404)
+    return null
+  }
+  return null
+}
+
+// ─── Comissão ────────────────────────────────────────────────────────────────
+
+async function tratarConfigComissao(metodo: string, corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta> {
+  const banco = await lerBanco()
+  if (metodo === 'GET') {
+    return { corpo: { config: completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>), padrao: CONFIG_COMISSAO_PADRAO } }
+  }
+  if (metodo !== 'PUT' && metodo !== 'PATCH') return falha('Rota não encontrada.', 404)
+  if (!montarPerfilPessoa(banco, usuario).ehAdmin) return falha('Só o Administrador altera a regra de comissão.', 403)
+  const nova = completarConfigComissao(corpo as Partial<ConfigComissaoVendas>)
+  const erro = validarConfigComissao(nova)
+  if (erro) return falha(erro)
+  const final = { ...nova, atualizadoEm: new Date().toISOString(), atualizadoPor: String(usuario.nome ?? usuario.id) }
+  await alterarBanco((b) => {
+    b.configComissaoVendas = final
+  })
+  return { corpo: { config: final, ok: true } }
+}
+
+// ─── Promoções ───────────────────────────────────────────────────────────────
+
+function produtosPreco(banco: Banco): ProdutoPreco[] {
+  return colecao(banco, 'produtos').map((p) => ({
+    id: String(p.id),
+    nome: String(p.nomeVenda ?? p.sku ?? p.id),
+    precoVenda: num(p.precoVenda),
+    precoCusto: num(p.precoCusto),
+  }))
+}
+
+function normalizarPromocao(corpo: Record<string, unknown>): Omit<Promocao, 'id'> {
+  return {
+    nome: String(corpo.nome ?? '').trim(),
+    ativo: corpo.ativo !== false,
+    inicio: String(corpo.inicio ?? '').slice(0, 10),
+    fim: String(corpo.fim ?? '').slice(0, 10),
+    tipo: corpo.tipo === 'preco_fixo' ? 'preco_fixo' : 'percentual',
+    valor: num(corpo.valor),
+    produtoIds: Array.isArray(corpo.produtoIds) ? [...new Set((corpo.produtoIds as unknown[]).map(String))] : [],
+    observacoes: String(corpo.observacoes ?? '').slice(0, 500),
+  }
+}
+
+async function tratarPromocoes(metodo: string, id: string | undefined, corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta> {
+  const banco = await lerBanco()
+  const lista = colecao(banco, 'promocoes') as unknown as Promocao[]
+  const data = hoje()
+  if (metodo === 'GET' && id === 'vigentes') {
+    const precos: Record<string, { preco: number; promocao: string; promocaoId: string; fim: string }> = {}
+    for (const p of produtosPreco(banco)) {
+      const melhor = melhorPromocao(lista, p.id, p.precoVenda, data)
+      if (melhor) precos[p.id] = { preco: melhor.preco, promocao: melhor.promocao.nome, promocaoId: melhor.promocao.id, fim: melhor.promocao.fim }
+    }
+    return { corpo: { precos, data } }
+  }
+  if (metodo === 'GET') {
+    const comSituacao = lista.map((p) => ({ ...p, situacao: situacaoPromocao(p, data) }))
+    if (id) {
+      const p = comSituacao.find((x) => x.id === id)
+      return p ? { corpo: { promocao: p } } : falha('Promoção não encontrada.', 404)
+    }
+    return { corpo: { promocoes: comSituacao, total: comSituacao.length } }
+  }
+  if (!montarPerfilPessoa(banco, usuario).ehAdmin) return falha('Só o Administrador cadastra promoções.', 403)
+  if (metodo === 'DELETE' && id) {
+    const ok = await alterarBanco((b) => {
+      const itens = colecao(b, 'promocoes')
+      const i = itens.findIndex((x) => x.id === id)
+      if (i < 0) return false
+      itens.splice(i, 1)
+      return true
+    })
+    return ok ? { corpo: { ok: true } } : falha('Promoção não encontrada.', 404)
+  }
+  if ((metodo === 'POST' && !id) || ((metodo === 'PUT' || metodo === 'PATCH') && id)) {
+    const dados = normalizarPromocao(corpo)
+    const erro = validarPromocao(dados, produtosPreco(banco))
+    if (erro) return falha(erro)
+    const salva = await alterarBanco((b) => {
+      const itens = colecao(b, 'promocoes')
+      const quem = String(usuario.nome ?? usuario.id)
+      if (!id) {
+        const nova = { ...dados, id: novoId(), criadoPor: quem, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+        itens.push(nova)
+        return nova
+      }
+      const atual = itens.find((x) => x.id === id)
+      if (!atual) return null
+      Object.assign(atual, dados, { atualizadoPor: quem, updatedAt: new Date().toISOString() })
+      return atual
+    })
+    if (!salva) return falha('Promoção não encontrada.', 404)
+    return { corpo: { promocao: salva }, status: id ? 200 : 201 }
+  }
+  return falha('Rota não encontrada.', 404)
+}
+
+// ─── Orçamentos: visibilidade e CRM ──────────────────────────────────────────
+
+async function tratarOrcamento(
+  metodo: string,
+  id: string | undefined,
+  acao: string | undefined,
+  query: URLSearchParams,
+  corpo: Record<string, unknown>,
+  usuario: Registro
+): Promise<Resposta | null> {
+  const banco = await lerBanco()
+  const restrito = ehVendedorRestrito(banco, usuario)
+  const orcamentos = colecao(banco, 'orcamentos')
+  // Rotas de apoio (/orcamentos/proximo-numero etc.) seguem para o tratamento normal.
+  const orcamento = id ? orcamentos.find((o) => o.id === id) : undefined
+  if (id && !orcamento) return null
+  const ehMeu = !orcamento || donoDoOrcamento(orcamento) === usuario.id
+
+  if (metodo === 'GET' && !id) {
+    if (!restrito) return null
+    const lista = filtrarParametros(orcamentos.filter((o) => donoDoOrcamento(o) === usuario.id), query)
+    return { corpo: { orcamentos: semSegredos(lista), total: lista.length } }
+  }
+  if (orcamento && restrito && !ehMeu) return falha('Este orçamento é de outro vendedor.', metodo === 'GET' ? 404 : 403)
+  if (metodo === 'GET') return null
+
+  if (metodo === 'POST' && !id) {
+    corpo.criadoPor = usuario.id
+    if (restrito || !corpo.vendedorId) corpo.vendedorId = usuario.id
+    corpo.crm = { ...CRM_VAZIO, interacoes: [{ em: new Date().toISOString(), por: String(usuario.nome ?? usuario.id), texto: 'Orçamento criado.', tipo: 'etapa' }] }
+    return null
+  }
+
+  if (!orcamento) return null
+
+  if ((metodo === 'PUT' || metodo === 'PATCH') && !acao) {
+    if (orcamento.status === 'perdido') return falha('Orçamento perdido não se edita. Clique em “Reabrir negociação” primeiro.', 409)
+    delete corpo.crm
+    delete corpo.criadoPor
+    if (restrito) delete corpo.vendedorId
+    return null
+  }
+  if (metodo === 'DELETE') return null
+
+  if (metodo === 'POST' && (acao === 'finalizar' || acao === 'desconto') && orcamento.status === 'perdido') {
+    return falha('Orçamento perdido. Reabra a negociação antes de fechar o pedido.', 409)
+  }
+
+  if (metodo === 'POST' && (acao === 'crm' || acao === 'perder' || acao === 'reabrir')) {
+    const quem = String(usuario.nome ?? usuario.id)
+    const em = new Date().toISOString()
+    let erro = ''
+    const atualizado = await alterarBanco((b) => {
+      const o = colecao(b, 'orcamentos').find((x) => x.id === id)
+      if (!o) {
+        erro = 'Orçamento não encontrado.'
+        return null
+      }
+      const crm: CrmOrcamento = crmDo(o as unknown as { status: string; crm?: Partial<CrmOrcamento> })
+      if (acao === 'crm') {
+        if (o.status === 'convertido' || o.status === 'perdido') {
+          erro = 'Este orçamento já foi encerrado. Para negociar de novo, reabra.'
+          return null
+        }
+        const texto = String(corpo.texto ?? '').trim().slice(0, 1000)
+        const etapa = corpo.etapa as string | undefined
+        if (etapa && !ETAPAS_CRM.some((e) => e.valor === etapa)) {
+          erro = 'Etapa inválida.'
+          return null
+        }
+        if ('proximoContato' in corpo) {
+          const data = corpo.proximoContato ? String(corpo.proximoContato).slice(0, 10) : null
+          if (data && !/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+            erro = 'Data do próximo contato inválida.'
+            return null
+          }
+          crm.proximoContato = data
+        }
+        if (etapa && etapa !== crm.etapa) {
+          crm.interacoes.push({ em, por: quem, texto: `Etapa: ${ETAPAS_CRM.find((e) => e.valor === etapa)!.rotulo}.`, tipo: 'etapa' })
+          crm.etapa = etapa as CrmOrcamento['etapa']
+        }
+        if (texto) crm.interacoes.push({ em, por: quem, texto, tipo: 'contato' })
+        if (!texto && !etapa && !('proximoContato' in corpo)) {
+          erro = 'Escreva o contato feito ou mude a etapa.'
+          return null
+        }
+      }
+      if (acao === 'perder') {
+        if (o.status === 'convertido') {
+          erro = 'Este orçamento já virou pedido.'
+          return null
+        }
+        const motivo = String(corpo.motivo ?? '')
+        const detalhe = String(corpo.detalhe ?? '').trim().slice(0, 1000)
+        if (!MOTIVOS_PERDA.some((m) => m.valor === motivo)) {
+          erro = 'Escolha o motivo de não ter fechado.'
+          return null
+        }
+        if (detalhe.length < 5) {
+          erro = 'Explique em poucas palavras o que aconteceu (mínimo 5 letras).'
+          return null
+        }
+        crm.perda = { motivo: motivo as NonNullable<CrmOrcamento['perda']>['motivo'], detalhe, em, por: quem }
+        crm.proximoContato = null
+        crm.interacoes.push({ em, por: quem, texto: `Perdido: ${rotuloMotivo(motivo)} — ${detalhe}`, tipo: 'perda' })
+        o.status = 'perdido'
+      }
+      if (acao === 'reabrir') {
+        if (o.status === 'convertido') {
+          erro = 'Este orçamento já virou pedido.'
+          return null
+        }
+        const validade = String(corpo.validade ?? '').slice(0, 10)
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(validade) || validade < hoje()) {
+          erro = 'Informe a nova validade (hoje ou depois).'
+          return null
+        }
+        o.status = 'em_aberto'
+        o.validade = validade
+        crm.perda = null
+        crm.interacoes.push({ em, por: quem, texto: `Negociação reaberta, válido até ${validade.split('-').reverse().join('/')}.`, tipo: 'reabertura' })
+      }
+      o.crm = crm
+      o.updatedAt = em
+      return o
+    })
+    if (!atualizado) return falha(erro, erro === 'Orçamento não encontrado.' ? 404 : 400)
+    return { corpo: { orcamento: semSegredos(atualizado), ok: true } }
+  }
+  return null
+}
+
+// ─── Relatórios ──────────────────────────────────────────────────────────────
+
+function periodo(query: URLSearchParams): { inicio: string; fim: string } {
+  const d = hoje()
+  const inicio = /^\d{4}-\d{2}-\d{2}$/.test(query.get('inicio') ?? '') ? String(query.get('inicio')) : `${d.slice(0, 7)}-01`
+  const fim = /^\d{4}-\d{2}-\d{2}$/.test(query.get('fim') ?? '') ? String(query.get('fim')) : d
+  return { inicio, fim }
+}
+
+const dentro = (data: unknown, p: { inicio: string; fim: string }) => {
+  const d = String(data ?? '').slice(0, 10)
+  return !!d && d >= p.inicio && d <= p.fim
+}
+
+function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
+  const p = periodo(query)
+  const regime = query.get('regime') === 'caixa' ? 'caixa' : 'competencia'
+  const planos = colecao(banco, 'planosFinanceiros')
+  const pai = (pl: Registro) => String(pl.paiId ?? pl.parentId ?? '')
+  const valores = new Map<string, number>()
+  let semPlano = { receita: 0, despesa: 0 }
+
+  function somar(contas: Registro[], tipo: 'receita' | 'despesa') {
+    for (const c of contas) {
+      if (c.status === 'cancelado') continue
+      let valor = 0
+      if (regime === 'competencia') {
+        if (!dentro(c.dataEmissao ?? c.dataCadastro ?? c.vencimento, p)) continue
+        valor = num(c.valorLiquido ?? c.valorTotal)
+      } else {
+        for (const b of (c.baixas as Registro[] | undefined) ?? []) if (dentro(b.data, p) && !b.cancelada) valor += num(b.valor)
+      }
+      if (!valor) continue
+      const planoId = String(c.planoFinanceiroId ?? '')
+      if (!planos.some((pl) => pl.id === planoId)) {
+        semPlano = { ...semPlano, [tipo]: semPlano[tipo] + valor }
+        continue
+      }
+      // Soma no plano e em todos os planos acima dele.
+      let atual: Registro | undefined = planos.find((pl) => pl.id === planoId)
+      while (atual) {
+        valores.set(String(atual.id), (valores.get(String(atual.id)) ?? 0) + valor)
+        const idPai = pai(atual)
+        atual = idPai ? planos.find((pl) => pl.id === idPai) : undefined
+      }
+    }
+  }
+  somar(colecao(banco, 'contasAReceber'), 'receita')
+  somar(colecao(banco, 'contasAPagar'), 'despesa')
+
+  const nivel = (pl: Registro): number => {
+    let n = 0
+    let atual = pl
+    while (pai(atual) && n < 10) {
+      const proximo = planos.find((x) => x.id === pai(atual))
+      if (!proximo) break
+      atual = proximo
+      n++
+    }
+    return n
+  }
+  const linhas = planos
+    .filter((pl) => pl.mostrarNaDre !== false && pl.ativo !== false)
+    .sort((a, b) => String(a.codigo).localeCompare(String(b.codigo), 'pt-BR', { numeric: true }))
+    .map((pl) => ({
+      id: pl.id,
+      codigo: String(pl.codigo ?? ''),
+      nome: String(pl.nome ?? ''),
+      tipo: String(pl.tipo ?? ''),
+      nivel: nivel(pl),
+      valor: arred(valores.get(String(pl.id)) ?? 0),
+    }))
+  const raizes = planos.filter((pl) => !pai(pl))
+  const totalTipo = (tipo: string) => arred(raizes.filter((pl) => pl.tipo === tipo).reduce((s, pl) => s + (valores.get(String(pl.id)) ?? 0), 0))
+  const receitas = arred(totalTipo('receita') + semPlano.receita)
+  const despesas = arred(totalTipo('despesa') + semPlano.despesa)
+
+  // Indicadores de vendas (pedidos do período): receita de vendas e custo estimado.
+  const produtos = colecao(banco, 'produtos')
+  let vendas = 0
+  let custo = 0
+  for (const ped of colecao(banco, 'pedidosVenda')) {
+    if (ped.status === 'cancelado' || !dentro(ped.data, p)) continue
+    for (const item of (ped.itens as Registro[] | undefined) ?? []) {
+      vendas += num(item.total)
+      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      custo += num(item.quantidade) * num(item.precoCusto ?? prod?.precoCusto)
+    }
+  }
+  return {
+    corpo: {
+      periodo: p,
+      regime,
+      linhas,
+      semPlano: { receita: arred(semPlano.receita), despesa: arred(semPlano.despesa) },
+      receitas,
+      despesas,
+      resultado: arred(receitas - despesas),
+      vendas: { receitaMercadorias: arred(vendas), custoEstimado: arred(custo), margemBruta: arred(vendas - custo), margemPercentual: vendas ? arred(((vendas - custo) / vendas) * 100) : 0 },
+    },
+  }
+}
+
+function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
+  const p = periodo(query)
+  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+  const restrito = ehVendedorRestrito(banco, usuario)
+  const produtos = colecao(banco, 'produtos')
+  const funcionarios = colecao(banco, 'funcionarios')
+  type Acumulado = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: number }
+  const porVendedor = new Map<string, Acumulado>()
+  const acumulado = (v: string) => {
+    if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: 0 })
+    return porVendedor.get(v)!
+  }
+  const pedidos = colecao(banco, 'pedidosVenda')
+  for (const ped of pedidos) {
+    if (ped.status === 'cancelado') continue
+    const pago = ped.pagamento as { recebidoEm?: string } | undefined
+    const dataBase = config.momento === 'pago' ? (pago ? String(pago.recebidoEm ?? ped.data).slice(0, 10) : '') : String(ped.data ?? '')
+    if (!dentro(dataBase, p)) continue
+    const vendedor = vendedorDoPedido(banco, ped)
+    if (!vendedor || (restrito && vendedor !== usuario.id)) continue
+    const a = acumulado(vendedor)
+    let valorPedido = 0
+    for (const item of (ped.itens as Registro[] | undefined) ?? []) {
+      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      const valor = num(item.total)
+      valorPedido += valor
+      a.itens.push({ valor, percentualDesconto: num(item.percentualDesconto), geraComissao: !!prod?.flagComissao })
+    }
+    a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
+  }
+  for (const d of colecao(banco, 'devolucoesVenda')) {
+    if (['cancelada', 'solicitada'].includes(String(d.status)) || !dentro(d.data ?? d.createdAt, p)) continue
+    const ped = pedidos.find((x) => x.id === d.pedidoId)
+    const vendedor = ped ? vendedorDoPedido(banco, ped) : ''
+    if (!vendedor || (restrito && vendedor !== usuario.id)) continue
+    acumulado(vendedor).devolucoes += num(d.total ?? d.valorTotal)
+  }
+  const vendedores = [...porVendedor.entries()].map(([vendedorId, a]) => {
+    const calculo = calcularComissaoVendedor(config, vendedorId, a.itens, a.devolucoes)
+    return {
+      vendedorId,
+      nome: String(funcionarios.find((f) => f.id === vendedorId)?.nome ?? vendedorId),
+      quantidadePedidos: a.pedidos.length,
+      vendas: arred(a.pedidos.reduce((s, x) => s + x.valor, 0)),
+      devolucoes: arred(a.devolucoes),
+      baseRegra: calculo.baseRegra,
+      baseDescontoAlto: calculo.baseDescontoAlto,
+      comissao: config.ativo ? calculo.comissao : 0,
+      regra: descreverRegra(calculo.regra),
+      pedidos: a.pedidos.sort((x, y) => x.data.localeCompare(y.data)),
+    }
+  })
+  vendedores.sort((a, b) => b.vendas - a.vendas)
+  return {
+    corpo: {
+      periodo: p,
+      config: { ativo: config.ativo, momento: config.momento, somenteProdutosComFlag: config.somenteProdutosComFlag, descontarDevolucoes: config.descontarDevolucoes },
+      vendedores,
+      totais: {
+        vendas: arred(vendedores.reduce((s, v) => s + v.vendas, 0)),
+        comissao: arred(vendedores.reduce((s, v) => s + v.comissao, 0)),
+      },
+    },
+  }
+}
+
+function relatorioEstoque(banco: Banco): Resposta {
+  const d = hoje()
+  const ha = (dias: number) => {
+    const x = new Date()
+    x.setDate(x.getDate() - dias)
+    return `${x.getFullYear()}-${dois(x.getMonth() + 1)}-${dois(x.getDate())}`
+  }
+  const de30 = ha(30)
+  const de90 = ha(90)
+  const vendidos30 = new Map<string, number>()
+  const vendidos90 = new Map<string, number>()
+  const produtos = colecao(banco, 'produtos')
+  for (const ped of colecao(banco, 'pedidosVenda')) {
+    if (ped.status === 'cancelado') continue
+    const data = String(ped.data ?? '')
+    if (data < de90) continue
+    for (const item of (ped.itens as Registro[] | undefined) ?? []) {
+      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      if (!prod) continue
+      const id = String(prod.id)
+      vendidos90.set(id, (vendidos90.get(id) ?? 0) + num(item.quantidade))
+      if (data >= de30) vendidos30.set(id, (vendidos30.get(id) ?? 0) + num(item.quantidade))
+    }
+  }
+  const linhas = produtos
+    .filter((p) => p.ativo !== false && p.controlaEstoque !== false)
+    .map((p) => {
+      const s = saldosDoProduto(banco, String(p.id))
+      const custo = num(p.precoCusto)
+      const venda = num(p.precoVenda)
+      const v30 = vendidos30.get(String(p.id)) ?? 0
+      const v90 = vendidos90.get(String(p.id)) ?? 0
+      const mediaDia = v30 / 30
+      const cobertura = mediaDia > 0 ? Math.floor(s.qtdDisponivel / mediaDia) : null
+      const situacao =
+        s.qtdFisica <= 0 ? 'zerado' : v90 === 0 ? 'sem_giro' : cobertura != null && cobertura < 7 ? 'cobertura_baixa' : 'ok'
+      return {
+        id: String(p.id),
+        sku: String(p.sku ?? ''),
+        nome: String(p.nomeVenda ?? ''),
+        unidade: String(p.unidade ?? 'UN'),
+        fisico: s.qtdFisica,
+        reservado: s.qtdReservada,
+        disponivel: s.qtdDisponivel,
+        custo,
+        venda,
+        valorCusto: arred(s.qtdFisica * custo),
+        valorVenda: arred(s.qtdFisica * venda),
+        vendidos30: v30,
+        coberturaDias: cobertura,
+        situacao,
+        curva: '' as 'A' | 'B' | 'C' | '',
+      }
+    })
+  // Curva ABC pelo valor em estoque (custo): A = 80% do valor, B = próximos 15%, C = resto.
+  const totalCusto = linhas.reduce((s, l) => s + Math.max(0, l.valorCusto), 0)
+  let acumulado = 0
+  for (const l of [...linhas].sort((a, b) => b.valorCusto - a.valorCusto)) {
+    acumulado += Math.max(0, l.valorCusto)
+    const fracao = totalCusto ? acumulado / totalCusto : 1
+    l.curva = l.valorCusto <= 0 ? 'C' : fracao <= 0.8 ? 'A' : fracao <= 0.95 ? 'B' : 'C'
+  }
+  linhas.sort((a, b) => b.valorCusto - a.valorCusto)
+  return {
+    corpo: {
+      data: d,
+      linhas,
+      totais: {
+        produtos: linhas.length,
+        valorCusto: arred(linhas.reduce((s, l) => s + l.valorCusto, 0)),
+        valorVenda: arred(linhas.reduce((s, l) => s + l.valorVenda, 0)),
+        zerados: linhas.filter((l) => l.situacao === 'zerado').length,
+        semGiro: linhas.filter((l) => l.situacao === 'sem_giro').length,
+        coberturaBaixa: linhas.filter((l) => l.situacao === 'cobertura_baixa').length,
+      },
+    },
+  }
+}
