@@ -225,7 +225,7 @@ export function descreverRegraComissao(r: RegraComissao): string {
 export function descreverRegraSalario(
   r: RegraSalario,
   config: Pick<ConfigFolha, 'salarioMinimo'>,
-  comissoes: RegraComissao[]
+  comissoes: { id: string; nome: string }[]
 ): string {
   const partes = [r.base === 'minimo' ? `Mínimo (${formatarMoeda(config.salarioMinimo)})` : formatarMoeda(r.valorFixo)]
   const comissao = comissoes.find((c) => c.id === r.regraComissaoId)
@@ -314,6 +314,11 @@ export type EntradaContracheque = {
   apuracao: ApuracaoMes | null
   /** Valor vendido no mês (base da comissão). */
   baseComissao: number
+  /**
+   * Comissão já calculada pela regra de Vendas (com produtos de % próprio e devoluções).
+   * Quando vem, substitui o cálculo simples de `comissao` sobre `baseComissao`.
+   */
+  valorComissao?: number
 }
 
 function diasNoMes(competencia: string) {
@@ -418,7 +423,7 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     proventos.push({ codigo: '015', descricao: `Adicional noturno ${config.adicionalNoturno}%`, referencia: `${horas.toFixed(2).replace('.', ',')} h`, valor })
   }
 
-  const comissao = calcularComissao(e.comissao, e.baseComissao)
+  const comissao = e.valorComissao ?? calcularComissao(e.comissao, e.baseComissao)
   if (e.comissao) {
     variaveis += comissao
     proventos.push({

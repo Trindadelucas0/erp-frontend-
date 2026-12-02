@@ -4,7 +4,7 @@
  * Pessoas › Contra cheques — gera os contracheques do mês com base no ponto
  * (faltas, atrasos, extras, dias trabalhados) e na regra de salário de cada cargo.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { BadgeStatus } from '@/components/ui/badge-status'
@@ -12,7 +12,6 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { Modal } from '@/components/ui/modal'
-import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
 import {
@@ -26,8 +25,7 @@ import {
   nomeCompetencia,
   useColecao,
 } from '@/components/pessoas/comum'
-import { formatarMoeda, formatarValor, interpretarValor, regraDoCargo, type Contracheque, type RegraComissao, type RegraSalario } from '@/lib/rh/folha'
-import type { Funcionario } from '@/lib/funcionarios'
+import { formatarMoeda, type Contracheque } from '@/lib/rh/folha'
 
 function mesAnterior(c: string) {
   const [a, m] = c.split('-').map(Number)
@@ -38,33 +36,10 @@ function mesAnterior(c: string) {
 function ConteudoContracheques() {
   const [competencia, setCompetencia] = useState(mesAnterior(competenciaAtual()))
   const contracheques = useColecao<Contracheque>(`/contracheques?competencia=${competencia}`, 'contracheques')
-  const funcionarios = useColecao<Funcionario>('/funcionarios', 'funcionarios')
-  const regras = useColecao<RegraSalario>('/regras-salario', 'regras')
-  const comissoes = useColecao<RegraComissao>('/regras-comissao', 'regras')
-  const [bases, setBases] = useState<Record<string, string>>({})
   const [gerando, setGerando] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const [abertoId, setAbertoId] = useState<string | null>(null)
   const [alterando, setAlterando] = useState(false)
-
-  const comComissao = useMemo(
-    () =>
-      funcionarios.itens
-        .filter((f) => !f.dataDesligamento || f.dataDesligamento >= `${competencia}-01`)
-        .map((f) => {
-          const regra = regraDoCargo(regras.itens, f.cargoId)
-          const comissao = comissoes.itens.find((c) => c.id === regra?.regraComissaoId)
-          return comissao ? { f, comissao } : null
-        })
-        .filter((x): x is { f: Funcionario; comissao: RegraComissao } => !!x),
-    [funcionarios.itens, regras.itens, comissoes.itens, competencia]
-  )
-
-  useEffect(() => {
-    const inicial: Record<string, string> = {}
-    for (const c of contracheques.itens) if (c.baseComissao) inicial[c.funcionarioId] = formatarValor(c.baseComissao)
-    setBases(inicial)
-  }, [contracheques.itens])
 
   const totais = contracheques.itens.reduce(
     (t, c) => ({ proventos: t.proventos + c.totalProventos, descontos: t.descontos + c.totalDescontos, liquido: t.liquido + c.liquido }),
@@ -73,15 +48,9 @@ function ConteudoContracheques() {
   const fechados = contracheques.itens.filter((c) => c.status === 'fechado').length
 
   async function gerar() {
-    const basesComissao: Record<string, number> = {}
-    for (const { f } of comComissao) {
-      const v = interpretarValor(bases[f.id] ?? '')
-      if (v != null && Number.isNaN(v)) return setMensagem({ tipo: 'erro', texto: `Valor vendido de ${f.nome} inválido. Ex.: 45.000,00` })
-      basesComissao[f.id] = v ?? 0
-    }
     setGerando(true)
     try {
-      const { data } = await clienteHttp.post<{ total: number }>('/contracheques/gerar', { competencia, basesComissao })
+      const { data } = await clienteHttp.post<{ total: number }>('/contracheques/gerar', { competencia })
       setMensagem({
         tipo: 'sucesso',
         texto: `${data.total} contracheque(s) de ${nomeCompetencia(competencia)} gerado(s).${fechados ? ` ${fechados} fechado(s) foram mantidos sem alteração.` : ''}`,
@@ -119,23 +88,10 @@ function ConteudoContracheques() {
         acoes={<SeletorCompetencia valor={competencia} aoMudar={setCompetencia} rotulo="Competência" />}
       >
         <div className="mb-4 space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-semibold">1. Vendas do mês (base da comissão)</p>
-          {comComissao.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nenhum funcionário com comissão (defina em Pessoas › Salários).</p>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {comComissao.map(({ f, comissao }) => (
-                <div key={f.id} className="space-y-1.5">
-                  <label htmlFor={`vendas-${f.id}`} className="text-sm font-medium">
-                    {f.nome} <span className="font-normal text-muted-foreground">({comissao.nome})</span>
-                  </label>
-                  <input id={`vendas-${f.id}`} name={`vendas-${f.id}`} inputMode="decimal" placeholder="Valor vendido no mês, ex.: 45.000,00" value={bases[f.id] ?? ''}
-                    onChange={(e) => setBases((b) => ({ ...b, [f.id]: e.target.value }))} className={classesCampo} />
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="text-sm font-semibold">2. Gerar</p>
+          <p className="text-sm text-muted-foreground">
+            A comissão sai sozinha das vendas do mês de cada vendedor, pela regra de comissão escolhida na regra de salário do cargo (Pessoas › Salários) — o
+            mesmo cálculo de Relatórios › Comissão.
+          </p>
           <BotaoPrimario type="button" onClick={gerar} disabled={gerando}>
             {gerando ? 'Calculando...' : contracheques.itens.length ? `Recalcular contracheques de ${nomeCompetencia(competencia)}` : `Gerar contracheques de ${nomeCompetencia(competencia)}`}
           </BotaoPrimario>

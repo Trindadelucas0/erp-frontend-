@@ -2,6 +2,8 @@
  * Comissão de vendas (Configurações › Vendas › Comissão de Vendas).
  *
  * Várias regras, cada uma para todos ou alguns vendedores (a do vendedor ganha da de todos).
+ * Se o cargo do vendedor tem regra de salário (Pessoas › Salários), vale a comissão escolhida
+ * lá — inclusive "Sem comissão" (ver regraEfetiva).
  * Na regra, o percentual (ou as faixas progressivas) vale para todos os produtos; alguns
  * produtos podem ter um percentual próprio, maior ou menor, que substitui o da regra.
  * Faixas progressivas: cada parte do total vendido no período paga o percentual da sua faixa
@@ -151,6 +153,18 @@ export function regraDoVendedor(c: Pick<ConfigComissaoVendas, 'regras'>, vendedo
   return c.regras.find((r) => r.vendedorIds.includes(vendedorId)) ?? c.regras.find((r) => !r.vendedorIds.length) ?? null
 }
 
+/**
+ * Regra que vale para o vendedor. A regra de salário do cargo (Pessoas › Salários) manda:
+ *   - escolhaDoCargo undefined → o cargo não tem regra de salário: vale a escolha por vendedor;
+ *   - null/'' → a regra de salário diz "Sem comissão";
+ *   - id → a regra de comissão escolhida no cargo (null se ela foi excluída).
+ */
+export function regraEfetiva(c: Pick<ConfigComissaoVendas, 'regras'>, vendedorId: string, escolhaDoCargo?: string | null): RegraComissaoNomeada | null {
+  if (escolhaDoCargo === undefined) return regraDoVendedor(c, vendedorId)
+  if (!escolhaDoCargo) return null
+  return c.regras.find((r) => r.id === escolhaDoCargo) ?? null
+}
+
 /** Percentual próprio do produto na regra, ou null (segue o da regra). */
 export function percentualEspecial(r: RegraComissaoNomeada, produtoId: string | null | undefined): number | null {
   if (!produtoId) return null
@@ -211,8 +225,14 @@ export type ResultadoComissao = {
  * percentual próprio paga o dele; o resto entra na base da regra (percentual ou faixas).
  * As devoluções saem das bases na proporção do que foi vendido.
  */
-export function calcularComissaoVendedor(c: ConfigComissaoVendas, vendedorId: string, itens: ItemComissao[], devolucoes: number): ResultadoComissao {
-  const regra = regraDoVendedor(c, vendedorId)
+export function calcularComissaoVendedor(
+  c: ConfigComissaoVendas,
+  vendedorId: string,
+  itens: ItemComissao[],
+  devolucoes: number,
+  escolhaDoCargo?: string | null
+): ResultadoComissao {
+  const regra = regraEfetiva(c, vendedorId, escolhaDoCargo)
   let baseRegra = 0
   let baseSemComissao = 0
   const especiais = new Map<number, number>()

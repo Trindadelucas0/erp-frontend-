@@ -368,8 +368,9 @@ export function PainelComissaoVendas() {
               Regras de comissão ({config.regras.length})
             </h3>
             <p className="text-xs text-muted-foreground">
-              Cada vendedor usa a regra dele (se houver) ou a regra de todos os vendedores. Na regra, todos os produtos seguem o percentual dela, menos os da
-              lista “comissão diferente”. Produto sem “Gera comissão” no cadastro nunca paga comissão.
+              Quem manda é a regra de salário do cargo (Pessoas › Salários › campo “Comissão de vendas”): o vendedor usa a regra escolhida lá, ou nenhuma se
+              lá estiver “Sem comissão”. Só se o cargo não tiver regra de salário vale a escolha de vendedores abaixo (a regra dele, ou a de todos). Na regra,
+              todos os produtos seguem o percentual dela, menos os da lista “comissão diferente”. Produto sem “Gera comissão” no cadastro nunca paga comissão.
             </p>
           </div>
           {config.regras.map((r, i) => (

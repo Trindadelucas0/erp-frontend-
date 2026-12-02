@@ -2,7 +2,8 @@
 
 /**
  * Pessoas › Salários — regras de salário por cargo (ex.: Vendedor = Mínimo + Comissão;
- * Logística = Mínimo + V.A. por dia), regras de comissão e os valores legais da folha.
+ * Logística = Mínimo + V.A. por dia) e os valores legais da folha. A comissão é escolhida entre
+ * as regras de Configurações › Vendas › Comissão de Vendas.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Trash2 } from 'lucide-react'
@@ -20,20 +21,16 @@ import { cn } from '@/lib/utils'
 import { Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import {
   CONFIG_FOLHA_PADRAO,
-  calcularComissao,
   calcularInss,
   calcularIrrf,
   cargosDaRegra,
-  descreverRegraComissao,
   descreverRegraSalario,
   formatarMoeda,
   formatarValor,
   interpretarValor,
   validarConfigFolha,
-  validarRegraComissao,
   validarRegraSalario,
   type ConfigFolha,
-  type RegraComissao,
   type RegraSalario,
 } from '@/lib/rh/folha'
 import type { Cargo } from '@/lib/rh/desempenho'
@@ -42,7 +39,7 @@ import type { SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
 /** AAAA-MM-DD → DD/MM/AAAA */
 const dataBr = (iso: string) => iso.split('-').reverse().join('/')
 
-type Aba = 'salarios' | 'comissoes' | 'legais'
+type Aba = 'salarios' | 'legais'
 
 // ─── Formulários em texto (valores digitados em R$ / %) ──────────────────────
 
@@ -101,55 +98,21 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
   }
 }
 
-type FormComissao = {
-  nome: string
-  tipo: 'percentual' | 'faixas'
-  percentual: string
-  faixas: { ate: string; percentual: string }[]
-}
-
-const COMISSAO_VAZIA: FormComissao = {
-  nome: '',
-  tipo: 'percentual',
-  percentual: '',
-  faixas: [
-    { ate: '20.000,00', percentual: '1' },
-    { ate: '', percentual: '2' },
-  ],
-}
-
 function pct(t: string) {
   const v = Number(String(t).replace(',', '.'))
   return Number.isFinite(v) ? v : NaN
 }
 
-function formParaComissao(f: FormComissao): Omit<RegraComissao, 'id'> {
-  return {
-    nome: f.nome.trim(),
-    tipo: f.tipo,
-    percentual: f.tipo === 'percentual' ? pct(f.percentual) : null,
-    faixas:
-      f.tipo === 'faixas'
-        ? f.faixas.map((x) => ({ ate: x.ate.trim() ? interpretarValor(x.ate) ?? NaN : null, percentual: pct(x.percentual) }))
-        : [],
-  }
-}
-
-function comissaoParaForm(r: RegraComissao): FormComissao {
-  return {
-    nome: r.nome,
-    tipo: r.tipo,
-    percentual: r.percentual != null ? String(r.percentual).replace('.', ',') : '',
-    faixas: (r.faixas ?? []).map((x) => ({ ate: formatarValor(x.ate), percentual: String(x.percentual).replace('.', ',') })),
-  }
-}
+/** Regra de comissão de Configurações › Vendas › Comissão (lista vinda de /regras-comissao). */
+type RegraComissaoVendas = { id: string; nome: string; descricao: string }
+type ComissoesVendas = { regras: RegraComissaoVendas[]; ativo: boolean; carregado: boolean }
 
 // ─── Página ──────────────────────────────────────────────────────────────────
 
 function ConteudoSalarios() {
   const [aba, setAba] = useState<Aba>('salarios')
   const regras = useColecao<RegraSalario>('/regras-salario', 'regras')
-  const comissoes = useColecao<RegraComissao>('/regras-comissao', 'regras')
+  const [comissoes, setComissoes] = useState<ComissoesVendas>({ regras: [], ativo: true, carregado: false })
   const cargos = useColecao<Cargo>('/cargos', 'cargos')
   const [config, setConfig] = useState<ConfigFolha>(CONFIG_FOLHA_PADRAO)
   const [configCarregada, setConfigCarregada] = useState(false)
@@ -164,6 +127,10 @@ function ConteudoSalarios() {
         setConfigCarregada(true)
       })
       .catch(() => undefined)
+    clienteHttp
+      .get<{ regras: RegraComissaoVendas[]; ativo: boolean }>('/regras-comissao')
+      .then(({ data }) => setComissoes({ regras: data.regras ?? [], ativo: data.ativo !== false, carregado: true }))
+      .catch(() => setComissoes((c) => ({ ...c, carregado: true })))
     // Se o Banco Central não responder, a tela segue normal (sem aviso).
     clienteHttp
       .get<SalarioMinimoOficial>('/configuracoes-rh/salario-minimo-oficial')
@@ -203,14 +170,12 @@ function ConteudoSalarios() {
           aoMudar={(id) => setAba(id as Aba)}
           abas={[
             { id: 'salarios', rotulo: 'Regras de salário', contador: regras.itens.length },
-            { id: 'comissoes', rotulo: 'Regras de comissão', contador: comissoes.itens.length },
             { id: 'legais', rotulo: 'Valores legais (mínimo, INSS, IRRF)' },
           ]}
         />
         {aba === 'salarios' && (
-          <AbaRegrasSalario regras={regras} comissoes={comissoes.itens} cargos={cargos.itens} config={config} aoMensagem={setMensagem} />
+          <AbaRegrasSalario regras={regras} comissoes={comissoes} cargos={cargos.itens} config={config} aoMensagem={setMensagem} />
         )}
-        {aba === 'comissoes' && <AbaComissoes comissoes={comissoes} regras={regras.itens} aoMensagem={setMensagem} />}
         {aba === 'legais' && <AbaValoresLegais config={config} aoSalvar={(c) => { setConfig(c); setMensagem('Valores legais atualizados.') }} />}
       </CardPadrao>
     </div>
@@ -225,7 +190,7 @@ function AbaRegrasSalario({
   aoMensagem,
 }: {
   regras: ReturnType<typeof useColecao<RegraSalario>>
-  comissoes: RegraComissao[]
+  comissoes: ComissoesVendas
   cargos: Cargo[]
   config: ConfigFolha
   aoMensagem: (m: string) => void
@@ -257,7 +222,10 @@ function AbaRegrasSalario({
 
   function abrir(r?: RegraSalario) {
     setIdEdicao(r?.id ?? null)
-    setForm(r ? regraParaForm(r) : REGRA_VAZIA)
+    const f = r ? regraParaForm(r) : REGRA_VAZIA
+    // Regra de comissão excluída em Configurações: volta para "Sem comissão".
+    if (f.regraComissaoId && comissoes.carregado && !comissoes.regras.some((c) => c.id === f.regraComissaoId)) f.regraComissaoId = ''
+    setForm(f)
     setTentou(false)
     setErro('')
     setAberto(true)
@@ -325,7 +293,7 @@ function AbaRegrasSalario({
                     .filter(Boolean)
                     .join(', ') || '—'}
                 </td>
-                <td className="px-2 py-2 text-muted-foreground">{descreverRegraSalario(r, config, comissoes)}</td>
+                <td className="px-2 py-2 text-muted-foreground">{descreverRegraSalario(r, config, comissoes.regras)}</td>
               </LinhaTabelaClicavel>
             ))}
           </tbody>
@@ -412,15 +380,24 @@ function AbaRegrasSalario({
           </fieldset>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <SelectNativo
-              rotulo="+ Comissão"
-              name="regraComissaoId"
-              valor={form.regraComissaoId}
-              aoMudar={(v) => setForm((f) => ({ ...f, regraComissaoId: v }))}
-              opcoes={comissoes.map((c) => ({ valor: c.id, rotulo: `${c.nome} — ${descreverRegraComissao(c)}` }))}
-              placeholder="Sem comissão"
-              dica={comissoes.length ? undefined : 'Cadastre na aba “Regras de comissão”.'}
-            />
+            <div className="space-y-1">
+              <SelectNativo
+                rotulo="+ Comissão de vendas"
+                name="regraComissaoId"
+                valor={form.regraComissaoId}
+                aoMudar={(v) => setForm((f) => ({ ...f, regraComissaoId: v }))}
+                opcoes={comissoes.regras.map((c) => ({ valor: c.id, rotulo: `${c.nome} — ${c.descricao}` }))}
+                placeholder="Sem comissão"
+                dica={
+                  comissoes.carregado && !comissoes.regras.length
+                    ? 'Nenhuma regra cadastrada. Cadastre em Configurações › Vendas › Comissão de Vendas.'
+                    : 'Regras de Configurações › Vendas › Comissão de Vendas. A escolhida aqui vale para os funcionários destes cargos; o valor sai das vendas do mês.'
+                }
+              />
+              {form.regraComissaoId && !comissoes.ativo && (
+                <p className="text-xs text-destructive">A comissão de vendas está desligada em Configurações: o contracheque não paga comissão.</p>
+              )}
+            </div>
             <InputPadrao
               rotulo="+ Vale-alimentação por dia trabalhado (R$)"
               name="valeAlimentacaoDia"
@@ -503,157 +480,6 @@ function AbaRegrasSalario({
             {interpretarValor(form.valeAlimentacaoDia) ? ` + V.A. ${formatarMoeda(interpretarValor(form.valeAlimentacaoDia))}/dia` : ''}
             {form.adicionais.length ? ` + ${form.adicionais.length} adicional(is)` : ''}
           </Aviso>
-        </form>
-      </Modal>
-    </>
-  )
-}
-
-function AbaComissoes({
-  comissoes,
-  regras,
-  aoMensagem,
-}: {
-  comissoes: ReturnType<typeof useColecao<RegraComissao>>
-  regras: RegraSalario[]
-  aoMensagem: (m: string) => void
-}) {
-  const [aberto, setAberto] = useState(false)
-  const [idEdicao, setIdEdicao] = useState<string | null>(null)
-  const [form, setForm] = useState<FormComissao>(COMISSAO_VAZIA)
-  const [simulacao, setSimulacao] = useState('50.000,00')
-  const [tentou, setTentou] = useState(false)
-  const [salvando, setSalvando] = useState(false)
-  const [erro, setErro] = useState('')
-  const dados = useMemo(() => formParaComissao(form), [form])
-  const erros = useMemo(() => validarRegraComissao(dados), [dados])
-
-  function abrir(r?: RegraComissao) {
-    setIdEdicao(r?.id ?? null)
-    setForm(r ? comissaoParaForm(r) : { ...COMISSAO_VAZIA, faixas: COMISSAO_VAZIA.faixas.map((x) => ({ ...x })) })
-    setTentou(false)
-    setErro('')
-    setAberto(true)
-  }
-
-  async function salvar(e: FormEvent) {
-    e.preventDefault()
-    setTentou(true)
-    if (Object.keys(erros).length) return setErro('Corrija os itens destacados antes de salvar.')
-    setSalvando(true)
-    try {
-      if (idEdicao) await clienteHttp.put(`/regras-comissao/${idEdicao}`, dados)
-      else await clienteHttp.post('/regras-comissao', dados)
-      setAberto(false)
-      aoMensagem(`Comissão ${dados.nome} salva.`)
-      await comissoes.recarregar()
-    } catch (err) {
-      setErro(mensagemDeErroApi(err, 'Não foi possível salvar a comissão.'))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  async function excluir() {
-    if (!idEdicao) return
-    if (regras.some((r) => r.regraComissaoId === idEdicao)) return setErro('Esta comissão está em uso numa regra de salário. Tire de lá antes de excluir.')
-    setSalvando(true)
-    try {
-      await clienteHttp.delete(`/regras-comissao/${idEdicao}`)
-      setAberto(false)
-      aoMensagem(`Comissão ${form.nome} excluída.`)
-      await comissoes.recarregar()
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  const valorSimulado = interpretarValor(simulacao) ?? 0
-
-  return (
-    <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">A comissão é calculada sobre o valor vendido no mês, informado ao gerar o contracheque.</p>
-        <BotaoPrimario type="button" onClick={() => abrir()}>+ Nova regra de comissão</BotaoPrimario>
-      </div>
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[640px] text-sm">
-          <thead>
-            <tr className="border-b border-border bg-muted/50">
-              <Th>Comissão</Th>
-              <Th>Cálculo</Th>
-              <Th>Usada em</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {comissoes.carregando && <LinhasCarregando colunas={3} />}
-            {!comissoes.carregando && !comissoes.itens.length && <LinhaVazia colunas={3}>Nenhuma regra de comissão.</LinhaVazia>}
-            {comissoes.itens.map((c) => (
-              <LinhaTabelaClicavel key={c.id} aoClicar={() => abrir(c)} ariaLabel={`Abrir comissão ${c.nome}`}>
-                <td className="px-2 py-2 font-medium">{c.nome}</td>
-                <td className="px-2 py-2 text-muted-foreground">{descreverRegraComissao(c)}</td>
-                <td className="px-2 py-2 text-muted-foreground">{regras.filter((r) => r.regraComissaoId === c.id).map((r) => r.nome).join(', ') || '—'}</td>
-              </LinhaTabelaClicavel>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <Modal
-        aberto={aberto}
-        aoFechar={() => !salvando && setAberto(false)}
-        titulo={idEdicao ? `Editar comissão — ${form.nome}` : 'Nova regra de comissão'}
-        largura="2xl"
-        rodape={
-          <>
-            {idEdicao && (
-              <Button type="button" variant="outline" className="mr-auto text-destructive" onClick={excluir} disabled={salvando}>Excluir comissão</Button>
-            )}
-            <Button type="button" variant="outline" onClick={() => setAberto(false)} disabled={salvando}>Cancelar</Button>
-            <BotaoPrimario type="submit" form="form-comissao" disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar comissão'}</BotaoPrimario>
-          </>
-        }
-      >
-        <form id="form-comissao" onSubmit={salvar} noValidate className="space-y-4">
-          {erro && <Aviso tipo="erro">{erro}</Aviso>}
-          <InputPadrao rotulo="Nome da comissão" name="nome" obrigatorio placeholder="Ex.: Vendas 2%" value={form.nome} onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))} mensagemDeErro={tentou ? erros.nome : undefined} />
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Tipo de cálculo</legend>
-            <div className="flex flex-wrap gap-4">
-              {([
-                ['percentual', 'Percentual único sobre o vendido'],
-                ['faixas', 'Faixas progressivas (escalonado)'],
-              ] as const).map(([valor, rotulo]) => (
-                <label key={valor} htmlFor={`tipo-${valor}`} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input id={`tipo-${valor}`} type="radio" name="tipo" value={valor} checked={form.tipo === valor} onChange={() => setForm((f) => ({ ...f, tipo: valor }))} className="size-4" />
-                  {rotulo}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {form.tipo === 'percentual' ? (
-            <InputPadrao rotulo="Percentual (%)" name="percentual" inputMode="decimal" placeholder="Ex.: 2" value={form.percentual} onChange={(e) => setForm((f) => ({ ...f, percentual: e.target.value }))} mensagemDeErro={tentou ? erros.percentual : undefined} className="w-40" />
-          ) : (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Faixas</legend>
-              <p className="text-xs text-muted-foreground">Cada faixa paga o seu percentual sobre a parte das vendas dentro dela. Deixe o “até” da última faixa vazio.</p>
-              {form.faixas.map((x, i) => (
-                <div key={i} className="flex flex-wrap items-end gap-2">
-                  <InputPadrao rotulo={`Faixa ${i + 1}: vendas até (R$)`} name={`faixa-${i}-ate`} inputMode="decimal" placeholder={i === form.faixas.length - 1 ? 'sem limite' : 'Ex.: 20.000,00'} value={x.ate} onChange={(e) => setForm((f) => ({ ...f, faixas: f.faixas.map((y, idx) => (idx === i ? { ...y, ate: e.target.value } : y)) }))} className="w-48" />
-                  <InputPadrao rotulo="Percentual (%)" name={`faixa-${i}-percentual`} inputMode="decimal" value={x.percentual} onChange={(e) => setForm((f) => ({ ...f, faixas: f.faixas.map((y, idx) => (idx === i ? { ...y, percentual: e.target.value } : y)) }))} className="w-28" />
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm((f) => ({ ...f, faixas: f.faixas.filter((_, idx) => idx !== i) }))}>Remover</Button>
-                </div>
-              ))}
-              <Button type="button" variant="outline" size="sm" onClick={() => setForm((f) => ({ ...f, faixas: [...f.faixas, { ate: '', percentual: '' }] }))}>+ Faixa</Button>
-              {tentou && erros.faixas && <p className="text-sm text-destructive">{erros.faixas}</p>}
-            </fieldset>
-          )}
-          <div className="rounded-md border border-border p-3">
-            <InputPadrao rotulo="Simular: vendas no mês (R$)" name="simulacao" inputMode="decimal" value={simulacao} onChange={(e) => setSimulacao(e.target.value)} className="w-48" />
-            <p className="mt-2 text-sm">
-              Comissão: <strong>{Object.keys(erros).length ? '—' : formatarMoeda(calcularComissao({ ...dados, id: 'simulacao' }, valorSimulado))}</strong>
-            </p>
-          </div>
         </form>
       </Modal>
     </>

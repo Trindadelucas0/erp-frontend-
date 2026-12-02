@@ -57,6 +57,23 @@ describe('Comissão de vendas', () => {
     expect(calcularComissaoVendedor(c, 'bruno', itens, 1500).comissao).toBe(10 + 25 + 2.5)
   })
 
+  it('a regra de salário do cargo manda na regra do vendedor', () => {
+    const c = completarConfigComissao({
+      regras: [
+        { id: 'g', nome: 'Geral', vendedorIds: [], tipo: 'percentual', percentual: 2, faixas: [], produtosEspeciais: [] },
+        { id: 'ana', nome: 'Ana', vendedorIds: ['ana'], tipo: 'percentual', percentual: 3, faixas: [], produtosEspeciais: [] },
+      ],
+    })
+    const itens = [{ valor: 1000, geraComissao: true, produtoId: 'cimento' }]
+    // Cargo sem regra de salário: vale a escolha por vendedor.
+    expect(calcularComissaoVendedor(c, 'ana', itens, 0).comissao).toBe(30)
+    // Cargo escolheu a regra "Geral": vale ela, mesmo a Ana tendo regra própria.
+    expect(calcularComissaoVendedor(c, 'ana', itens, 0, 'g').comissao).toBe(20)
+    // Cargo com "Sem comissão", ou regra excluída: não paga.
+    expect(calcularComissaoVendedor(c, 'ana', itens, 0, null)).toMatchObject({ comissao: 0, regra: null })
+    expect(calcularComissaoVendedor(c, 'ana', itens, 0, 'excluida').comissao).toBe(0)
+  })
+
   it('validação', () => {
     expect(validarConfigComissao(CONFIG_COMISSAO_PADRAO)).toBe('')
     const regra = CONFIG_COMISSAO_PADRAO.regras[0]

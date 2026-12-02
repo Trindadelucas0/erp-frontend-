@@ -25,7 +25,9 @@ import {
   validarConfigComissao,
   type ConfigComissaoVendas,
   type ItemComissao,
+  type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
+import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, type Promocao } from '@/lib/vendas/promocoes'
 import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
 import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
@@ -674,14 +676,24 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
   }
 }
 
-function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
-  const p = periodo(query)
-  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
-  const restrito = ehVendedorRestrito(banco, usuario)
+type VendasDoVendedor = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: number }
+
+/**
+ * Comissão escolhida na regra de salário do cargo do funcionário (Pessoas › Salários):
+ * undefined = o cargo não tem regra de salário; null = "Sem comissão"; senão o id da regra.
+ */
+export function escolhaComissaoDoCargo(banco: Banco, funcionarioId: string): string | null | undefined {
+  const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
+  if (!f) return undefined
+  const regra = regraDoCargo(colecao(banco, 'regrasSalario') as unknown as RegraSalario[], f.cargoId as string | undefined)
+  if (!regra) return undefined
+  return regra.regraComissaoId || null
+}
+
+/** Vendas (itens e devoluções) de cada vendedor no período, pelo momento da configuração. */
+function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inicio: string; fim: string }, soDoVendedor?: string): Map<string, VendasDoVendedor> {
   const produtos = colecao(banco, 'produtos')
-  const funcionarios = colecao(banco, 'funcionarios')
-  type Acumulado = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: number }
-  const porVendedor = new Map<string, Acumulado>()
+  const porVendedor = new Map<string, VendasDoVendedor>()
   const acumulado = (v: string) => {
     if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: 0 })
     return porVendedor.get(v)!
@@ -693,7 +705,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
     const dataBase = config.momento === 'pago' ? (pago ? String(pago.recebidoEm ?? ped.data).slice(0, 10) : '') : String(ped.data ?? '')
     if (!dentro(dataBase, p)) continue
     const vendedor = vendedorDoPedido(banco, ped)
-    if (!vendedor || (restrito && vendedor !== usuario.id)) continue
+    if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     const a = acumulado(vendedor)
     let valorPedido = 0
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
@@ -709,11 +721,51 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
     if (['cancelada', 'solicitada'].includes(String(d.status)) || !dentro(d.data ?? d.createdAt, p)) continue
     const ped = pedidos.find((x) => x.id === d.pedidoId)
     const vendedor = ped ? vendedorDoPedido(banco, ped) : ''
-    if (!vendedor || (restrito && vendedor !== usuario.id)) continue
+    if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     acumulado(vendedor).devolucoes += num(d.total ?? d.valorTotal)
   }
+  return porVendedor
+}
+
+/** Por que o vendedor está sem regra (texto da coluna "Regra"). */
+function textoSemRegra(escolha: string | null | undefined): string {
+  if (escolha === null) return 'Sem comissão (regra de salário do cargo)'
+  if (escolha) return 'A regra de comissão escolhida no cargo foi excluída'
+  return 'Nenhuma regra para este vendedor'
+}
+
+/**
+ * Comissão do funcionário na competência (AAAA-MM), para o contracheque. Mesmo cálculo de
+ * Relatórios › Comissão. null = sem comissão (sem regra ou comissão desligada).
+ */
+export function comissaoDoFuncionario(
+  banco: Banco,
+  funcionarioId: string,
+  competencia: string
+): { regra: RegraComissaoNomeada; base: number; comissao: number } | null {
+  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+  if (!config.ativo) return null
+  const [a, m] = competencia.split('-').map(Number)
+  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate()
+  const p = { inicio: `${competencia}-01`, fim: `${competencia}-${String(ultimo).padStart(2, '0')}` }
+  const escolha = escolhaComissaoDoCargo(banco, funcionarioId)
+  const vendas = vendasPorVendedor(banco, config, p, funcionarioId).get(funcionarioId) ?? { itens: [], pedidos: [], devolucoes: 0 }
+  // Cargo sem regra de salário e sem venda no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
+  if (escolha === undefined && !vendas.pedidos.length) return null
+  const calculo = calcularComissaoVendedor(config, funcionarioId, vendas.itens, vendas.devolucoes, escolha)
+  if (!calculo.regra) return null
+  return { regra: calculo.regra, base: arred(calculo.baseRegra + calculo.baseEspecial), comissao: calculo.comissao }
+}
+
+function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
+  const p = periodo(query)
+  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+  const restrito = ehVendedorRestrito(banco, usuario)
+  const funcionarios = colecao(banco, 'funcionarios')
+  const porVendedor = vendasPorVendedor(banco, config, p, restrito ? String(usuario.id) : undefined)
   const vendedores = [...porVendedor.entries()].map(([vendedorId, a]) => {
-    const calculo = calcularComissaoVendedor(config, vendedorId, a.itens, a.devolucoes)
+    const escolha = escolhaComissaoDoCargo(banco, vendedorId)
+    const calculo = calcularComissaoVendedor(config, vendedorId, a.itens, a.devolucoes, escolha)
     return {
       vendedorId,
       nome: String(funcionarios.find((f) => f.id === vendedorId)?.nome ?? vendedorId),
@@ -724,7 +776,9 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       baseEspecial: calculo.baseEspecial,
       comissao: config.ativo ? calculo.comissao : 0,
       baseSemComissao: calculo.baseSemComissao,
-      regra: calculo.regra ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)}` : 'Nenhuma regra para este vendedor',
+      regra: calculo.regra
+        ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)}${escolha ? ' (regra de salário do cargo)' : ''}`
+        : textoSemRegra(escolha),
       pedidos: a.pedidos.sort((x, y) => x.data.localeCompare(y.data)),
     }
   })

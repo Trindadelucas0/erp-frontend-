@@ -40,6 +40,8 @@ import {
 } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { contasDaPessoa, gravarContasDaPessoa, type ContaBancariaPessoa } from '@/lib/servidor/contas-pessoa'
+import { comissaoDoFuncionario } from '@/lib/servidor/vendas-gestao'
+import { completarConfigComissao, descreverRegra, type ConfigComissaoVendas } from '@/lib/vendas/comissao'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -131,6 +133,16 @@ export async function tratarPessoas(
       return { corpo: { ano, feriados: feriadosDoAno(ano, cal), calendario: cal, ok: true } }
     }
     return null
+  }
+
+  // Regras de comissão: são as de Configurações › Vendas › Comissão (cadastro único).
+  // Esta rota só lista, para a regra de salário escolher e o RH não precisar de acesso a Configurações.
+  if (recurso === 'regras-comissao') {
+    if (metodo !== 'GET') return falha('As regras de comissão são cadastradas em Configurações › Vendas › Comissão de Vendas.', 405)
+    const banco = await lerBanco()
+    const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+    const regras = config.regras.map((r) => ({ id: r.id, nome: r.nome, descricao: descreverRegra(r) }))
+    return { corpo: { regras, ativo: config.ativo, total: regras.length } }
   }
 
   // Salário mínimo publicado pelo Banco Central (só consulta; quem salva é o RH).
@@ -401,7 +413,6 @@ export async function tratarPessoas(
   if (recurso === 'contracheques' && id === 'gerar' && metodo === 'POST') {
     const competencia = String(corpo.competencia ?? '')
     if (!/^\d{4}-\d{2}$/.test(competencia)) return falha('Informe a competência (mês/ano).')
-    const bases = (corpo.basesComissao ?? {}) as Record<string, number>
     const { data: hoje } = agoraLocal()
     const gerados = await alterarBanco((banco) => {
       const config = configFolha(banco)
@@ -409,15 +420,9 @@ export async function tratarPessoas(
       const fechados = new Set(
         contracheques.filter((c) => c.competencia === competencia && c.status === 'fechado').map((c) => c.funcionarioId)
       )
-      const rascunhosAnteriores = new Map(
-        contracheques
-          .filter((c) => c.competencia === competencia && c.status !== 'fechado')
-          .map((c) => [String(c.funcionarioId), c])
-      )
       banco.contracheques = contracheques.filter((c) => !(c.competencia === competencia && c.status !== 'fechado'))
       const lista = colecao(banco, 'contracheques')
       const regras = colecao(banco, 'regrasSalario') as unknown as RegraSalario[]
-      const comissoes = colecao(banco, 'regrasComissao') as unknown as RegraComissao[]
       const jornadas = colecao(banco, 'jornadas') as unknown as Jornada[]
       const registros = colecao(banco, 'registrosPonto')
       const novos: Registro[] = []
@@ -427,7 +432,11 @@ export async function tratarPessoas(
         const desligamento = (f.dataDesligamento as string) || null
         if (!diasDeContratoNoMes(competencia, admissao, desligamento)) continue
         const regra = regraDoCargo(regras, f.cargoId as string | undefined)
-        const comissao = regra?.regraComissaoId ? comissoes.find((c) => c.id === regra.regraComissaoId) ?? null : null
+        // Comissão pelas vendas do mês (mesmo cálculo de Relatórios › Comissão).
+        const vendas = comissaoDoFuncionario(banco, String(f.id), competencia)
+        const comissao: RegraComissao | null = vendas
+          ? { id: vendas.regra.id, nome: vendas.regra.nome, tipo: vendas.regra.tipo, percentual: vendas.regra.percentual, faixas: vendas.regra.faixas }
+          : null
         const jornada = jornadas.find((j) => j.id === f.jornadaId) ?? null
         const apuracao = jornada
           ? apurarMes(
@@ -439,8 +448,7 @@ export async function tratarPessoas(
               { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia) }
             )
           : null
-        const anterior = rascunhosAnteriores.get(f.id)
-        const baseComissao = Number(bases[f.id] ?? anterior?.baseComissao ?? 0) || 0
+        const baseComissao = vendas?.base ?? 0
         const calculado = calcularContracheque({
           competencia,
           funcionario: {
@@ -462,6 +470,7 @@ export async function tratarPessoas(
           config,
           apuracao,
           baseComissao,
+          valorComissao: vendas?.comissao,
         })
         const registro: Registro = {
           ...calculado,
