@@ -10,7 +10,7 @@
  */
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { Plus } from 'lucide-react'
+import { FileText, History, MessageSquarePlus, Plus, RotateCcw, ShoppingCart, ThumbsDown } from 'lucide-react'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
@@ -266,34 +266,92 @@ function ConteudoDaPagina() {
     void enviarAcao(reabrir, 'reabrir', { validade: novaValidade }, `Orçamento ${reabrir.numero} de volta à negociação.`)
   }
 
+  /**
+   * Ações numa linha só: a principal (Fechar pedido) com texto; as demais como ícones com nome
+   * acessível (aria-label) e dica ao passar o mouse (title).
+   */
   function Acoes({ o, situacao }: { o: Orcamento; situacao: SituacaoCrm }) {
+    const icone = 'size-8 shrink-0'
     return (
-      <div className="flex flex-wrap gap-1.5">
-        <Button type="button" variant="outline" size="sm" name={`abrir-orcamento-${o.numero}`} onClick={() => roteador.push(`/orcamentos/${o.id}`)}>
-          Abrir
-        </Button>
-        {situacao === 'negociacao' && (
-          <Button type="button" variant="outline" size="sm" name={`contato-orcamento-${o.numero}`} onClick={() => abrirContato(o)}>
-            Registrar contato
-          </Button>
-        )}
-        {(situacao === 'negociacao' || situacao === 'vencido') && (
-          <Button type="button" variant="outline" size="sm" name={`perder-orcamento-${o.numero}`} onClick={() => abrirPerda(o)}>
-            {situacao === 'vencido' ? 'Justificar: não fechou' : 'Não fechou'}
-          </Button>
-        )}
-        {(situacao === 'vencido' || situacao === 'perdido') && (
-          <Button type="button" variant="outline" size="sm" name={`reabrir-orcamento-${o.numero}`} onClick={() => abrirReabrir(o)}>
-            Reabrir negociação
-          </Button>
-        )}
+      <div className="flex flex-nowrap items-center gap-1">
         {podeAprovar && situacao === 'negociacao' && (
-          <Button type="button" size="sm" name={`fechar-pedido-${o.numero}`} disabled={finalizandoId === o.id} onClick={() => setConfirmarFinalizar({ id: o.id, numero: o.numero })}>
+          <Button
+            type="button"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            name={`fechar-pedido-${o.numero}`}
+            disabled={finalizandoId === o.id}
+            onClick={() => setConfirmarFinalizar({ id: o.id, numero: o.numero })}
+          >
+            <ShoppingCart className="mr-1 size-4" aria-hidden="true" />
             {finalizandoId === o.id ? 'Fechando…' : 'Fechar pedido'}
           </Button>
         )}
-        <Button type="button" variant="ghost" size="sm" name={`historico-orcamento-${o.numero}`} onClick={() => setHistorico(o)}>
-          Histórico
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className={icone}
+          name={`abrir-orcamento-${o.numero}`}
+          aria-label={`Abrir orçamento ${o.numero}`}
+          title="Abrir"
+          onClick={() => roteador.push(`/orcamentos/${o.id}`)}
+        >
+          <FileText className="size-4" aria-hidden="true" />
+        </Button>
+        {situacao === 'negociacao' && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className={icone}
+            name={`contato-orcamento-${o.numero}`}
+            aria-label={`Registrar contato do orçamento ${o.numero}`}
+            title="Registrar contato"
+            onClick={() => abrirContato(o)}
+          >
+            <MessageSquarePlus className="size-4" aria-hidden="true" />
+          </Button>
+        )}
+        {(situacao === 'negociacao' || situacao === 'vencido') && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className={`${icone} text-destructive`}
+            name={`perder-orcamento-${o.numero}`}
+            aria-label={situacao === 'vencido' ? `Justificar que o orçamento ${o.numero} não fechou` : `Orçamento ${o.numero} não fechou`}
+            title={situacao === 'vencido' ? 'Justificar: não fechou' : 'Não fechou'}
+            onClick={() => abrirPerda(o)}
+          >
+            <ThumbsDown className="size-4" aria-hidden="true" />
+          </Button>
+        )}
+        {(situacao === 'vencido' || situacao === 'perdido') && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className={icone}
+            name={`reabrir-orcamento-${o.numero}`}
+            aria-label={`Reabrir negociação do orçamento ${o.numero}`}
+            title="Reabrir negociação"
+            onClick={() => abrirReabrir(o)}
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={icone}
+          name={`historico-orcamento-${o.numero}`}
+          aria-label={`Histórico do orçamento ${o.numero}`}
+          title="Histórico"
+          onClick={() => setHistorico(o)}
+        >
+          <History className="size-4" aria-hidden="true" />
         </Button>
       </div>
     )
