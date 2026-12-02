@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * Pessoas › Salários › aba "Comissão de vendas" — regras de comissionamento dos vendedores:
- * várias regras (para todos ou alguns vendedores; percentual ou faixas), com produtos que
- * pagam um percentual próprio, quando a venda entra na base e devoluções. Só produtos
- * marcados "Gera comissão" pagam comissão, sempre. Tem simulador.
+ * Pessoas › Salários › aba "Comissão de vendas" — regras de comissionamento dos vendedores.
+ * Lista de regras (cada uma editada numa janela própria: nome, percentual ou faixas, produtos
+ * com percentual próprio, vendedores), configurações gerais (ligar, quando a venda conta,
+ * devoluções) com salvar próprio, e simulador. Só produtos marcados "Gera comissão" pagam.
  * O relatório Relatórios › Comissão calcula o valor de cada vendedor com esta regra.
  */
 import { FormEvent, useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -12,7 +12,10 @@ import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { classesCampo } from '@/components/ui/classes-campo'
-import { Aviso, mensagemDeErroApi } from '@/components/pessoas/comum'
+import { Aviso, LinhaVazia, Th, mensagemDeErroApi } from '@/components/pessoas/comum'
+import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
+import { Modal } from '@/components/ui/modal'
+import { cargosDaRegra, type RegraSalario } from '@/lib/rh/folha'
 import { clienteHttp } from '@/services/api'
 import {
   calcularComissaoVendedor,
@@ -300,12 +303,37 @@ function Moldura({ embutido, children }: { embutido?: boolean; children: ReactNo
   )
 }
 
+type CargoResumo = { id: string; nome: string }
+
+/** Configurações gerais (valem para todas as regras). */
+type Geral = Pick<ConfigComissaoVendas, 'ativo' | 'momento' | 'descontarDevolucoes' | 'observacoes'>
+const geralDe = (c: ConfigComissaoVendas): Geral => ({ ativo: c.ativo, momento: c.momento, descontarDevolucoes: c.descontarDevolucoes, observacoes: c.observacoes })
+
+const novaRegra = (): RegraComissaoNomeada => ({
+  id: `regra-${Date.now()}`,
+  nome: '',
+  vendedorIds: [],
+  produtosEspeciais: [],
+  tipo: 'percentual',
+  percentual: 0,
+  faixas: [],
+})
+
 export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => void; embutido?: boolean } = {}) {
+  /** Configuração como está salva no servidor. */
   const [config, setConfig] = useState<ConfigComissaoVendas | null>(null)
+  const [geral, setGeral] = useState<Geral | null>(null)
   const [vendedores, setVendedores] = useState<Funcionario[]>([])
   const [produtos, setProdutos] = useState<Produto[]>([])
+  const [regrasSalario, setRegrasSalario] = useState<RegraSalario[]>([])
+  const [cargos, setCargos] = useState<CargoResumo[]>([])
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
-  const [salvando, setSalvando] = useState(false)
+  const [salvandoGeral, setSalvandoGeral] = useState(false)
+  // Janela de uma regra: rascunho em edição (null = fechada) e se é nova.
+  const [rascunho, setRascunho] = useState<RegraComissaoNomeada | null>(null)
+  const [ehNova, setEhNova] = useState(false)
+  const [erroRegra, setErroRegra] = useState('')
+  const [salvandoRegra, setSalvandoRegra] = useState(false)
   const [simVendedor, setSimVendedor] = useState('')
   const [simProduto, setSimProduto] = useState('')
   const [simValor, setSimValor] = useState('80000')
@@ -318,122 +346,193 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
     ])
       .then(([c, f, p]) => {
         setConfig(c.data.config)
+        setGeral(geralDe(c.data.config))
         setVendedores(f.data.funcionarios.filter((x) => !x.externo && !x.dataDesligamento).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
         setProdutos((p.data.produtos ?? []).sort((a, b) => String(a.nomeVenda).localeCompare(String(b.nomeVenda), 'pt-BR')))
       })
-      .catch((e) => setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(e, 'Não foi possível carregar a regra de comissão.') }))
+      .catch((e) => setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(e, 'Não foi possível carregar as regras de comissão.') }))
+    // Só para mostrar em quais cargos cada regra é usada (não impede a tela de abrir).
+    Promise.all([clienteHttp.get<{ regras: RegraSalario[] }>('/regras-salario'), clienteHttp.get<{ cargos: CargoResumo[] }>('/cargos')])
+      .then(([r, c]) => {
+        setRegrasSalario(r.data.regras ?? [])
+        setCargos(c.data.cargos ?? [])
+      })
+      .catch(() => undefined)
   }, [])
 
-  const erroValidacao = useMemo(() => (config ? validarConfigComissao(config) : ''), [config])
+  /** Nomes dos cargos cuja regra de salário usa esta regra de comissão. */
+  const cargosQueUsam = (regraId: string) =>
+    regrasSalario
+      .filter((r) => r.regraComissaoId === regraId)
+      .flatMap((r) => cargosDaRegra(r).map((id) => cargos.find((c) => c.id === id)?.nome ?? r.nome))
+
+  // Configuração com o rascunho aplicado (para validar e salvar a regra aberta).
+  const configComRascunho = useMemo(() => {
+    if (!config || !rascunho) return null
+    const regras = ehNova ? [...config.regras, rascunho] : config.regras.map((r) => (r.id === rascunho.id ? rascunho : r))
+    return { ...config, regras }
+  }, [config, rascunho, ehNova])
+  const [tentouRegra, setTentouRegra] = useState(false)
+  const erroValidacaoRegra = useMemo(() => {
+    if (!configComRascunho || !rascunho) return ''
+    if (!rascunho.nome.trim()) return 'Dê um nome à regra.'
+    return validarConfigComissao(configComRascunho)
+  }, [configComRascunho, rascunho])
+
   const simulacao = useMemo(() => {
-    if (!config || erroValidacao) return null
+    if (!config) return null
     const valor = numero(simValor)
     const produto = produtos.find((p) => p.id === simProduto)
-    const r = calcularComissaoVendedor(config, simVendedor, [{ valor, geraComissao: produto ? !!produto.flagComissao : true, produtoId: simProduto || null }], 0)
+    const r = calcularComissaoVendedor({ ...config, ativo: true }, simVendedor, [{ valor, geraComissao: produto ? !!produto.flagComissao : true, produtoId: simProduto || null }], 0)
     const proprio = r.regra ? percentualEspecial(r.regra, simProduto || null) : null
     return { ...r, proprio, semFlag: !!produto && !produto.flagComissao }
-  }, [config, erroValidacao, simValor, simVendedor, simProduto, produtos])
+  }, [config, simValor, simVendedor, simProduto, produtos])
 
-  if (!config) {
+  if (!config || !geral) {
     return <Moldura embutido={embutido}>{mensagem ? <Aviso tipo="erro">{mensagem.texto}</Aviso> : <p className="text-sm text-muted-foreground">Carregando...</p>}</Moldura>
   }
 
-  function alterar<K extends keyof ConfigComissaoVendas>(chave: K, valor: ConfigComissaoVendas[K]) {
-    setConfig((c) => (c ? { ...c, [chave]: valor } : c))
+  async function gravar(nova: ConfigComissaoVendas, textoSucesso: string) {
+    const { data } = await clienteHttp.put<{ config: ConfigComissaoVendas }>('/comissao-vendas', nova)
+    setConfig(data.config)
+    setGeral(geralDe(data.config))
+    setMensagem({ tipo: 'sucesso', texto: textoSucesso })
+    aoSalvar?.()
   }
 
-  async function salvar(e: FormEvent) {
-    e.preventDefault()
-    if (erroValidacao) return setMensagem({ tipo: 'erro', texto: erroValidacao })
-    setSalvando(true)
+  function abrirRegra(r?: RegraComissaoNomeada) {
+    setRascunho(r ? { ...r, vendedorIds: [...r.vendedorIds], produtosEspeciais: r.produtosEspeciais.map((p) => ({ ...p })), faixas: r.faixas.map((f) => ({ ...f })) } : novaRegra())
+    setEhNova(!r)
+    setTentouRegra(false)
+    setErroRegra('')
     setMensagem(null)
+  }
+
+  function fecharRegra() {
+    if (salvandoRegra) return
+    setRascunho(null)
+  }
+
+  async function salvarRegra(e: FormEvent) {
+    e.preventDefault()
+    if (!configComRascunho || !rascunho) return
+    setTentouRegra(true)
+    if (erroValidacaoRegra) return setErroRegra(erroValidacaoRegra)
+    setSalvandoRegra(true)
+    setErroRegra('')
     try {
-      const { data } = await clienteHttp.put<{ config: ConfigComissaoVendas }>('/comissao-vendas', config)
-      setConfig(data.config)
-      setMensagem({ tipo: 'sucesso', texto: 'Regras de comissão salvas. O relatório de comissão e os contracheques já usam as regras novas.' })
-      aoSalvar?.()
+      await gravar(configComRascunho, `Regra “${rascunho.nome.trim()}” salva. O relatório de comissão e os contracheques já usam a regra nova.`)
+      setRascunho(null)
     } catch (err) {
-      setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(err, 'Não foi possível salvar.') })
+      setErroRegra(mensagemDeErroApi(err, 'Não foi possível salvar a regra.'))
     } finally {
-      setSalvando(false)
+      setSalvandoRegra(false)
     }
   }
 
-  function mudarRegra(i: number, nova: RegraComissaoNomeada) {
-    alterar('regras', config!.regras.map((x, j) => (j === i ? nova : x)))
+  async function excluirRegra() {
+    if (!config || !rascunho || ehNova) return
+    const usados = cargosQueUsam(rascunho.id)
+    if (usados.length) return setErroRegra(`Esta regra é usada nos cargos: ${usados.join(', ')}. Troque a comissão desses cargos na aba “Regras de salário” antes de excluir.`)
+    if (config.regras.length === 1) return setErroRegra('É preciso ter pelo menos uma regra de comissão.')
+    setSalvandoRegra(true)
+    try {
+      await gravar({ ...config, regras: config.regras.filter((r) => r.id !== rascunho.id) }, `Regra “${rascunho.nome}” excluída.`)
+      setRascunho(null)
+    } catch (err) {
+      setErroRegra(mensagemDeErroApi(err, 'Não foi possível excluir a regra.'))
+    } finally {
+      setSalvandoRegra(false)
+    }
   }
+
+  async function salvarGeral(e: FormEvent) {
+    e.preventDefault()
+    if (!config || !geral) return
+    setSalvandoGeral(true)
+    setMensagem(null)
+    try {
+      await gravar({ ...config, ...geral }, 'Configurações gerais da comissão salvas.')
+    } catch (err) {
+      setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(err, 'Não foi possível salvar.') })
+    } finally {
+      setSalvandoGeral(false)
+    }
+  }
+
+  const geralAlterado = JSON.stringify(geral) !== JSON.stringify(geralDe(config))
+  const nomeVendedores = (r: RegraComissaoNomeada) =>
+    r.vendedorIds.length ? r.vendedorIds.map((id) => vendedores.find((v) => v.id === id)?.nome ?? 'Vendedor desligado').join(', ') : 'Todos os vendedores'
 
   return (
     <Moldura embutido={embutido}>
-      <form className="space-y-6" onSubmit={(e) => void salvar(e)} noValidate>
+      <div className="space-y-6">
         {mensagem && <Aviso tipo={mensagem.tipo}>{mensagem.texto}</Aviso>}
-
-        <div className="flex items-start gap-2">
-          <input id="comissao-ativa" name="comissao-ativa" type="checkbox" className="mt-1 size-4" checked={config.ativo} onChange={(e) => alterar('ativo', e.target.checked)} />
-          <label htmlFor="comissao-ativa" className="text-sm">
-            Pagar comissão de vendas
-            <span className="block text-xs text-muted-foreground">Desmarcado: o relatório mostra as vendas, mas com comissão zero.</span>
-          </label>
-        </div>
+        {!config.ativo && <Aviso tipo="alerta">A comissão de vendas está desligada (Configurações gerais, abaixo): o relatório e o contracheque mostram comissão zero.</Aviso>}
 
         <section aria-labelledby="titulo-regras" className="space-y-3">
-          <div>
-            <h3 id="titulo-regras" className="text-sm font-semibold">
-              Regras de comissão ({config.regras.length})
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Quem manda é a regra de salário do cargo (aba “Regras de salário”, campo “Comissão de vendas”): o vendedor usa a regra escolhida lá, ou nenhuma se
-              lá estiver “Sem comissão”. Só se o cargo não tiver regra de salário vale a escolha de vendedores abaixo (a regra dele, ou a de todos). Na regra,
-              todos os produtos seguem o percentual dela, menos os da lista “comissão diferente”. Produto sem “Gera comissão” no cadastro nunca paga comissão.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="max-w-3xl space-y-1">
+              <h3 id="titulo-regras" className="text-sm font-semibold">
+                Regras de comissão ({config.regras.length})
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Cadastre quantas regras precisar (ex.: “Balcão 2%”, “Externos 3%”, “Ferramentas”). Cada cargo escolhe a sua na aba “Regras de salário”, campo
+                “Comissão de vendas”. Se o cargo não tiver regra de salário, vale a escolha de vendedores da regra. Clique numa regra para editar.
+              </p>
+            </div>
+            <BotaoPrimario type="button" name="nova-regra-comissao" onClick={() => abrirRegra()}>
+              + Nova regra de comissão
+            </BotaoPrimario>
           </div>
-          {config.regras.map((r, i) => (
-            <section key={r.id} aria-labelledby={`regra-${i}-titulo`} className="space-y-4 rounded-md border border-border p-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div className="min-w-64 flex-1 space-y-1">
-                  <label id={`regra-${i}-titulo`} htmlFor={`regra-${i}-nome`} className="text-sm font-medium">
-                    Nome da regra {i + 1}
-                  </label>
-                  <input id={`regra-${i}-nome`} name={`regra-${i}-nome`} className={classesCampo} value={r.nome} placeholder="Ex.: Ferramentas elétricas" onChange={(e) => mudarRegra(i, { ...r, nome: e.target.value })} />
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  name={`remover-regra-${i}`}
-                  aria-label={`Remover a regra ${r.nome || i + 1}`}
-                  title={`Remover a regra ${r.nome || i + 1}`}
-                  className="text-muted-foreground hover:text-destructive"
-                  disabled={config.regras.length === 1}
-                  onClick={() => alterar('regras', config.regras.filter((_, j) => j !== i))}
-                >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
-              <EscolhaVendedores prefixo={`regra-${i}`} regra={r} vendedores={vendedores} aoMudar={(ids) => mudarRegra(i, { ...r, vendedorIds: ids })} />
-              <EditorRegra prefixo={`regra-${i}`} regra={r} aoMudar={(nova) => mudarRegra(i, { ...r, ...nova })} />
-              <ProdutosEspeciais prefixo={`regra-${i}`} regra={r} produtos={produtos} aoMudar={(lista) => mudarRegra(i, { ...r, produtosEspeciais: lista })} />
-            </section>
-          ))}
-          <Button
-            type="button"
-            variant="outline"
-            name="adicionar-regra"
-            onClick={() =>
-              alterar('regras', [
-                ...config.regras,
-                { id: `regra-${Date.now()}`, nome: '', vendedorIds: [], produtosEspeciais: [], tipo: 'percentual', percentual: 0, faixas: [] },
-              ])
-            }
-          >
-            + Nova regra de comissão
-          </Button>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[760px] text-sm">
+              <caption className="sr-only">Regras de comissão de vendas</caption>
+              <thead>
+                <tr className="border-b border-border bg-muted/50">
+                  <Th>Regra</Th>
+                  <Th>Cálculo</Th>
+                  <Th>Produtos com % próprio</Th>
+                  <Th>Usada nos cargos</Th>
+                  <Th>Vendedores (sem regra de salário)</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {!config.regras.length && <LinhaVazia colunas={5}>Nenhuma regra. Clique em “+ Nova regra de comissão”.</LinhaVazia>}
+                {config.regras.map((r) => {
+                  const usados = cargosQueUsam(r.id)
+                  return (
+                    <LinhaTabelaClicavel key={r.id} aoClicar={() => abrirRegra(r)} ariaLabel={`Editar regra de comissão ${r.nome}`}>
+                      <td className="px-2 py-2 font-medium">{r.nome}</td>
+                      <td className="px-2 py-2 text-muted-foreground">{descreverRegra({ ...r, produtosEspeciais: [] })}</td>
+                      <td className="px-2 py-2 text-muted-foreground">
+                        {r.produtosEspeciais.length
+                          ? r.produtosEspeciais
+                              .map((esp) => `${produtos.find((p) => p.id === esp.produtoId)?.nomeVenda ?? 'Produto removido'} ${esp.percentual}%`)
+                              .join(' · ')
+                          : '—'}
+                      </td>
+                      <td className="px-2 py-2 text-muted-foreground">{usados.length ? usados.join(', ') : 'Nenhum cargo'}</td>
+                      <td className="px-2 py-2 text-muted-foreground">{nomeVendedores(r)}</td>
+                    </LinhaTabelaClicavel>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </section>
 
-        <section aria-labelledby="titulo-base" className="space-y-3 rounded-md border border-border p-4">
-          <h3 id="titulo-base" className="text-sm font-semibold">
-            O que entra na base
+        <form onSubmit={(e) => void salvarGeral(e)} noValidate aria-labelledby="titulo-geral" className="space-y-3 rounded-md border border-border p-4">
+          <h3 id="titulo-geral" className="text-sm font-semibold">
+            Configurações gerais (valem para todas as regras)
           </h3>
+          <div className="flex items-start gap-2">
+            <input id="comissao-ativa" name="comissao-ativa" type="checkbox" className="mt-1 size-4" checked={geral.ativo} onChange={(e) => setGeral({ ...geral, ativo: e.target.checked })} />
+            <label htmlFor="comissao-ativa" className="text-sm">
+              Pagar comissão de vendas
+              <span className="block text-xs text-muted-foreground">Desmarcado: o relatório mostra as vendas, mas com comissão zero.</span>
+            </label>
+          </div>
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-medium">A venda conta para a comissão quando</legend>
             {(
@@ -443,36 +542,59 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
               ] as const
             ).map(([valor, rotulo]) => (
               <div key={valor} className="flex items-center gap-2">
-                <input id={`momento-${valor}`} name="momento" type="radio" className="size-4" checked={config.momento === valor} onChange={() => alterar('momento', valor)} />
+                <input id={`momento-${valor}`} name="momento" type="radio" className="size-4" checked={geral.momento === valor} onChange={() => setGeral({ ...geral, momento: valor })} />
                 <label htmlFor={`momento-${valor}`} className="text-sm">
                   {rotulo}
                 </label>
               </div>
             ))}
           </fieldset>
-          <p className="text-sm">
-            Só entram os produtos marcados <strong>“Gera comissão”</strong> no cadastro de produtos (sempre). Vendas para cliente marcado{' '}
-            <strong>“Calcula comissão sobre este cliente?”: não</strong> (aprovação de clientes) também ficam de fora, com as devoluções dele.
-          </p>
           <div className="flex items-start gap-2">
-            <input id="descontar-devolucoes" name="descontar-devolucoes" type="checkbox" className="mt-1 size-4" checked={config.descontarDevolucoes} onChange={(e) => alterar('descontarDevolucoes', e.target.checked)} />
+            <input
+              id="descontar-devolucoes"
+              name="descontar-devolucoes"
+              type="checkbox"
+              className="mt-1 size-4"
+              checked={geral.descontarDevolucoes}
+              onChange={(e) => setGeral({ ...geral, descontarDevolucoes: e.target.checked })}
+            />
             <label htmlFor="descontar-devolucoes" className="text-sm">
               Descontar as devoluções do período
             </label>
           </div>
-          <p className="text-xs text-muted-foreground">O frete não entra na base: só o valor dos produtos, já com desconto.</p>
-        </section>
-
-        <div className="space-y-1">
-          <label htmlFor="comissao-observacoes" className="text-sm font-medium">
-            Observações (aparece para quem confere a comissão)
-          </label>
-          <textarea id="comissao-observacoes" name="comissao-observacoes" rows={2} className={classesCampo + ' h-auto'} value={config.observacoes} onChange={(e) => alterar('observacoes', e.target.value)} />
-        </div>
+          <p className="text-xs text-muted-foreground">
+            Só entram os produtos marcados “Gera comissão” no cadastro de produtos. Vendas para cliente marcado “Calcula comissão sobre este cliente?: não” também
+            ficam de fora, com as devoluções dele. O frete não entra: só o valor dos produtos, já com desconto.
+          </p>
+          <div className="space-y-1">
+            <label htmlFor="comissao-observacoes" className="text-sm font-medium">
+              Observações (aparece para quem confere a comissão)
+            </label>
+            <textarea
+              id="comissao-observacoes"
+              name="comissao-observacoes"
+              rows={2}
+              className={classesCampo + ' h-auto'}
+              value={geral.observacoes}
+              onChange={(e) => setGeral({ ...geral, observacoes: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <BotaoPrimario type="submit" name="salvar-configuracoes-gerais-comissao" disabled={salvandoGeral || !geralAlterado}>
+              {salvandoGeral ? 'Salvando...' : 'Salvar configurações gerais'}
+            </BotaoPrimario>
+            {geralAlterado && <span className="text-xs text-destructive">Há alterações não salvas.</span>}
+            {config.atualizadoEm && (
+              <span className="text-xs text-muted-foreground">
+                Última alteração: {new Date(config.atualizadoEm).toLocaleString('pt-BR')} por {config.atualizadoPor}
+              </span>
+            )}
+          </div>
+        </form>
 
         <section aria-labelledby="titulo-simulador" className="space-y-3 rounded-md border border-dashed border-border p-4">
           <h3 id="titulo-simulador" className="text-sm font-semibold">
-            Simular
+            Simular (com as regras salvas)
           </h3>
           <div className="flex flex-wrap gap-3">
             <div className="space-y-1">
@@ -509,30 +631,71 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
             </div>
           </div>
           <p className="text-sm" role="status">
-            {erroValidacao
-              ? `Corrija a regra para simular: ${erroValidacao}`
-              : simulacao?.semFlag
-                ? 'Comissão: R$ 0,00 — este produto não está marcado “Gera comissão” no cadastro.'
-                : `Comissão: R$ ${(simulacao?.comissao ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${
-                    simulacao?.regra
-                      ? ` (regra “${simulacao.regra.nome}”${simulacao.proprio != null ? `, produto com ${simulacao.proprio}% próprio` : ''})`
-                      : ' (nenhuma regra para este vendedor)'
-                  }`}
+            {simulacao?.semFlag
+              ? 'Comissão: R$ 0,00 — este produto não está marcado “Gera comissão” no cadastro.'
+              : `Comissão: R$ ${(simulacao?.comissao ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${
+                  simulacao?.regra
+                    ? ` (regra “${simulacao.regra.nome}”${simulacao.proprio != null ? `, produto com ${simulacao.proprio}% próprio` : ''})`
+                    : ' (nenhuma regra para este vendedor)'
+                }`}
           </p>
+          <p className="text-xs text-muted-foreground">O simulador usa a escolha de vendedores da regra. Para o vendedor de um cargo com regra de salário, vale a regra escolhida no cargo.</p>
         </section>
+      </div>
 
-        {erroValidacao && <Aviso tipo="alerta">{erroValidacao}</Aviso>}
-        <div className="flex items-center gap-3">
-          <BotaoPrimario type="submit" name="salvar-comissao" disabled={salvando}>
-            {salvando ? 'Salvando...' : 'Salvar regra de comissão'}
-          </BotaoPrimario>
-          {config.atualizadoEm && (
-            <span className="text-xs text-muted-foreground">
-              Última alteração: {new Date(config.atualizadoEm).toLocaleString('pt-BR')} por {config.atualizadoPor}
-            </span>
-          )}
-        </div>
-      </form>
+      <Modal
+        aberto={!!rascunho}
+        aoFechar={fecharRegra}
+        titulo={ehNova ? 'Nova regra de comissão' : `Editar regra — ${rascunho?.nome ?? ''}`}
+        largura="2xl"
+        rodape={
+          <>
+            {!ehNova && (
+              <Button type="button" variant="outline" name="excluir-regra-comissao" className="mr-auto text-destructive" onClick={() => void excluirRegra()} disabled={salvandoRegra}>
+                Excluir regra
+              </Button>
+            )}
+            <Button type="button" variant="outline" name="cancelar-regra-comissao" onClick={fecharRegra} disabled={salvandoRegra}>
+              Cancelar
+            </Button>
+            <BotaoPrimario type="submit" form="form-regra-comissao" name="salvar-regra-comissao" disabled={salvandoRegra}>
+              {salvandoRegra ? 'Salvando...' : 'Salvar regra'}
+            </BotaoPrimario>
+          </>
+        }
+      >
+        {rascunho && (
+          <form id="form-regra-comissao" onSubmit={(e) => void salvarRegra(e)} noValidate className="space-y-5">
+            {erroRegra && <Aviso tipo="erro">{erroRegra}</Aviso>}
+            <div className="space-y-1">
+              <label htmlFor="regra-edicao-nome" className="text-sm font-medium">
+                Nome da regra<span className="ml-0.5 text-destructive">*</span>
+              </label>
+              <input
+                id="regra-edicao-nome"
+                name="regra-edicao-nome"
+                className={classesCampo}
+                value={rascunho.nome}
+                placeholder="Ex.: Balcão 2%, Vendedores externos, Ferramentas"
+                onChange={(e) => setRascunho({ ...rascunho, nome: e.target.value })}
+              />
+            </div>
+            <EditorRegra prefixo="regra-edicao" regra={rascunho} aoMudar={(nova) => setRascunho({ ...rascunho, ...nova })} />
+            <ProdutosEspeciais prefixo="regra-edicao" regra={rascunho} produtos={produtos} aoMudar={(lista) => setRascunho({ ...rascunho, produtosEspeciais: lista })} />
+            <div className="space-y-1 rounded-md border border-border p-3">
+              <EscolhaVendedores prefixo="regra-edicao" regra={rascunho} vendedores={vendedores} aoMudar={(ids) => setRascunho({ ...rascunho, vendedorIds: ids })} />
+              <p className="text-xs text-muted-foreground">
+                Só vale para vendedores cujo cargo não tem regra de salário. Quem tem regra de salário usa a comissão escolhida no cargo. Se mais de uma regra
+                servir para o mesmo vendedor, vale a primeira da lista.
+              </p>
+            </div>
+            {!ehNova && cargosQueUsam(rascunho.id).length > 0 && (
+              <p className="text-xs text-muted-foreground">Usada nos cargos: {cargosQueUsam(rascunho.id).join(', ')}.</p>
+            )}
+            {tentouRegra && erroRegra !== erroValidacaoRegra && erroValidacaoRegra && <Aviso tipo="alerta">{erroValidacaoRegra}</Aviso>}
+          </form>
+        )}
+      </Modal>
     </Moldura>
   )
 }

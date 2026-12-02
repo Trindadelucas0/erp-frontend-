@@ -79,7 +79,9 @@ describe('Comissão de vendas', () => {
     const regra = CONFIG_COMISSAO_PADRAO.regras[0]
     expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [{ ...regra, tipo: 'faixas', faixas: [{ ate: 100, percentual: 1 }] }] })).toMatch(/última faixa/)
     expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [{ ...regra, nome: '' }] })).toMatch(/nome/)
-    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [regra, { ...regra, id: 'outra', nome: 'Outra' }] })).toMatch(/mesmos vendedores/)
+    // Várias regras para os mesmos vendedores podem (o cargo escolhe); nomes repetidos não.
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [regra, { ...regra, id: 'outra', nome: 'Outra' }] })).toBe('')
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [regra, { ...regra, id: 'outra', nome: ` ${regra.nome.toUpperCase()} ` }] })).toMatch(/Já existe/)
     expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [] })).toMatch(/pelo menos uma/)
     const duplicado = { ...regra, produtosEspeciais: [{ produtoId: 'p', percentual: 1 }, { produtoId: 'p', percentual: 2 }] }
     expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [duplicado] })).toMatch(/duas vezes/)

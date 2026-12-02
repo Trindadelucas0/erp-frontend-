@@ -125,14 +125,20 @@ function validarRegra(r: RegraComissaoVenda, onde: string): string {
   return ''
 }
 
-const chaveVendedores = (r: RegraComissaoNomeada) => [...r.vendedorIds].sort().join(',')
-
+/**
+ * Várias regras podem valer para os mesmos vendedores (o cargo escolhe a sua na regra de
+ * salário); para quem não tem regra de salário vale a primeira da lista (ver regraDoVendedor).
+ * Os nomes precisam ser diferentes, porque é pelo nome que o cargo escolhe.
+ */
 export function validarConfigComissao(c: ConfigComissaoVendas): string {
   if (!c.regras.length) return 'Cadastre pelo menos uma regra de comissão.'
-  const alvos = new Map<string, string>()
+  const nomes = new Set<string>()
   for (const [i, r] of c.regras.entries()) {
     if (!r.nome.trim()) return `Dê um nome à regra ${i + 1}.`
     const nome = r.nome.trim()
+    const chaveNome = nome.toLocaleLowerCase('pt-BR')
+    if (nomes.has(chaveNome)) return `Já existe uma regra chamada “${nome}”. Use outro nome.`
+    nomes.add(chaveNome)
     const erro = validarRegra(r, nome)
     if (erro) return erro
     const vistos = new Set<string>()
@@ -141,14 +147,14 @@ export function validarConfigComissao(c: ConfigComissaoVendas): string {
       vistos.add(p.produtoId)
       if (!Number.isFinite(p.percentual) || p.percentual < 0 || p.percentual > 50) return `${nome}: percentual de cada produto entre 0 e 50%.`
     }
-    const alvo = chaveVendedores(r)
-    if (alvos.has(alvo)) return `As regras “${alvos.get(alvo)}” e “${nome}” valem para os mesmos vendedores: junte as duas ou escolha vendedores diferentes.`
-    alvos.set(alvo, nome)
   }
   return ''
 }
 
-/** Regra do vendedor: a que escolhe o vendedor ganha da de todos os vendedores. */
+/**
+ * Regra do vendedor (quando o cargo dele não tem regra de salário): a que escolhe o vendedor
+ * ganha da de todos os vendedores; havendo mais de uma, vale a primeira da lista.
+ */
 export function regraDoVendedor(c: Pick<ConfigComissaoVendas, 'regras'>, vendedorId: string): RegraComissaoNomeada | null {
   return c.regras.find((r) => r.vendedorIds.includes(vendedorId)) ?? c.regras.find((r) => !r.vendedorIds.length) ?? null
 }

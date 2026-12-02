@@ -598,7 +598,8 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
 
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Salário e adicionais (CLT)</legend>
-        <div className="grid gap-3 sm:grid-cols-4">
+        {/* items-end: rótulo que quebra em 2 linhas não desalinha os campos da mesma linha. */}
+        <div className="grid items-end gap-3 sm:grid-cols-4">
           <InputPadrao rotulo="Salário mínimo (R$)" name="salarioMinimo" inputMode="decimal" value={f.minimo} onChange={(e) => set('minimo', e.target.value)} />
           <InputPadrao rotulo="Divisor da hora" name="divisorHora" type="number" value={f.divisor} onChange={(e) => set('divisor', e.target.value)} />
           <InputPadrao rotulo="Hora extra em dia útil (%)" name="adicionalHoraExtra" type="number" min={50} value={f.adicional} onChange={(e) => set('adicional', e.target.value)} />
