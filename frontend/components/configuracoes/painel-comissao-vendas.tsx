@@ -1,9 +1,10 @@
 'use client'
 
 /**
- * Configurações › Vendas › Comissão de Vendas — regra de comissionamento dos vendedores:
- * regra geral (percentual ou faixas), exceções por vendedor, quando a venda entra na base,
- * produtos que geram comissão, devoluções e redução por desconto alto. Tem simulador.
+ * Configurações › Vendas › Comissão de Vendas — regras de comissionamento dos vendedores:
+ * várias regras (para todos ou alguns vendedores, todos ou alguns produtos; percentual ou
+ * faixas), quando a venda entra na base, devoluções e redução por desconto alto. Só produtos
+ * marcados "Gera comissão" pagam comissão, sempre. Tem simulador.
  * O relatório Relatórios › Comissão calcula o valor de cada vendedor com esta regra.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
@@ -16,12 +17,17 @@ import { clienteHttp } from '@/services/api'
 import {
   calcularComissaoVendedor,
   descreverRegra,
+  regraDoItem,
   validarConfigComissao,
   type ConfigComissaoVendas,
+  type RegraComissaoNomeada,
   type RegraComissaoVenda,
 } from '@/lib/vendas/comissao'
+import { Trash2, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
 type Funcionario = { id: string; nome: string; cargo?: string; externo?: boolean; dataDesligamento?: string | null }
+type Produto = { id: string; sku: string; nomeVenda: string; flagComissao?: boolean }
 
 const numeroOuNulo = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')))
 const numero = (v: string) => Number(v.replace(',', '.')) || 0
@@ -132,22 +138,173 @@ function EditorRegra({ prefixo, regra, aoMudar }: { prefixo: string; regra: Regr
   )
 }
 
+/** Escolha de vendedores da regra: todos ou alguns. */
+function EscolhaVendedores({ prefixo, regra, vendedores, aoMudar }: { prefixo: string; regra: RegraComissaoNomeada; vendedores: Funcionario[]; aoMudar: (ids: string[]) => void }) {
+  const todos = !regra.vendedorIds.length
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Vendedores</legend>
+      <div className="flex flex-wrap gap-4">
+        <div className="flex items-center gap-2">
+          <input id={`${prefixo}-vendedores-todos`} name={`${prefixo}-vendedores-modo`} type="radio" className="size-4" checked={todos} onChange={() => aoMudar([])} />
+          <label htmlFor={`${prefixo}-vendedores-todos`} className="text-sm">Todos os vendedores</label>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            id={`${prefixo}-vendedores-alguns`}
+            name={`${prefixo}-vendedores-modo`}
+            type="radio"
+            className="size-4"
+            checked={!todos}
+            onChange={() => !regra.vendedorIds.length && vendedores[0] && aoMudar([vendedores[0].id])}
+          />
+          <label htmlFor={`${prefixo}-vendedores-alguns`} className="text-sm">Só alguns vendedores</label>
+        </div>
+      </div>
+      {!todos && (
+        <div className="flex flex-wrap gap-2">
+          {vendedores.map((v) => {
+            const marcado = regra.vendedorIds.includes(v.id)
+            return (
+              <label key={v.id} htmlFor={`${prefixo}-vendedor-${v.id}`} className={cn('flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm', marcado ? 'border-primary bg-primary/5' : 'border-border')}>
+                <input
+                  id={`${prefixo}-vendedor-${v.id}`}
+                  name={`${prefixo}-vendedores`}
+                  value={v.id}
+                  type="checkbox"
+                  className="size-4"
+                  checked={marcado}
+                  onChange={() => aoMudar(marcado ? regra.vendedorIds.filter((x) => x !== v.id) : [...regra.vendedorIds, v.id])}
+                />
+                {v.nome}
+                {v.cargo ? <span className="text-xs text-muted-foreground">({v.cargo})</span> : null}
+              </label>
+            )
+          })}
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
+/** Escolha de produtos da regra: todos ou alguns (com busca). */
+function EscolhaProdutos({ prefixo, regra, produtos, aoMudar }: { prefixo: string; regra: RegraComissaoNomeada; produtos: Produto[]; aoMudar: (ids: string[]) => void }) {
+  const [busca, setBusca] = useState('')
+  // "Só alguns" fica marcado mesmo antes de escolher o primeiro produto.
+  const [alguns, setAlguns] = useState(regra.produtoIds.length > 0)
+  const todos = !alguns && !regra.produtoIds.length
+  const termo = busca.trim().toLowerCase()
+  const encontrados = termo
+    ? produtos.filter((p) => !regra.produtoIds.includes(p.id) && `${p.sku} ${p.nomeVenda}`.toLowerCase().includes(termo)).slice(0, 8)
+    : []
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Produtos</legend>
+      <div className="flex flex-wrap gap-4">
+        <div className="flex items-center gap-2">
+          <input
+            id={`${prefixo}-produtos-todos`}
+            name={`${prefixo}-produtos-modo`}
+            type="radio"
+            className="size-4"
+            checked={todos}
+            onChange={() => {
+              setAlguns(false)
+              setBusca('')
+              aoMudar([])
+            }}
+          />
+          <label htmlFor={`${prefixo}-produtos-todos`} className="text-sm">Todos os produtos</label>
+        </div>
+        <div className="flex items-center gap-2">
+          <input id={`${prefixo}-produtos-alguns`} name={`${prefixo}-produtos-modo`} type="radio" className="size-4" checked={!todos} onChange={() => setAlguns(true)} />
+          <label htmlFor={`${prefixo}-produtos-alguns`} className="text-sm">Só os produtos escolhidos (comissão diferente para eles)</label>
+        </div>
+      </div>
+      {!todos && (
+        <div className="space-y-2">
+          {regra.produtoIds.length > 0 && (
+            <ul className="flex flex-wrap gap-2" aria-label="Produtos desta regra">
+              {regra.produtoIds.map((id) => {
+                const p = produtos.find((x) => x.id === id)
+                return (
+                  <li key={id} className="flex items-center gap-1 rounded-md border border-border py-1 pl-2 pr-1 text-sm">
+                    <span>
+                      {p ? `${p.sku} – ${p.nomeVenda}` : 'Produto removido'}
+                      {p && !p.flagComissao && <span className="ml-1 text-xs text-destructive">(sem “Gera comissão”: não paga)</span>}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
+                      name={`${prefixo}-remover-produto-${id}`}
+                      aria-label={`Tirar ${p?.nomeVenda ?? 'produto'} da regra`}
+                      title="Tirar da regra"
+                      onClick={() => aoMudar(regra.produtoIds.filter((x) => x !== id))}
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <div className="max-w-md space-y-1">
+            <label htmlFor={`${prefixo}-busca-produto`} className="text-sm">
+              Adicionar produto (código ou nome)
+            </label>
+            <input id={`${prefixo}-busca-produto`} name={`${prefixo}-busca-produto`} className={classesCampo} value={busca} placeholder="Ex.: cimento" onChange={(e) => setBusca(e.target.value)} />
+          </div>
+          {encontrados.length > 0 && (
+            <ul className="max-w-md divide-y divide-border rounded-md border border-border">
+              {encontrados.map((p) => (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    name={`${prefixo}-adicionar-produto-${p.id}`}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
+                    onClick={() => {
+                      aoMudar([...regra.produtoIds, p.id])
+                      setBusca('')
+                    }}
+                  >
+                    <span>
+                      {p.sku} – {p.nomeVenda}
+                    </span>
+                    {!p.flagComissao && <span className="text-xs text-destructive">sem “Gera comissão”</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {termo && !encontrados.length && <p className="text-xs text-muted-foreground">Nenhum produto encontrado.</p>}
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
 export function PainelComissaoVendas() {
   const [config, setConfig] = useState<ConfigComissaoVendas | null>(null)
   const [vendedores, setVendedores] = useState<Funcionario[]>([])
+  const [produtos, setProdutos] = useState<Produto[]>([])
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [simVendedor, setSimVendedor] = useState('')
+  const [simProduto, setSimProduto] = useState('')
   const [simValor, setSimValor] = useState('80000')
 
   useEffect(() => {
     Promise.all([
       clienteHttp.get<{ config: ConfigComissaoVendas }>('/configuracoes/comissao-vendas'),
       clienteHttp.get<{ funcionarios: Funcionario[] }>('/funcionarios'),
+      clienteHttp.get<{ produtos: Produto[] }>('/produtos'),
     ])
-      .then(([c, f]) => {
+      .then(([c, f, p]) => {
         setConfig(c.data.config)
         setVendedores(f.data.funcionarios.filter((x) => !x.externo && !x.dataDesligamento).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+        setProdutos((p.data.produtos ?? []).sort((a, b) => String(a.nomeVenda).localeCompare(String(b.nomeVenda), 'pt-BR')))
       })
       .catch((e) => setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(e, 'Não foi possível carregar a regra de comissão.') }))
   }, [])
@@ -156,8 +313,10 @@ export function PainelComissaoVendas() {
   const simulacao = useMemo(() => {
     if (!config || erroValidacao) return null
     const valor = numero(simValor)
-    return calcularComissaoVendedor(config, simVendedor, [{ valor, percentualDesconto: 0, geraComissao: true }], 0)
-  }, [config, erroValidacao, simValor, simVendedor])
+    const produto = produtos.find((p) => p.id === simProduto)
+    const r = calcularComissaoVendedor(config, simVendedor, [{ valor, percentualDesconto: 0, geraComissao: produto ? !!produto.flagComissao : true, produtoId: simProduto || null }], 0)
+    return { ...r, regraUsada: regraDoItem(config, simVendedor, simProduto || null), semFlag: !!produto && !produto.flagComissao }
+  }, [config, erroValidacao, simValor, simVendedor, simProduto, produtos])
 
   if (!config) {
     return <CardPadrao titulo="Comissão de Vendas">{mensagem ? <Aviso tipo="erro">{mensagem.texto}</Aviso> : <p className="text-sm text-muted-foreground">Carregando...</p>}</CardPadrao>
@@ -183,8 +342,9 @@ export function PainelComissaoVendas() {
     }
   }
 
-  const nomeVendedor = (id: string) => vendedores.find((v) => v.id === id)?.nome ?? 'Vendedor'
-  const semExcecao = vendedores.filter((v) => !config.excecoes.some((e) => e.vendedorId === v.id))
+  function mudarRegra(i: number, nova: RegraComissaoNomeada) {
+    alterar('regras', config!.regras.map((x, j) => (j === i ? nova : x)))
+  }
 
   return (
     <CardPadrao titulo="Comissão de Vendas" descricao="Como a comissão dos vendedores é calculada. O valor de cada um sai em Relatórios › Comissão.">
@@ -199,57 +359,56 @@ export function PainelComissaoVendas() {
           </label>
         </div>
 
-        <section aria-labelledby="titulo-regra-geral" className="space-y-3 rounded-md border border-border p-4">
-          <h3 id="titulo-regra-geral" className="text-sm font-semibold">
-            Regra geral (vale para todos os vendedores)
-          </h3>
-          <EditorRegra prefixo="regra-geral" regra={config.regraGeral} aoMudar={(r) => alterar('regraGeral', r)} />
-        </section>
-
-        <section aria-labelledby="titulo-excecoes" className="space-y-3 rounded-md border border-border p-4">
-          <h3 id="titulo-excecoes" className="text-sm font-semibold">
-            Exceções por vendedor
-          </h3>
-          <p className="text-xs text-muted-foreground">Use quando um vendedor tem regra própria (ex.: gerente de loja ou vendedor externo).</p>
-          {config.excecoes.map((ex, i) => (
-            <div key={ex.vendedorId || i} className="space-y-3 rounded-md border border-border p-3">
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-56 space-y-1">
-                  <label htmlFor={`excecao-${i}-vendedor`} className="text-sm font-medium">
-                    Vendedor
+        <section aria-labelledby="titulo-regras" className="space-y-3">
+          <div>
+            <h3 id="titulo-regras" className="text-sm font-semibold">
+              Regras de comissão ({config.regras.length})
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Cada item vendido usa a regra mais específica: regra com produtos escolhidos vale mais que a de todos os produtos, e regra de alguns vendedores vale
+              mais que a de todos. Produto sem “Gera comissão” no cadastro nunca paga comissão, mesmo que esteja numa regra.
+            </p>
+          </div>
+          {config.regras.map((r, i) => (
+            <section key={r.id} aria-labelledby={`regra-${i}-titulo`} className="space-y-4 rounded-md border border-border p-4">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="min-w-64 flex-1 space-y-1">
+                  <label id={`regra-${i}-titulo`} htmlFor={`regra-${i}-nome`} className="text-sm font-medium">
+                    Nome da regra {i + 1}
                   </label>
-                  <select
-                    id={`excecao-${i}-vendedor`}
-                    name={`excecao-${i}-vendedor`}
-                    className={classesCampo}
-                    value={ex.vendedorId}
-                    onChange={(e) => alterar('excecoes', config.excecoes.map((x, j) => (j === i ? { ...x, vendedorId: e.target.value } : x)))}
-                  >
-                    <option value="">Escolha o vendedor</option>
-                    {vendedores.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.nome}
-                        {v.cargo ? ` (${v.cargo})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <input id={`regra-${i}-nome`} name={`regra-${i}-nome`} className={classesCampo} value={r.nome} placeholder="Ex.: Ferramentas elétricas" onChange={(e) => mudarRegra(i, { ...r, nome: e.target.value })} />
                 </div>
-                <Button type="button" variant="outline" size="sm" name={`remover-excecao-${i}`} onClick={() => alterar('excecoes', config.excecoes.filter((_, j) => j !== i))}>
-                  Remover exceção
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  name={`remover-regra-${i}`}
+                  aria-label={`Remover a regra ${r.nome || i + 1}`}
+                  title={`Remover a regra ${r.nome || i + 1}`}
+                  className="text-muted-foreground hover:text-destructive"
+                  disabled={config.regras.length === 1}
+                  onClick={() => alterar('regras', config.regras.filter((_, j) => j !== i))}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
                 </Button>
               </div>
-              <EditorRegra prefixo={`excecao-${i}`} regra={ex} aoMudar={(r) => alterar('excecoes', config.excecoes.map((x, j) => (j === i ? { ...r, vendedorId: x.vendedorId } : x)))} />
-            </div>
+              <EscolhaVendedores prefixo={`regra-${i}`} regra={r} vendedores={vendedores} aoMudar={(ids) => mudarRegra(i, { ...r, vendedorIds: ids })} />
+              <EscolhaProdutos prefixo={`regra-${i}`} regra={r} produtos={produtos} aoMudar={(ids) => mudarRegra(i, { ...r, produtoIds: ids })} />
+              <EditorRegra prefixo={`regra-${i}`} regra={r} aoMudar={(nova) => mudarRegra(i, { ...r, ...nova })} />
+            </section>
           ))}
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            name="adicionar-excecao"
-            disabled={!semExcecao.length}
-            onClick={() => alterar('excecoes', [...config.excecoes, { vendedorId: semExcecao[0]?.id ?? '', tipo: 'percentual', percentual: config.regraGeral.percentual, faixas: [] }])}
+            name="adicionar-regra"
+            onClick={() =>
+              alterar('regras', [
+                ...config.regras,
+                { id: `regra-${Date.now()}`, nome: '', vendedorIds: [], produtoIds: [], tipo: 'percentual', percentual: 0, faixas: [] },
+              ])
+            }
           >
-            + Adicionar exceção
+            + Nova regra de comissão
           </Button>
         </section>
 
@@ -273,12 +432,9 @@ export function PainelComissaoVendas() {
               </div>
             ))}
           </fieldset>
-          <div className="flex items-start gap-2">
-            <input id="somente-flag" name="somente-flag" type="checkbox" className="mt-1 size-4" checked={config.somenteProdutosComFlag} onChange={(e) => alterar('somenteProdutosComFlag', e.target.checked)} />
-            <label htmlFor="somente-flag" className="text-sm">
-              Só produtos marcados “Gera comissão” no cadastro de produtos
-            </label>
-          </div>
+          <p className="text-sm">
+            Só entram os produtos marcados <strong>“Gera comissão”</strong> no cadastro de produtos (sempre).
+          </p>
           <div className="flex items-start gap-2">
             <input id="descontar-devolucoes" name="descontar-devolucoes" type="checkbox" className="mt-1 size-4" checked={config.descontarDevolucoes} onChange={(e) => alterar('descontarDevolucoes', e.target.checked)} />
             <label htmlFor="descontar-devolucoes" className="text-sm">
@@ -326,10 +482,23 @@ export function PainelComissaoVendas() {
                 Vendedor
               </label>
               <select id="simular-vendedor" name="simular-vendedor" className={classesCampo} value={simVendedor} onChange={(e) => setSimVendedor(e.target.value)}>
-                <option value="">Regra geral</option>
-                {config.excecoes.filter((x) => x.vendedorId).map((x) => (
-                  <option key={x.vendedorId} value={x.vendedorId}>
-                    {nomeVendedor(x.vendedorId)} (exceção)
+                <option value="">Qualquer vendedor</option>
+                {vendedores.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="simular-produto" className="text-sm font-medium">
+                Produto
+              </label>
+              <select id="simular-produto" name="simular-produto" className={classesCampo} value={simProduto} onChange={(e) => setSimProduto(e.target.value)}>
+                <option value="">Qualquer produto</option>
+                {produtos.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} – {p.nomeVenda}
                   </option>
                 ))}
               </select>
@@ -342,7 +511,11 @@ export function PainelComissaoVendas() {
             </div>
           </div>
           <p className="text-sm" role="status">
-            {erroValidacao ? `Corrija a regra para simular: ${erroValidacao}` : `Comissão: R$ ${(simulacao?.comissao ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
+            {erroValidacao
+              ? `Corrija a regra para simular: ${erroValidacao}`
+              : simulacao?.semFlag
+                ? 'Comissão: R$ 0,00 — este produto não está marcado “Gera comissão” no cadastro.'
+                : `Comissão: R$ ${(simulacao?.comissao ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${simulacao?.regraUsada ? ` (regra “${simulacao.regraUsada.nome}”)` : ' (nenhuma regra serve para este vendedor e produto)'}`}
           </p>
         </section>
 

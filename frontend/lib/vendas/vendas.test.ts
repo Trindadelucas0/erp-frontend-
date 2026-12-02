@@ -14,29 +14,58 @@ describe('Comissão de vendas', () => {
     expect(comissaoPelaRegra(faixas, 0)).toBe(0)
   })
 
-  it('exceção do vendedor, devoluções, produtos com flag e desconto alto', () => {
+  it('configuração antiga (regra geral + exceção) vira regras; devoluções, produto sem flag e desconto alto', () => {
     const c = completarConfigComissao({
       excecoes: [{ vendedorId: 'v2', ...faixas }],
-      somenteProdutosComFlag: true,
       descontoLimite: 10,
       percentualComDescontoAlto: 0.5,
     })
+    expect(c.regras.map((r) => r.nome)).toEqual(['Regra geral', 'Regra do vendedor'])
     const itens = [
       { valor: 1000, percentualDesconto: 0, geraComissao: true },
       { valor: 500, percentualDesconto: 15, geraComissao: true },
+      // Produto sem "Gera comissão": fica de fora sempre.
       { valor: 9999, percentualDesconto: 0, geraComissao: false },
     ]
     const r = calcularComissaoVendedor(c, 'v1', itens, 200)
     expect(r.baseRegra).toBe(800)
     expect(r.baseDescontoAlto).toBe(500)
+    expect(r.baseSemComissao).toBe(9999)
     expect(r.comissao).toBe(16 + 2.5)
     expect(calcularComissaoVendedor(c, 'v2', itens, 0).comissao).toBe(10 + 2.5)
   })
 
+  it('várias regras: a do produto vale mais que a geral, e produto sem flag nunca paga', () => {
+    const c = completarConfigComissao({
+      regras: [
+        { id: 'g', nome: 'Geral', vendedorIds: [], produtoIds: [], tipo: 'percentual', percentual: 2, faixas: [] },
+        { id: 'ferr', nome: 'Ferramentas', vendedorIds: [], produtoIds: ['furadeira', 'serra'], tipo: 'percentual', percentual: 5, faixas: [] },
+        { id: 'ana', nome: 'Ana', vendedorIds: ['ana'], produtoIds: [], tipo: 'percentual', percentual: 3, faixas: [] },
+        { id: 'ana-ferr', nome: 'Ana ferramentas', vendedorIds: ['ana'], produtoIds: ['furadeira'], tipo: 'percentual', percentual: 7, faixas: [] },
+      ],
+    })
+    const itens = [
+      { valor: 1000, percentualDesconto: 0, geraComissao: true, produtoId: 'cimento' },
+      { valor: 1000, percentualDesconto: 0, geraComissao: true, produtoId: 'furadeira' },
+      { valor: 1000, percentualDesconto: 0, geraComissao: false, produtoId: 'serra' },
+    ]
+    // Bruno: cimento 2% (geral) + furadeira 5% (ferramentas); a serra não tem "Gera comissão".
+    const bruno = calcularComissaoVendedor(c, 'bruno', itens, 0)
+    expect(bruno.comissao).toBe(20 + 50)
+    expect(bruno.porRegra.map((x) => x.regra.id).sort()).toEqual(['ferr', 'g'])
+    // Ana: cimento 3% (dela) + furadeira 7% (dela, do produto).
+    expect(calcularComissaoVendedor(c, 'ana', itens, 0).comissao).toBe(30 + 70)
+    // Devolução sai proporcional das bases (1.000 de 2.000 = metade de cada).
+    expect(calcularComissaoVendedor(c, 'bruno', itens, 1000).comissao).toBe(10 + 25)
+  })
+
   it('validação', () => {
     expect(validarConfigComissao(CONFIG_COMISSAO_PADRAO)).toBe('')
-    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regraGeral: { tipo: 'faixas', percentual: 0, faixas: [{ ate: 100, percentual: 1 }] } })).toMatch(/última faixa/)
-    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, excecoes: [{ vendedorId: '', tipo: 'percentual', percentual: 1, faixas: [] }] })).toMatch(/vendedor/)
+    const regra = CONFIG_COMISSAO_PADRAO.regras[0]
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [{ ...regra, tipo: 'faixas', faixas: [{ ate: 100, percentual: 1 }] }] })).toMatch(/última faixa/)
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [{ ...regra, nome: '' }] })).toMatch(/nome/)
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [regra, { ...regra, id: 'outra', nome: 'Outra' }] })).toMatch(/mesmos vendedores e produtos/)
+    expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, regras: [] })).toMatch(/pelo menos uma/)
     expect(validarConfigComissao({ ...CONFIG_COMISSAO_PADRAO, descontoLimite: 10 })).toMatch(/desconto limite/)
   })
 })

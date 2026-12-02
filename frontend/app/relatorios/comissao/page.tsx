@@ -22,11 +22,13 @@ type Vendedor = {
   baseRegra: number
   baseDescontoAlto: number
   comissao: number
+  /** Vendido em produtos sem "Gera comissão" (não entra em regra nenhuma). */
+  baseSemComissao?: number
   regra: string
   pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]
 }
 type Relatorio = {
-  config: { ativo: boolean; momento: 'pago' | 'fechado'; somenteProdutosComFlag: boolean; descontarDevolucoes: boolean }
+  config: { ativo: boolean; momento: 'pago' | 'fechado'; descontarDevolucoes: boolean; regras: number }
   vendedores: Vendedor[]
   totais: { vendas: number; comissao: number }
 }
@@ -63,7 +65,8 @@ function Conteudo() {
         {dados && (
           <p className="mt-3 text-xs text-muted-foreground">
             Regra: venda conta {dados.config.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}
-            {dados.config.somenteProdutosComFlag ? ' · só produtos que geram comissão' : ''}
+            {' · só produtos marcados “Gera comissão”'}
+            {` · ${dados.config.regras} regra${dados.config.regras === 1 ? '' : 's'}`}
             {dados.config.descontarDevolucoes ? ' · devoluções descontadas' : ''}. Para mudar: Configurações › Vendas › Comissão de Vendas.
           </p>
         )}
@@ -108,6 +111,7 @@ function Conteudo() {
                           <td className="px-2 py-2 text-right tabular-nums">
                             {moeda(v.baseRegra)}
                             {v.baseDescontoAlto > 0 && <span className="block text-xs text-muted-foreground">+ {moeda(v.baseDescontoAlto)} c/ desconto alto</span>}
+                            {!!v.baseSemComissao && <span className="block text-xs text-muted-foreground">{moeda(v.baseSemComissao)} sem comissão</span>}
                           </td>
                           <td className="px-2 py-2 text-right font-semibold tabular-nums">{moeda(v.comissao)}</td>
                           <td className="px-2 py-2 text-xs">{v.regra}</td>

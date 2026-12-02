@@ -573,7 +573,8 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
       const valor = num(item.total)
       valorPedido += valor
-      a.itens.push({ valor, percentualDesconto: num(item.percentualDesconto), geraComissao: !!prod?.flagComissao })
+      // Produto sem "Gera comissão" nunca gera comissão (nem se estiver numa regra).
+      a.itens.push({ valor, percentualDesconto: num(item.percentualDesconto), geraComissao: !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
     }
     a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
   }
@@ -595,7 +596,10 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       baseRegra: calculo.baseRegra,
       baseDescontoAlto: calculo.baseDescontoAlto,
       comissao: config.ativo ? calculo.comissao : 0,
-      regra: descreverRegra(calculo.regra),
+      baseSemComissao: calculo.baseSemComissao,
+      regra: calculo.porRegra.length
+        ? calculo.porRegra.map((r) => `${r.regra.nome} (${descreverRegra(r.regra)}): base ${r.base.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`).join(' · ')
+        : 'Nenhuma regra usada',
       pedidos: a.pedidos.sort((x, y) => x.data.localeCompare(y.data)),
     }
   })
@@ -603,7 +607,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
   return {
     corpo: {
       periodo: p,
-      config: { ativo: config.ativo, momento: config.momento, somenteProdutosComFlag: config.somenteProdutosComFlag, descontarDevolucoes: config.descontarDevolucoes },
+      config: { ativo: config.ativo, momento: config.momento, descontarDevolucoes: config.descontarDevolucoes, regras: config.regras.length },
       vendedores,
       totais: {
         vendas: arred(vendedores.reduce((s, v) => s + v.vendas, 0)),
