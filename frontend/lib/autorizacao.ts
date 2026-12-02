@@ -64,7 +64,7 @@ const REGRAS: Record<string, RegraRecurso> = {
   funcionarios: { modulo: 'funcionarios', telasLer: PESSOAS_LEITURA },
   cargos: { telasGravar: ['cargos'] },
   jornadas: { telasGravar: ['jornadas'] },
-  'registros-ponto': { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto', 'desempenho', 'contra-cheques'] },
+  'registros-ponto': { telasGravar: ['controle-ponto'], telasLer: ['controle-ponto', 'desempenho', 'contra-cheques', 'ferias'] },
   admissoes: { telasGravar: ['contratacao'], telasLer: ['contratacao'] },
   'regras-salario': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'cargos'] },
   'regras-comissao': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques'] },
@@ -75,7 +75,7 @@ const REGRAS: Record<string, RegraRecurso> = {
 }
 
 /** Rotas que qualquer pessoa logada usa (perfil, tema, consultas de apoio). */
-const LIVRES = new Set(['auth', 'pendencias', 'paginas', 'frete', 'ia', 'users'])
+const LIVRES = new Set(['auth', 'pendencias', 'paginas', 'frete', 'ia', 'users', 'meu-ponto'])
 
 function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   const acao = segmentos[2] ?? (segmentos[1] && !/^[0-9a-f-]{8,}$|^[a-z]+-\d+$/i.test(segmentos[1]) ? segmentos[1] : '')

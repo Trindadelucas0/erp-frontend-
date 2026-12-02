@@ -22,7 +22,12 @@ import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
 import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, dataBr, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import {
+  ESTADOS_CIVIS,
+  GRAUS_INSTRUCAO,
+  RACAS_COR,
   ROTULO_STATUS_ADMISSAO,
+  SEXOS,
+  validarPis,
   novaAdmissao,
   pendenciasDaAdmissao,
   progressoDocumentos,
@@ -38,7 +43,8 @@ type FormAdmissao = Omit<Admissao, 'id' | 'salario'> & { salario: string }
 type Aba = 'pessoais' | 'contrato' | 'documentos'
 
 function paraForm(a?: Admissao): FormAdmissao {
-  const base = a ?? { ...novaAdmissao(), id: '' }
+  // Admissões antigas não têm os campos novos: completa com os padrões.
+  const base = a ? { ...novaAdmissao(), ...a } : { ...novaAdmissao(), id: '' }
   const { id: _id, ...resto } = base
   return { ...resto, cpf: base.cpf ? mascaraCpf(base.cpf) : '', salario: formatarValor(base.salario) }
 }
@@ -311,12 +317,18 @@ function ConteudoContratacao() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <InputPadrao rotulo="RG" name="rg" value={form.rg} onChange={(e) => set('rg', e.target.value)} />
                   <InputPadrao rotulo="Data de nascimento" name="dataNascimento" type="date" obrigatorio value={form.dataNascimento} onChange={(e) => set('dataNascimento', e.target.value)} />
-                  <InputPadrao rotulo="PIS/NIS" name="pis" inputMode="numeric" value={form.pis} onChange={(e) => set('pis', e.target.value)} />
+                  <InputPadrao rotulo="PIS/NIS" name="pis" inputMode="numeric" value={form.pis} onChange={(e) => set('pis', e.target.value)} mensagemDeErro={form.pis && !validarPis(form.pis) ? 'PIS/NIS inválido: confira os 11 dígitos.' : undefined} />
                   <InputPadrao rotulo="Telefone" name="telefone" value={form.telefone} onChange={(e) => set('telefone', mascaraTelefone(e.target.value))} />
                   <InputPadrao rotulo="E-mail" name="email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} className="sm:col-span-2" />
                 </div>
-                <div className="grid gap-3 sm:grid-cols-[10rem_1fr_7rem]">
-                  <InputPadrao rotulo="CEP" name="cep" value={form.cep} onChange={(e) => set('cep', mascaraCep(e.target.value))} />
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <SelectNativo rotulo="Sexo" name="sexo" obrigatorio valor={form.sexo} aoMudar={(v) => set('sexo', v)} opcoes={SEXOS.map((o) => ({ valor: o.valor, rotulo: o.rotulo }))} />
+                  <SelectNativo rotulo="Raça/cor" name="racaCor" obrigatorio valor={form.racaCor} aoMudar={(v) => set('racaCor', v)} opcoes={RACAS_COR.map((o) => ({ valor: o.valor, rotulo: o.rotulo }))} />
+                  <SelectNativo rotulo="Estado civil" name="estadoCivil" obrigatorio valor={form.estadoCivil} aoMudar={(v) => set('estadoCivil', v)} opcoes={ESTADOS_CIVIS.map((o) => ({ valor: o.valor, rotulo: o.rotulo }))} />
+                  <SelectNativo rotulo="Grau de instrução" name="grauInstrucao" obrigatorio valor={form.grauInstrucao} aoMudar={(v) => set('grauInstrucao', v)} opcoes={GRAUS_INSTRUCAO.map((o) => ({ valor: o.valor, rotulo: o.rotulo }))} />
+                  <InputPadrao rotulo="Nacionalidade" name="nacionalidade" value={form.nacionalidade} onChange={(e) => set('nacionalidade', e.target.value)} />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-[10rem_1fr_7rem]">                  <InputPadrao rotulo="CEP" name="cep" value={form.cep} onChange={(e) => set('cep', mascaraCep(e.target.value))} />
                   <InputPadrao rotulo="Logradouro" name="logradouro" value={form.logradouro} onChange={(e) => set('logradouro', e.target.value)} />
                   <InputPadrao rotulo="Número" name="numero" value={form.numero} onChange={(e) => set('numero', e.target.value)} />
                 </div>
@@ -385,6 +397,27 @@ function ConteudoContratacao() {
                     })}
                   </div>
                 </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <InputPadrao
+                    rotulo="Dependentes para o IRRF"
+                    name="dependentesIrrf"
+                    type="number"
+                    min={0}
+                    value={String(form.dependentesIrrf ?? 0)}
+                    onChange={(e) => set('dependentesIrrf', Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                  />
+                  <label htmlFor="admissao-vale-transporte" className="flex cursor-pointer items-start gap-2 self-end rounded-md border border-border p-3 text-sm">
+                    <input id="admissao-vale-transporte" name="optaValeTransporte" type="checkbox" className="mt-0.5 size-4" checked={!!form.optaValeTransporte} onChange={(e) => set('optaValeTransporte', e.target.checked)} />
+                    <span>
+                      Optou pelo vale-transporte
+                      <span className="block text-xs text-muted-foreground">Desconto de até 6% do salário; a empresa paga o resto (Lei 7.418/1985).</span>
+                    </span>
+                  </label>
+                </div>
+                <Aviso>
+                  A admissão precisa ser enviada ao eSocial (evento S-2200) até o dia anterior ao início do trabalho, e o exame admissional
+                  (ASO) feito antes do início. Contrato de experiência: até 90 dias, com no máximo uma prorrogação (art. 445 e 451 da CLT).
+                </Aviso>
                 <div className="space-y-2 rounded-md border border-border p-3">
                   <label htmlFor="admissao-criar-acesso" className="flex cursor-pointer items-start gap-2 text-sm">
                     <input

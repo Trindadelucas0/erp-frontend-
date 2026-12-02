@@ -27,6 +27,7 @@ import {
 import {
   DIAS_SEMANA,
   JORNADA_VAZIA,
+  avisosJornada,
   duracaoPeriodo,
   formatarMinutos,
   minutosPorSemana,
@@ -184,7 +185,7 @@ function ConteudoJornadas() {
               name="toleranciaMinutos"
               type="number"
               min={0}
-              max={60}
+              max={10}
               value={String(form.toleranciaMinutos)}
               onChange={(e) => setForm((f) => ({ ...f, toleranciaMinutos: Number(e.target.value) }))}
               mensagemDeErro={tentou ? erros.toleranciaMinutos : undefined}
@@ -294,9 +295,22 @@ function ConteudoJornadas() {
 
           <Aviso>
             <strong>{resumoDias(form.dias)}</strong> · {formatarMinutos(minutosTrabalhoPorDia(form))} por dia ·{' '}
-            {formatarMinutos(minutosPorSemana(form))} por semana
-            {minutosPorSemana(form) > 44 * 60 && ' — acima das 44h semanais da CLT'}
+            {formatarMinutos(minutosPorSemana(form))} por semana · divisor da hora{' '}
+            {Math.round((minutosPorSemana(form) / 60) * 5)}
           </Aviso>
+          {avisosJornada(form).length > 0 && (
+            <Aviso tipo="alerta">
+              <ul className="list-disc pl-4">
+                {avisosJornada(form).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </Aviso>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Regras da CLT conferidas ao salvar: até 44h por semana, intervalo de 1h acima de 6h por dia (15 min de 4h a 6h),
+            tolerância de até 10 min por dia, um dia de descanso semanal e no máximo 10h por dia.
+          </p>
         </form>
       </Modal>
 

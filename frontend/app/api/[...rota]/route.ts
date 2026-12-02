@@ -1281,7 +1281,8 @@ async function rotear(
     }
   }
 
-  const pessoas = await tratarPessoas(req.method, segmentos, corpo)
+  const ehAdminPessoas = segmentos[0] === 'registros-ponto' ? montarPerfilPessoa(await lerBanco(), usuario).ehAdmin : false
+  const pessoas = await tratarPessoas(req.method, segmentos, corpo, usuario, ehAdminPessoas)
   if (pessoas) return json(pessoas.corpo, pessoas.status)
 
   const integracao = await tratarIntegracoes(req.method, segmentos)

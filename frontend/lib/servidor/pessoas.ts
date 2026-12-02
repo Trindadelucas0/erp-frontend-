@@ -3,7 +3,8 @@
  * O CRUD simples (jornadas, cargos, regras, ponto, férias...) fica no genérico.
  *
  *   GET|PUT /configuracoes-rh            → salário mínimo, tabela do INSS
- *   POST    /registros-ponto/bater       → registra batida agora para o funcionário
+ *   GET|POST /meu-ponto                  → marcações de hoje / bater o próprio ponto (hora do servidor)
+ *   POST    /registros-ponto/ajustar     → gestor inclui/desconsidera marcações ou abona, com motivo
  *   POST    /admissoes/:id/concluir      → valida e cria o funcionário
  *   POST    /contracheques/gerar         → calcula os contracheques da competência
  *   POST    /contracheques/:id/fechar    → trava o contracheque
@@ -12,14 +13,26 @@ import { pendenciasDaAdmissao, type Admissao } from '@/lib/rh/admissao'
 import {
   CONFIG_FOLHA_PADRAO,
   calcularContracheque,
+  completarConfigFolha,
   diasDeContratoNoMes,
   validarConfigFolha,
   type ConfigFolha,
+  type GrauInsalubridade,
   type RegraComissao,
   type RegraSalario,
 } from '@/lib/rh/folha'
-import type { Jornada } from '@/lib/rh/jornadas'
-import { apurarMes } from '@/lib/rh/ponto'
+import { JORNADA_VAZIA, validarJornada, type Jornada } from '@/lib/rh/jornadas'
+import {
+  TIPOS_ABONO,
+  apurarMes,
+  batidasEfetivas,
+  ordenarBatidas,
+  planejarAjustes,
+  proximaMarcacao,
+  validarBatida,
+  type AjustePonto,
+  type RegistroPonto,
+} from '@/lib/rh/ponto'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -39,8 +52,7 @@ function agoraLocal() {
 }
 
 export function configFolha(banco: Banco): ConfigFolha {
-  const salva = banco.configFolha as Partial<ConfigFolha> | undefined
-  return { ...CONFIG_FOLHA_PADRAO, ...(salva ?? {}) }
+  return completarConfigFolha(banco.configFolha as Partial<ConfigFolha> | undefined)
 }
 
 function somenteDigitos(v: unknown) {
@@ -50,7 +62,9 @@ function somenteDigitos(v: unknown) {
 export async function tratarPessoas(
   metodo: string,
   segmentos: string[],
-  corpo: Record<string, unknown>
+  corpo: Record<string, unknown>,
+  usuario: Registro,
+  ehAdmin: boolean
 ): Promise<Resposta | null> {
   const [recurso, id, acao] = segmentos
 
@@ -60,7 +74,7 @@ export async function tratarPessoas(
       return { corpo: { config: configFolha(banco), padrao: CONFIG_FOLHA_PADRAO } }
     }
     if (metodo === 'PUT' || metodo === 'PATCH') {
-      const nova = { ...CONFIG_FOLHA_PADRAO, ...(corpo as Partial<ConfigFolha>) }
+      const nova = completarConfigFolha(corpo as Partial<ConfigFolha>)
       const erro = validarConfigFolha(nova)
       if (erro) return falha(erro)
       await alterarBanco((banco) => {
@@ -71,53 +85,138 @@ export async function tratarPessoas(
     return null
   }
 
-  if (recurso === 'registros-ponto' && id === 'bater' && metodo === 'POST') {
-    const funcionarioId = String(corpo.funcionarioId ?? '')
+  // Meu ponto: quem está logado registra a própria marcação, com a hora do servidor.
+  if (recurso === 'meu-ponto' && !id) {
+    const funcionarioId = String(usuario.id ?? '')
     const { data, hora } = agoraLocal()
-    const horaBatida = typeof corpo.hora === 'string' && corpo.hora ? corpo.hora : hora
-    const dataBatida = typeof corpo.data === 'string' && corpo.data ? corpo.data : data
-    const registro = await alterarBanco((banco) => {
-      if (!colecao(banco, 'funcionarios').some((f) => f.id === funcionarioId)) return null
-      const registros = colecao(banco, 'registrosPonto')
-      let r = registros.find((x) => x.funcionarioId === funcionarioId && x.data === dataBatida)
-      if (!r) {
-        r = { id: novoId(), funcionarioId, data: dataBatida, batidas: [], observacao: null }
-        registros.push(r)
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      const funcionario = colecao(banco, 'funcionarios').find((f) => f.id === funcionarioId && !f.externo)
+      if (!funcionario) return { corpo: { funcionario: null } }
+      const registro = colecao(banco, 'registrosPonto').find((r) => r.funcionarioId === funcionarioId && r.data === data)
+      const batidas = ordenarBatidas((registro?.batidas as string[]) ?? [])
+      const jornada = colecao(banco, 'jornadas').find((j) => j.id === funcionario.jornadaId)
+      return {
+        corpo: {
+          funcionario: { id: funcionario.id, nome: funcionario.nome },
+          data,
+          hora,
+          batidas,
+          proxima: proximaMarcacao(batidas),
+          jornada: jornada ? String(jornada.nome ?? '') : null,
+        },
       }
-      const batidas = (r.batidas as string[]) ?? []
-      if (!batidas.includes(horaBatida)) batidas.push(horaBatida)
-      r.batidas = batidas.sort()
-      return r
-    })
-    if (!registro) return falha('Funcionário não encontrado.', 404)
-    return { corpo: { registro, hora: horaBatida, data: dataBatida }, status: 201 }
+    }
+    if (metodo === 'POST') {
+      let mensagemErro = ''
+      const resultado = await alterarBanco((banco) => {
+        const funcionario = colecao(banco, 'funcionarios').find((f) => f.id === funcionarioId && !f.externo)
+        if (!funcionario) {
+          mensagemErro = 'Seu usuário não é um funcionário com ponto. Fale com o RH.'
+          return null
+        }
+        if (funcionario.dataDesligamento && String(funcionario.dataDesligamento) < data) {
+          mensagemErro = 'Contrato encerrado: não é possível registrar o ponto.'
+          return null
+        }
+        const registros = colecao(banco, 'registrosPonto')
+        let r = registros.find((x) => x.funcionarioId === funcionarioId && x.data === data)
+        if (!r) {
+          r = { id: novoId(), funcionarioId, data, batidas: [], originais: [], nsr: {}, ajustes: [], abono: null, observacao: null }
+          registros.push(r)
+        }
+        const originais = (r.originais as string[] | undefined) ?? [...((r.batidas as string[]) ?? [])]
+        if (originais.includes(hora)) {
+          mensagemErro = `Ponto já registrado às ${hora}. Aguarde um minuto para a próxima marcação.`
+          return null
+        }
+        const nsr = (Number(banco.nsrPonto) || 0) + 1
+        banco.nsrPonto = nsr
+        r.originais = ordenarBatidas([...originais, hora])
+        r.nsr = { ...((r.nsr as Record<string, number>) ?? {}), [hora]: nsr }
+        r.batidas = batidasEfetivas(r.originais as string[], (r.ajustes as AjustePonto[]) ?? [])
+        return { nsr, nome: String(funcionario.nome ?? ''), batidas: r.batidas as string[] }
+      })
+      if (!resultado) return falha(mensagemErro, 409)
+      return {
+        corpo: {
+          comprovante: { nsr: resultado.nsr, nome: resultado.nome, data, hora },
+          batidas: resultado.batidas,
+          proxima: proximaMarcacao(resultado.batidas),
+        },
+        status: 201,
+      }
+    }
+    return null
   }
 
-  // Um registro de ponto por funcionário e dia: um segundo POST junta as batidas no existente.
-  if (recurso === 'registros-ponto' && !id && metodo === 'POST') {
+  // Gestão do ponto: o gestor inclui ou desconsidera marcações e abona faltas, sempre com motivo.
+  // As marcações originais não se apagam (Portaria 671/2021).
+  if (recurso === 'registros-ponto' && id === 'ajustar' && metodo === 'POST') {
     const funcionarioId = String(corpo.funcionarioId ?? '')
     const data = String(corpo.data ?? '').slice(0, 10)
+    const motivo = String(corpo.motivo ?? '').trim()
     if (!funcionarioId || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return falha('Informe o funcionário e a data.')
-    const batidasNovas = Array.isArray(corpo.batidas) ? (corpo.batidas as string[]) : []
+    if (data > agoraLocal().data) return falha('Não é possível ajustar o ponto de um dia que ainda não chegou.')
+    if (funcionarioId === usuario.id && !ehAdmin) return falha('Você não pode ajustar o seu próprio ponto. Peça ao seu gestor.', 403)
+    const desejadas = Array.isArray(corpo.batidas) ? (corpo.batidas as unknown[]).map(String) : []
+    if (desejadas.some((h) => validarBatida(h))) return falha('Horário inválido. Use HH:MM.')
+    if (new Set(desejadas).size !== desejadas.length) return falha('Há marcações repetidas.')
+    const pedidoAbono = corpo.abono as { tipo?: string; motivo?: string } | null | undefined
+    if (pedidoAbono && !TIPOS_ABONO.some((t) => t.valor === pedidoAbono.tipo)) return falha('Escolha o tipo do abono.')
+    let mensagemErro = ''
     const registro = await alterarBanco((banco) => {
+      if (!colecao(banco, 'funcionarios').some((f) => f.id === funcionarioId)) {
+        mensagemErro = 'Funcionário não encontrado.'
+        return null
+      }
       const registros = colecao(banco, 'registrosPonto')
-      const existente = registros.find((r) => r.funcionarioId === funcionarioId && r.data === data)
-      if (existente) {
-        existente.batidas = [...new Set([...((existente.batidas as string[]) ?? []), ...batidasNovas])].sort()
-        if (corpo.observacao) existente.observacao = corpo.observacao
-        return existente
+      let r = registros.find((x) => x.funcionarioId === funcionarioId && x.data === data)
+      const atuais = ordenarBatidas((r?.batidas as string[]) ?? [])
+      const mudancas = planejarAjustes(atuais, ordenarBatidas(desejadas))
+      const abonoAtual = (r?.abono as { tipo?: string } | null | undefined) ?? null
+      const mudaAbono = (abonoAtual?.tipo ?? null) !== (pedidoAbono?.tipo ?? null)
+      if (!mudancas.length && !mudaAbono) {
+        mensagemErro = 'Nada mudou neste dia.'
+        return null
       }
-      const novo: Registro = {
-        id: novoId(),
-        funcionarioId,
-        data,
-        batidas: [...new Set(batidasNovas)].sort(),
-        observacao: (corpo.observacao as string) ?? null,
+      if (!motivo) {
+        mensagemErro = 'Informe o motivo do ajuste (fica registrado no histórico do ponto).'
+        return null
       }
-      registros.push(novo)
-      return novo
+      if (!r) {
+        r = { id: novoId(), funcionarioId, data, batidas: [], originais: [], nsr: {}, ajustes: [], abono: null, observacao: null }
+        registros.push(r)
+      }
+      // Registros antigos (antes do histórico): as marcações que existiam viram as originais.
+      if (!Array.isArray(r.originais)) r.originais = [...atuais]
+      const em = new Date().toISOString()
+      const por = String(usuario.nome ?? usuario.id ?? '')
+      const ajustes = [...((r.ajustes as AjustePonto[]) ?? []), ...mudancas.map((m) => ({ ...m, motivo, por, em }))]
+      r.ajustes = ajustes
+      r.batidas = batidasEfetivas(r.originais as string[], ajustes)
+      if (mudaAbono) {
+        r.abono = pedidoAbono ? { tipo: pedidoAbono.tipo, motivo, por, em } : null
+      }
+      r.observacao = motivo
+      return r
     })
-    return { corpo: { ...registro, registro }, status: 201 }
+    if (!registro) return falha(mensagemErro, mensagemErro === 'Funcionário não encontrado.' ? 404 : 400)
+    return { corpo: { registro } }
+  }
+
+  // Jornada: as regras da CLT valem também no servidor (a tela confere, o servidor garante).
+  if (recurso === 'jornadas' && (metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH') && !acao) {
+    const existente = id ? colecao(await lerBanco(), 'jornadas').find((j) => j.id === id) : undefined
+    const final = { ...JORNADA_VAZIA, ...(existente ?? {}), ...corpo } as Omit<Jornada, 'id'>
+    const erros = validarJornada(final)
+    const primeiro = Object.values(erros)[0]
+    if (primeiro) return falha(primeiro)
+    return null
+  }
+
+  if (recurso === 'registros-ponto' && metodo !== 'GET') {
+    return falha('As marcações de ponto não se apagam nem se editam (Portaria 671/2021). Use “Ajustar” na tela Controle de ponto.', 405)
   }
 
   if (recurso === 'admissoes' && id && acao === 'concluir' && metodo === 'POST') {
@@ -171,6 +270,13 @@ export async function tratarPessoas(
         tipoDesligamento: null,
         rg: adm.rg || null,
         dataNascimento: adm.dataNascimento || null,
+        sexo: adm.sexo || null,
+        racaCor: adm.racaCor || null,
+        estadoCivil: adm.estadoCivil || null,
+        grauInstrucao: adm.grauInstrucao || null,
+        nacionalidade: adm.nacionalidade || null,
+        dependentesIrrf: Number(adm.dependentesIrrf) || 0,
+        optaValeTransporte: !!adm.optaValeTransporte,
         pis: adm.pis || null,
         telefone: adm.telefone || null,
         email: adm.email || null,
@@ -239,7 +345,7 @@ export async function tratarPessoas(
               competencia,
               registros
                 .filter((r) => r.funcionarioId === f.id && String(r.data).startsWith(competencia))
-                .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [] })),
+                .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [], abono: (r.abono as RegistroPonto['abono']) ?? null })),
               jornada,
               { hoje, admissao, desligamento }
             )
@@ -255,7 +361,13 @@ export async function tratarPessoas(
             salario: (f.salario as number) ?? null,
             dataAdmissao: admissao,
             dataDesligamento: desligamento,
+            dependentesIrrf: (f.dependentesIrrf as number) ?? 0,
+            optaValeTransporte: !!f.optaValeTransporte,
           },
+          adicionaisCargo: (() => {
+            const cargo = colecao(banco, 'cargos').find((c) => c.id === f.cargoId)
+            return cargo ? { insalubridade: (cargo.insalubridade as GrauInsalubridade) ?? 'nao', periculosidade: !!cargo.periculosidade } : null
+          })(),
           regra,
           comissao,
           config,

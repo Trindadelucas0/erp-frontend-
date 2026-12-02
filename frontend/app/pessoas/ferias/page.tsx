@@ -17,9 +17,13 @@ import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, dataBr, hojeIsoLocal, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import {
-  MAX_ABONO,
   ROTULO_STATUS_FERIAS,
+  avisosProgramacao,
+  dataPagamentoFerias,
+  faltasNoPeriodo,
   fimDasFerias,
+  maximoAbono,
+  valorEstimadoFerias,
   periodosAquisitivos,
   statusProgramacao,
   validarProgramacao,
@@ -27,6 +31,9 @@ import {
   type ProgramacaoFerias,
 } from '@/lib/rh/ferias'
 import type { Funcionario } from '@/lib/funcionarios'
+import type { Jornada } from '@/lib/rh/jornadas'
+import type { RegistroPonto } from '@/lib/rh/ponto'
+import { formatarMoeda } from '@/lib/rh/folha'
 
 type FormProgramacao = { periodoAquisitivoInicio: string; inicio: string; dias: string; abonoDias: string; observacao: string }
 const FORM_VAZIO: FormProgramacao = { periodoAquisitivoInicio: '', inicio: '', dias: '30', abonoDias: '0', observacao: '' }
@@ -34,6 +41,8 @@ const FORM_VAZIO: FormProgramacao = { periodoAquisitivoInicio: '', inicio: '', d
 function ConteudoFerias() {
   const funcionarios = useColecao<Funcionario>('/funcionarios', 'funcionarios')
   const ferias = useColecao<ProgramacaoFerias>('/ferias', 'ferias')
+  const jornadas = useColecao<Jornada>('/jornadas', 'jornadas')
+  const registros = useColecao<RegistroPonto>('/registros-ponto', 'registros')
   const [selecionadoId, setSelecionadoId] = useState<string | null>(null)
   const [form, setForm] = useState<FormProgramacao>(FORM_VAZIO)
   const [tentou, setTentou] = useState(false)
@@ -48,7 +57,11 @@ function ConteudoFerias() {
         .filter((f) => f.dataAdmissao && !f.dataDesligamento)
         .map((f) => {
           const progs = ferias.itens.filter((p) => p.funcionarioId === f.id)
-          const periodos = periodosAquisitivos(f.dataAdmissao, hoje, progs, f.dataDesligamento)
+          const jornada = jornadas.itens.find((j) => j.id === f.jornadaId) ?? null
+          const doFuncionario = registros.itens.filter((r) => r.funcionarioId === f.id)
+          const periodos = periodosAquisitivos(f.dataAdmissao, hoje, progs, f.dataDesligamento, (inicio, fim) =>
+            faltasNoPeriodo(doFuncionario, jornada, inicio, fim, { hoje, admissao: f.dataAdmissao, desligamento: f.dataDesligamento })
+          )
           const completos = periodos.filter((p) => p.completo)
           const saldo = completos.reduce((s, p) => s + Math.max(0, p.saldo), 0)
           const vencidos = periodos.filter((p) => p.vencido).length
@@ -58,7 +71,7 @@ function ConteudoFerias() {
           return { f, progs, periodos, saldo, vencidos, proxima, emFerias, limiteMaisProximo }
         })
         .sort((a, b) => b.vencidos - a.vencidos || (a.limiteMaisProximo ?? '9999').localeCompare(b.limiteMaisProximo ?? '9999')),
-    [funcionarios.itens, ferias.itens, hoje]
+    [funcionarios.itens, ferias.itens, jornadas.itens, registros.itens, hoje]
   )
 
   const atual = resumo.find((r) => r.f.id === selecionadoId)
@@ -72,6 +85,10 @@ function ConteudoFerias() {
     observacao: form.observacao.trim() || null,
   }
   const errosProgramacao = atual ? validarProgramacao(nova, periodoEscolhido, periodoEscolhido?.programacoes ?? [], atual.progs) : []
+  const avisos = atual ? avisosProgramacao(nova, periodoEscolhido, hoje) : []
+  const salarioAtual = Number(atual?.f.salario) || 0
+  const estimativa = salarioAtual > 0 && nova.dias > 0 ? valorEstimadoFerias(salarioAtual, nova.dias, nova.abonoDias) : null
+  const abonoMax = periodoEscolhido ? maximoAbono(periodoEscolhido.direito) : 10
 
   function abrir(id: string) {
     const r = resumo.find((x) => x.f.id === id)
@@ -173,6 +190,7 @@ function ConteudoFerias() {
                   <tr className="border-b border-border bg-muted/50">
                     <Th>Período aquisitivo</Th>
                     <Th>Tirar até</Th>
+                    <Th>Faltas / direito</Th>
                     <Th>Usados</Th>
                     <Th>Saldo</Th>
                     <Th>Programações</Th>
@@ -185,7 +203,8 @@ function ConteudoFerias() {
                         {dataBr(p.inicio)} a {dataBr(p.fim)}
                         {!p.completo && <span className="block text-xs text-muted-foreground">em formação (pode antecipar)</span>}
                       </td>
-                      <td className={cn('px-2 py-2', p.vencido && 'font-semibold text-destructive')}>{dataBr(p.limiteConcessivo)}{p.vencido && ' — vencido'}</td>
+                      <td className={cn('px-2 py-2', p.vencido && 'font-semibold text-destructive')}>{dataBr(p.limiteConcessivo)}{p.vencido && ' — vencido (pagar em dobro, art. 137)'}</td>
+                      <td className="px-2 py-2">{p.faltas} falta{p.faltas === 1 ? '' : 's'} · {p.direito} dias</td>
                       <td className="px-2 py-2">{p.usados}</td>
                       <td className="px-2 py-2 font-medium">{p.saldo}</td>
                       <td className="px-2 py-2">
@@ -226,13 +245,29 @@ function ConteudoFerias() {
                 />
                 <InputPadrao rotulo="Início" name="inicio" type="date" value={form.inicio} onChange={(e) => setForm((f) => ({ ...f, inicio: e.target.value }))} />
                 <InputPadrao rotulo="Dias de descanso" name="dias" type="number" min={5} max={30} value={form.dias} onChange={(e) => setForm((f) => ({ ...f, dias: e.target.value }))} />
-                <InputPadrao rotulo={`Dias vendidos (abono, até ${MAX_ABONO})`} name="abonoDias" type="number" min={0} max={MAX_ABONO} value={form.abonoDias} onChange={(e) => setForm((f) => ({ ...f, abonoDias: e.target.value }))} />
+                <InputPadrao rotulo={`Dias vendidos (abono, até ${abonoMax})`} name="abonoDias" type="number" min={0} max={abonoMax} value={form.abonoDias} onChange={(e) => setForm((f) => ({ ...f, abonoDias: e.target.value }))} />
                 <InputPadrao rotulo="Observação" name="observacaoFerias" value={form.observacao} onChange={(e) => setForm((f) => ({ ...f, observacao: e.target.value }))} className="sm:col-span-3" />
               </div>
               {form.inicio && Number(form.dias) > 0 && (
-                <p className="text-sm">Volta ao trabalho em <strong>{dataBr(fimDasFerias(form.inicio, Number(form.dias) + 1))}</strong>.</p>
+                <p className="text-sm">
+                  Volta ao trabalho em <strong>{dataBr(fimDasFerias(form.inicio, Number(form.dias) + 1))}</strong>. Pagar até{' '}
+                  <strong>{dataBr(dataPagamentoFerias(form.inicio))}</strong> (2 dias antes, art. 145).
+                </p>
               )}
-              {tentou && errosProgramacao.length > 0 && (
+              {estimativa && (
+                <p className="text-sm text-muted-foreground">
+                  Valor estimado: férias {formatarMoeda(estimativa.ferias)} + 1/3 {formatarMoeda(estimativa.terco)}
+                  {estimativa.abono ? ` + abono ${formatarMoeda(estimativa.abono)} + 1/3 ${formatarMoeda(estimativa.tercoAbono)}` : ''} ={' '}
+                  <strong>{formatarMoeda(estimativa.total)}</strong> (sobre o salário do cadastro, sem médias de extras e comissões; INSS e IRRF à parte).
+                </p>
+              )}
+              {avisos.length > 0 && (
+                <Aviso tipo="alerta">
+                  <ul className="list-disc pl-4">
+                    {avisos.map((x) => <li key={x}>{x}</li>)}
+                  </ul>
+                </Aviso>
+              )}              {tentou && errosProgramacao.length > 0 && (
                 <Aviso tipo="alerta">
                   <ul className="list-disc pl-4">
                     {errosProgramacao.map((x) => <li key={x}>{x}</li>)}

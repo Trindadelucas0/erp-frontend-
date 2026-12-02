@@ -36,6 +36,12 @@ export type Cargo = {
   descontoMaximo?: number | null
   /** Funções de logística (ex.: "separacao"): a distribuição automática de tarefas usa isto. */
   funcoes?: string[]
+  /** Código CBO da ocupação (obrigatório no eSocial), ex.: 5211-10. */
+  cbo?: string
+  /** Adicional de insalubridade do cargo (art. 192 da CLT), conforme laudo. */
+  insalubridade?: 'nao' | 'minimo' | 'medio' | 'maximo'
+  /** Adicional de periculosidade de 30% (art. 193 da CLT), conforme laudo. */
+  periculosidade?: boolean
   ativo?: boolean
 }
 
@@ -56,6 +62,7 @@ export type ResultadoMetrica = {
 export function validarCargo(c: Omit<Cargo, 'id'>): Record<string, string> {
   const e: Record<string, string> = {}
   if (!c.nome.trim()) e.nome = 'Informe o nome do cargo.'
+  if (c.cbo && !/^\d{4}-?\d{2}$/.test(c.cbo.trim())) e.cbo = 'CBO tem 6 dígitos, ex.: 5211-10.'
   for (const m of c.metricas) {
     if (!m.nome.trim()) {
       e.metricas = 'Toda métrica precisa de um nome.'

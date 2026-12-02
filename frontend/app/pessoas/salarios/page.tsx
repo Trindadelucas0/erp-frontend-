@@ -21,6 +21,7 @@ import {
   CONFIG_FOLHA_PADRAO,
   calcularComissao,
   calcularInss,
+  calcularIrrf,
   descreverRegraComissao,
   descreverRegraSalario,
   formatarMoeda,
@@ -46,6 +47,7 @@ type FormRegra = {
   valorFixo: string
   regraComissaoId: string
   valeAlimentacaoDia: string
+  valeTransporteDia: string
   adicionais: { descricao: string; valor: string }[]
 }
 
@@ -56,6 +58,7 @@ const REGRA_VAZIA: FormRegra = {
   valorFixo: '',
   regraComissaoId: '',
   valeAlimentacaoDia: '',
+  valeTransporteDia: '',
   adicionais: [],
 }
 
@@ -67,6 +70,7 @@ function regraParaForm(r: RegraSalario): FormRegra {
     valorFixo: formatarValor(r.valorFixo),
     regraComissaoId: r.regraComissaoId ?? '',
     valeAlimentacaoDia: formatarValor(r.valeAlimentacaoDia),
+    valeTransporteDia: formatarValor(r.valeTransporteDia),
     adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor) })),
   }
 }
@@ -83,6 +87,7 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
     valorFixo: f.base === 'fixo' ? num(f.valorFixo) : null,
     regraComissaoId: f.regraComissaoId || null,
     valeAlimentacaoDia: num(f.valeAlimentacaoDia),
+    valeTransporteDia: num(f.valeTransporteDia),
     adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN })),
   }
 }
@@ -158,7 +163,7 @@ function ConteudoSalarios() {
           abas={[
             { id: 'salarios', rotulo: 'Regras de salário', contador: regras.itens.length },
             { id: 'comissoes', rotulo: 'Regras de comissão', contador: comissoes.itens.length },
-            { id: 'legais', rotulo: 'Salário mínimo e INSS' },
+            { id: 'legais', rotulo: 'Valores legais (mínimo, INSS, IRRF)' },
           ]}
         />
         {aba === 'salarios' && (
@@ -338,13 +343,22 @@ function AbaRegrasSalario({
               onChange={(e) => setForm((f) => ({ ...f, valeAlimentacaoDia: e.target.value }))}
               mensagemDeErro={tentou ? erros.valeAlimentacaoDia : undefined}
             />
+            <InputPadrao
+              rotulo="Vale-transporte: custo por dia trabalhado (R$)"
+              name="valeTransporteDia"
+              inputMode="decimal"
+              placeholder="Ex.: 10,00 (só para quem optou)"
+              value={form.valeTransporteDia}
+              onChange={(e) => setForm((f) => ({ ...f, valeTransporteDia: e.target.value }))}
+              mensagemDeErro={tentou ? erros.valeTransporteDia : undefined}
+            />
           </div>
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">+ Adicionais fixos por mês</legend>
             {form.adicionais.map((a, i) => (
               <div key={i} className="flex flex-wrap items-end gap-2">
-                <InputPadrao rotulo={`Descrição ${i + 1}`} name={`adicional-${i}-descricao`} placeholder="Ex.: Insalubridade" value={a.descricao} onChange={(e) => setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, descricao: e.target.value } : x)) }))} />
+                <InputPadrao rotulo={`Descrição ${i + 1}`} name={`adicional-${i}-descricao`} placeholder="Ex.: Gratificação de função" value={a.descricao} onChange={(e) => setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, descricao: e.target.value } : x)) }))} />
                 <InputPadrao rotulo={`Valor ${i + 1} (R$)`} name={`adicional-${i}-valor`} inputMode="decimal" value={a.valor} onChange={(e) => setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, valor: e.target.value } : x)) }))} className="w-40" />
                 <Button type="button" variant="ghost" size="sm" onClick={() => setForm((f) => ({ ...f, adicionais: f.adicionais.filter((_, idx) => idx !== i) }))}>Remover</Button>
               </div>
@@ -518,26 +532,58 @@ function AbaComissoes({
   )
 }
 
+function textoNumero(v: number | null | undefined) {
+  return v == null || Number.isNaN(v) ? '' : String(v).replace('.', ',')
+}
+
 function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar: (c: ConfigFolha) => void }) {
-  const [minimo, setMinimo] = useState(formatarValor(config.salarioMinimo))
-  const [faixas, setFaixas] = useState(config.tabelaInss.map((f) => ({ ate: formatarValor(f.ate), aliquota: String(f.aliquota).replace('.', ',') })))
-  const [divisor, setDivisor] = useState(String(config.divisorHora))
-  const [adicional, setAdicional] = useState(String(config.adicionalHoraExtra))
+  const inicial = () => ({
+    minimo: formatarValor(config.salarioMinimo),
+    faixas: config.tabelaInss.map((f) => ({ ate: formatarValor(f.ate), aliquota: textoNumero(f.aliquota) })),
+    irrf: config.tabelaIrrf.map((f) => ({ ate: formatarValor(f.ate), aliquota: textoNumero(f.aliquota), deducao: formatarValor(f.deducao) })),
+    divisor: String(config.divisorHora),
+    adicional: String(config.adicionalHoraExtra),
+    adicional100: String(config.adicionalHoraExtra100),
+    noturno: String(config.adicionalNoturno),
+    fgts: textoNumero(config.aliquotaFgts),
+    vt: textoNumero(config.percentualValeTransporte),
+    dependente: formatarValor(config.deducaoDependenteIrrf),
+    simplificado: formatarValor(config.descontoSimplificadoIrrf),
+    isencaoAte: formatarValor(config.redutorIrrf.isencaoAte),
+    reducaoMaxima: formatarValor(config.redutorIrrf.reducaoMaxima),
+    reducaoAte: formatarValor(config.redutorIrrf.reducaoAte),
+    constante: formatarValor(config.redutorIrrf.constante),
+    fator: textoNumero(config.redutorIrrf.fator),
+  })
+  const [f, setF] = useState(inicial)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
 
-  useEffect(() => {
-    setMinimo(formatarValor(config.salarioMinimo))
-    setFaixas(config.tabelaInss.map((f) => ({ ate: formatarValor(f.ate), aliquota: String(f.aliquota).replace('.', ',') })))
-    setDivisor(String(config.divisorHora))
-    setAdicional(String(config.adicionalHoraExtra))
-  }, [config])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setF(inicial()), [config])
+
+  const set = <K extends keyof ReturnType<typeof inicial>>(k: K, v: ReturnType<typeof inicial>[K]) => setF((x) => ({ ...x, [k]: v }))
+  const valor = (t: string) => interpretarValor(t) ?? NaN
 
   const nova: ConfigFolha = {
-    salarioMinimo: interpretarValor(minimo) ?? NaN,
-    tabelaInss: faixas.map((f) => ({ ate: f.ate.trim() ? interpretarValor(f.ate) ?? NaN : null, aliquota: pct(f.aliquota) })),
-    divisorHora: Number(divisor),
-    adicionalHoraExtra: Number(adicional),
+    salarioMinimo: valor(f.minimo),
+    tabelaInss: f.faixas.map((x) => ({ ate: x.ate.trim() ? valor(x.ate) : null, aliquota: pct(x.aliquota) })),
+    divisorHora: Number(f.divisor),
+    adicionalHoraExtra: Number(f.adicional),
+    adicionalHoraExtra100: Number(f.adicional100),
+    adicionalNoturno: Number(f.noturno),
+    tabelaIrrf: f.irrf.map((x) => ({ ate: x.ate.trim() ? valor(x.ate) : null, aliquota: pct(x.aliquota), deducao: x.deducao.trim() ? valor(x.deducao) : 0 })),
+    deducaoDependenteIrrf: valor(f.dependente),
+    descontoSimplificadoIrrf: valor(f.simplificado),
+    redutorIrrf: {
+      isencaoAte: valor(f.isencaoAte),
+      reducaoMaxima: valor(f.reducaoMaxima),
+      reducaoAte: valor(f.reducaoAte),
+      constante: valor(f.constante),
+      fator: pct(f.fator),
+    },
+    aliquotaFgts: pct(f.fgts),
+    percentualValeTransporte: pct(f.vt),
   }
   const erroValidacao = validarConfigFolha(nova)
 
@@ -556,18 +602,34 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
     }
   }
 
+  const exemploIrrf = erroValidacao ? null : calcularIrrf(6000, calcularInss(6000, nova.tabelaInss), 0, nova)
+
   return (
-    <form onSubmit={salvar} noValidate className="max-w-2xl space-y-4">
+    <form onSubmit={salvar} noValidate className="max-w-3xl space-y-5">
       <Aviso tipo="alerta">
-        Estes valores mudam todo ano. Os preenchidos de início são de referência (2025) — <strong>confira os vigentes antes de fechar a folha</strong>.
-        O IRRF não é calculado automaticamente.
+        Estes valores mudam todo ano. Os preenchidos de início são de referência (2026) — <strong>confira os vigentes em janeiro antes de fechar a folha</strong>{' '}
+        (salário mínimo, tabela do INSS e do IRRF).
       </Aviso>
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <InputPadrao rotulo="Salário mínimo (R$)" name="salarioMinimo" inputMode="decimal" value={minimo} onChange={(e) => setMinimo(e.target.value)} />
-        <InputPadrao rotulo="Divisor da hora" name="divisorHora" type="number" value={divisor} onChange={(e) => setDivisor(e.target.value)} />
-        <InputPadrao rotulo="Adicional hora extra (%)" name="adicionalHoraExtra" type="number" value={adicional} onChange={(e) => setAdicional(e.target.value)} />
-      </div>
+      {!erro && erroValidacao && <Aviso tipo="erro">{erroValidacao}</Aviso>}
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">Salário e adicionais (CLT)</legend>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <InputPadrao rotulo="Salário mínimo (R$)" name="salarioMinimo" inputMode="decimal" value={f.minimo} onChange={(e) => set('minimo', e.target.value)} />
+          <InputPadrao rotulo="Divisor da hora" name="divisorHora" type="number" value={f.divisor} onChange={(e) => set('divisor', e.target.value)} />
+          <InputPadrao rotulo="Hora extra em dia útil (%)" name="adicionalHoraExtra" type="number" min={50} value={f.adicional} onChange={(e) => set('adicional', e.target.value)} />
+          <InputPadrao rotulo="Hora extra em folga/feriado (%)" name="adicionalHoraExtra100" type="number" min={100} value={f.adicional100} onChange={(e) => set('adicional100', e.target.value)} />
+          <InputPadrao rotulo="Adicional noturno (%)" name="adicionalNoturno" type="number" min={20} value={f.noturno} onChange={(e) => set('noturno', e.target.value)} />
+          <InputPadrao rotulo="FGTS (%)" name="aliquotaFgts" inputMode="decimal" value={f.fgts} onChange={(e) => set('fgts', e.target.value)} />
+          <InputPadrao rotulo="Desconto do vale-transporte (até %)" name="percentualValeTransporte" inputMode="decimal" value={f.vt} onChange={(e) => set('vt', e.target.value)} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Mínimos legais: hora extra 50% (CF art. 7º, XVI), 100% em descanso, noturno 20% com hora de 52min30s (art. 73), vale-transporte até 6% (Lei 7.418/1985), FGTS 8%.
+          Divisor 220 para 44h semanais (200 para 40h).
+        </p>
+      </fieldset>
+
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Faixas do INSS (progressivo)</legend>
         <table className="w-full text-sm">
@@ -580,31 +642,89 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
             </tr>
           </thead>
           <tbody>
-            {faixas.map((f, i) => (
+            {f.faixas.map((x, i) => (
               <tr key={i} className="border-b border-border last:border-0">
                 <td className="px-2 py-1.5">{i + 1}ª</td>
                 <td className="px-2 py-1.5">
-                  <label className="sr-only" htmlFor={`inss-${i}-ate`}>Faixa {i + 1}: salário até</label>
-                  <input id={`inss-${i}-ate`} name={`inss-${i}-ate`} inputMode="decimal" value={f.ate} onChange={(e) => setFaixas((l) => l.map((x, idx) => (idx === i ? { ...x, ate: e.target.value } : x)))} className={cn(classesCampo, 'w-40')} />
+                  <label className="sr-only" htmlFor={`inss-${i}-ate`}>INSS faixa {i + 1}: salário até</label>
+                  <input id={`inss-${i}-ate`} name={`inss-${i}-ate`} inputMode="decimal" value={x.ate} onChange={(e) => set('faixas', f.faixas.map((y, idx) => (idx === i ? { ...y, ate: e.target.value } : y)))} className={cn(classesCampo, 'w-40')} />
                 </td>
                 <td className="px-2 py-1.5">
-                  <label className="sr-only" htmlFor={`inss-${i}-aliquota`}>Faixa {i + 1}: alíquota</label>
-                  <input id={`inss-${i}-aliquota`} name={`inss-${i}-aliquota`} inputMode="decimal" value={f.aliquota} onChange={(e) => setFaixas((l) => l.map((x, idx) => (idx === i ? { ...x, aliquota: e.target.value } : x)))} className={cn(classesCampo, 'w-24')} />
+                  <label className="sr-only" htmlFor={`inss-${i}-aliquota`}>INSS faixa {i + 1}: alíquota</label>
+                  <input id={`inss-${i}-aliquota`} name={`inss-${i}-aliquota`} inputMode="decimal" value={x.aliquota} onChange={(e) => set('faixas', f.faixas.map((y, idx) => (idx === i ? { ...y, aliquota: e.target.value } : y)))} className={cn(classesCampo, 'w-24')} />
                 </td>
                 <td className="px-2 py-1.5">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setFaixas((l) => l.filter((_, idx) => idx !== i))}>Remover</Button>
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Remover faixa ${i + 1} do INSS`} onClick={() => set('faixas', f.faixas.filter((_, idx) => idx !== i))}>Remover</Button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <Button type="button" variant="outline" size="sm" onClick={() => setFaixas((l) => [...l, { ate: '', aliquota: '' }])}>+ Faixa</Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => set('faixas', [...f.faixas, { ate: '', aliquota: '' }])}>+ Faixa do INSS</Button>
         {!erroValidacao && (
           <p className="text-xs text-muted-foreground">
             Exemplo: salário de {formatarMoeda(3000)} → INSS {formatarMoeda(calcularInss(3000, nova.tabelaInss))}. Teto: {formatarMoeda(calcularInss(1e9, nova.tabelaInss))}.
           </p>
         )}
       </fieldset>
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">Faixas do IRRF (mensal)</legend>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border">
+              <Th>Faixa</Th>
+              <Th>Base até (R$)</Th>
+              <Th>Alíquota (%)</Th>
+              <Th>Parcela a deduzir (R$)</Th>
+              <Th className="sr-only">Ações</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.irrf.map((x, i) => (
+              <tr key={i} className="border-b border-border last:border-0">
+                <td className="px-2 py-1.5">{i + 1}ª</td>
+                <td className="px-2 py-1.5">
+                  <label className="sr-only" htmlFor={`irrf-${i}-ate`}>IRRF faixa {i + 1}: base até</label>
+                  <input id={`irrf-${i}-ate`} name={`irrf-${i}-ate`} inputMode="decimal" placeholder={i === f.irrf.length - 1 ? 'sem limite' : ''} value={x.ate} onChange={(e) => set('irrf', f.irrf.map((y, idx) => (idx === i ? { ...y, ate: e.target.value } : y)))} className={cn(classesCampo, 'w-36')} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <label className="sr-only" htmlFor={`irrf-${i}-aliquota`}>IRRF faixa {i + 1}: alíquota</label>
+                  <input id={`irrf-${i}-aliquota`} name={`irrf-${i}-aliquota`} inputMode="decimal" value={x.aliquota} onChange={(e) => set('irrf', f.irrf.map((y, idx) => (idx === i ? { ...y, aliquota: e.target.value } : y)))} className={cn(classesCampo, 'w-24')} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <label className="sr-only" htmlFor={`irrf-${i}-deducao`}>IRRF faixa {i + 1}: parcela a deduzir</label>
+                  <input id={`irrf-${i}-deducao`} name={`irrf-${i}-deducao`} inputMode="decimal" value={x.deducao} onChange={(e) => set('irrf', f.irrf.map((y, idx) => (idx === i ? { ...y, deducao: e.target.value } : y)))} className={cn(classesCampo, 'w-32')} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Remover faixa ${i + 1} do IRRF`} onClick={() => set('irrf', f.irrf.filter((_, idx) => idx !== i))}>Remover</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Button type="button" variant="outline" size="sm" onClick={() => set('irrf', [...f.irrf, { ate: '', aliquota: '', deducao: '' }])}>+ Faixa do IRRF</Button>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <InputPadrao rotulo="Dedução por dependente (R$)" name="deducaoDependenteIrrf" inputMode="decimal" value={f.dependente} onChange={(e) => set('dependente', e.target.value)} />
+          <InputPadrao rotulo="Desconto simplificado mensal (R$)" name="descontoSimplificadoIrrf" inputMode="decimal" value={f.simplificado} onChange={(e) => set('simplificado', e.target.value)} />
+        </div>
+      </fieldset>
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">Redutor do IRRF (Lei 15.270/2025)</legend>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <InputPadrao rotulo="Isenção para rendimento até (R$)" name="redutorIsencaoAte" inputMode="decimal" value={f.isencaoAte} onChange={(e) => set('isencaoAte', e.target.value)} />
+          <InputPadrao rotulo="Redução máxima (R$)" name="redutorReducaoMaxima" inputMode="decimal" value={f.reducaoMaxima} onChange={(e) => set('reducaoMaxima', e.target.value)} />
+          <InputPadrao rotulo="Redução parcial até (R$)" name="redutorReducaoAte" inputMode="decimal" value={f.reducaoAte} onChange={(e) => set('reducaoAte', e.target.value)} />
+          <InputPadrao rotulo="Redução parcial: constante (R$)" name="redutorConstante" inputMode="decimal" value={f.constante} onChange={(e) => set('constante', e.target.value)} />
+          <InputPadrao rotulo="Redução parcial: fator" name="redutorFator" inputMode="decimal" value={f.fator} onChange={(e) => set('fator', e.target.value)} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Rendimento até a isenção: o imposto é zerado (até a redução máxima). Entre a isenção e o limite parcial: redução = constante − fator × rendimento.
+          {exemploIrrf && ` Exemplo: ${formatarMoeda(6000)} sem dependentes → IRRF ${formatarMoeda(exemploIrrf.valor)} (redução de ${formatarMoeda(exemploIrrf.reducao)}).`}
+        </p>
+      </fieldset>
+
       <BotaoPrimario type="submit" disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar valores legais'}</BotaoPrimario>
     </form>
   )

@@ -1,8 +1,16 @@
 /**
  * Férias (CLT): a cada 12 meses de contrato (período aquisitivo) o funcionário
- * ganha 30 dias, que devem ser gozados nos 12 meses seguintes (período concessivo).
- * Pode dividir em até 3 partes (uma com 14+ dias, as outras com 5+) e vender até 10 dias (abono).
+ * ganha até 30 dias, que devem ser gozados nos 12 meses seguintes (período concessivo).
+ *  - faltas sem justificativa no período reduzem o direito (art. 130);
+ *  - até 3 partes: uma com 14+ dias, as outras com 5+ (art. 134 §1º);
+ *  - não pode começar nos 2 dias antes de feriado ou do descanso semanal (art. 134 §3º);
+ *  - aviso ao funcionário com 30 dias de antecedência (art. 135);
+ *  - pode vender 1/3 do direito (abono, art. 143) e recebe com 1/3 a mais (CF art. 7º, XVII);
+ *  - pagamento até 2 dias antes do início (art. 145);
+ *  - férias fora do período concessivo são pagas em dobro (art. 137).
  */
+import { apurarMes, type RegistroPonto } from './ponto'
+import type { Jornada } from './jornadas'
 
 export type ProgramacaoFerias = {
   id: string
@@ -25,10 +33,48 @@ export type PeriodoAquisitivo = {
   saldo: number
   vencido: boolean
   programacoes: ProgramacaoFerias[]
+  /** Faltas sem justificativa no período (do controle de ponto). */
+  faltas: number
 }
 
 export const DIAS_DIREITO = 30
 export const MAX_ABONO = 10
+
+/** Dias de férias conforme as faltas sem justificativa no período aquisitivo (art. 130). */
+export function diasDeDireito(faltas: number): number {
+  if (faltas <= 5) return 30
+  if (faltas <= 14) return 24
+  if (faltas <= 23) return 18
+  if (faltas <= 32) return 12
+  return 0
+}
+
+/** Abono pecuniário: até 1/3 do direito (art. 143). */
+export function maximoAbono(direito: number): number {
+  return Math.floor(direito / 3)
+}
+
+/** Faltas sem justificativa entre duas datas, pela apuração do ponto. */
+export function faltasNoPeriodo(
+  registros: Pick<RegistroPonto, 'data' | 'batidas' | 'abono'>[],
+  jornada: Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'> | null,
+  inicio: string,
+  fim: string,
+  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null }
+): number {
+  if (!jornada) return 0
+  let faltas = 0
+  let competencia = inicio.slice(0, 7)
+  const ultima = (fim < opcoes.hoje ? fim : opcoes.hoje).slice(0, 7)
+  while (competencia <= ultima) {
+    const doMes = registros.filter((r) => r.data.startsWith(competencia))
+    const apuracao = apurarMes(competencia, doMes, jornada, opcoes)
+    faltas += apuracao.dias.filter((d) => d.falta && d.data >= inicio && d.data <= fim).length
+    const [a, m] = competencia.split('-').map(Number)
+    competencia = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`
+  }
+  return faltas
+}
 
 function somarDias(iso: string, dias: number): string {
   const [a, m, d] = iso.slice(0, 10).split('-').map(Number)
@@ -58,7 +104,8 @@ export function periodosAquisitivos(
   admissao: string,
   hoje: string,
   programacoes: ProgramacaoFerias[],
-  desligamento?: string | null
+  desligamento?: string | null,
+  contarFaltas?: (inicio: string, fim: string) => number
 ): PeriodoAquisitivo[] {
   const limite = desligamento && desligamento < hoje ? desligamento : hoje
   const periodos: PeriodoAquisitivo[] = []
@@ -69,16 +116,19 @@ export function periodosAquisitivos(
     const proprias = programacoes.filter((p) => p.periodoAquisitivoInicio === inicio)
     const usados = proprias.reduce((s, p) => s + p.dias + (p.abonoDias || 0), 0)
     const limiteConcessivo = somarDias(somarAnos(fim, 1), 0)
+    const faltas = contarFaltas ? contarFaltas(inicio, fim) : 0
+    const direito = diasDeDireito(faltas)
     periodos.push({
       inicio,
       fim,
       limiteConcessivo,
       completo,
-      direito: DIAS_DIREITO,
+      direito,
       usados,
-      saldo: DIAS_DIREITO - usados,
-      vencido: completo && hoje > limiteConcessivo && DIAS_DIREITO - usados > 0,
+      saldo: Math.max(0, direito - usados),
+      vencido: completo && hoje > limiteConcessivo && direito - usados > 0,
       programacoes: proprias.sort((a, b) => a.inicio.localeCompare(b.inicio)),
+      faltas,
     })
     inicio = somarAnos(inicio, 1)
   }
@@ -93,19 +143,29 @@ export function validarProgramacao(
 ): string[] {
   const erros: string[] = []
   if (!periodo) return ['Escolha o período aquisitivo.']
+  if (periodo.direito === 0) return [`Com ${periodo.faltas} faltas sem justificativa no período, o funcionário perdeu o direito a estas férias (art. 130 da CLT).`]
   if (!nova.inicio) erros.push('Informe a data de início.')
   if (!Number.isInteger(nova.dias) || nova.dias < 5) erros.push('As férias precisam ter pelo menos 5 dias.')
-  if (!Number.isInteger(nova.abonoDias) || nova.abonoDias < 0 || nova.abonoDias > MAX_ABONO) {
-    erros.push(`O abono (venda de dias) vai de 0 a ${MAX_ABONO} dias.`)
+  const abonoMaximo = maximoAbono(periodo.direito)
+  const abonoAnterior = outrasDoPeriodo.reduce((s, p) => s + (p.abonoDias || 0), 0)
+  if (!Number.isInteger(nova.abonoDias) || nova.abonoDias < 0 || nova.abonoDias + abonoAnterior > abonoMaximo) {
+    erros.push(`O abono (venda de dias) é de no máximo 1/3 do direito: ${abonoMaximo} dias neste período (art. 143).`)
   }
   const usados = outrasDoPeriodo.reduce((s, p) => s + p.dias + (p.abonoDias || 0), 0)
-  const saldo = DIAS_DIREITO - usados
+  const saldo = periodo.direito - usados
   if (nova.dias + nova.abonoDias > saldo) erros.push(`Saldo do período: ${saldo} dias. Pedido: ${nova.dias + nova.abonoDias}.`)
   const partes = [...outrasDoPeriodo.map((p) => p.dias), nova.dias]
-  if (partes.length > 3) erros.push('As férias podem ser divididas em no máximo 3 partes.')
-  const totalGozo = partes.reduce((s, d) => s + d, 0) + outrasDoPeriodo.reduce((s, p) => s + (p.abonoDias || 0), 0) + nova.abonoDias
-  if (totalGozo >= DIAS_DIREITO && !partes.some((d) => d >= 14)) {
-    erros.push('Uma das partes precisa ter pelo menos 14 dias.')
+  if (partes.length > 3) erros.push('As férias podem ser divididas em no máximo 3 partes (art. 134 §1º).')
+  const totalGozo = partes.reduce((s, d) => s + d, 0) + abonoAnterior + nova.abonoDias
+  if (totalGozo >= periodo.direito && !partes.some((d) => d >= 14)) {
+    erros.push('Uma das partes precisa ter pelo menos 14 dias (art. 134 §1º).')
+  }
+  if (nova.inicio) {
+    const [a, m, d] = nova.inicio.split('-').map(Number)
+    const diaSemana = new Date(Date.UTC(a, m - 1, d)).getUTCDay()
+    if (diaSemana === 5 || diaSemana === 6) {
+      erros.push('As férias não podem começar nos 2 dias antes do descanso semanal (sexta ou sábado) — art. 134 §3º. Confira também os feriados.')
+    }
   }
   if (nova.inicio && nova.dias > 0) {
     const fim = fimDasFerias(nova.inicio, nova.dias)
@@ -113,4 +173,34 @@ export function validarProgramacao(
     if (conflito) erros.push(`Conflita com as férias de ${conflito.inicio.split('-').reverse().join('/')}.`)
   }
   return erros
+}
+
+/** Data limite para pagar as férias: 2 dias antes do início (art. 145). */
+export function dataPagamentoFerias(inicio: string): string {
+  return somarDias(inicio, -2)
+}
+
+/** Valor estimado: dias de descanso + abono, cada um com 1/3 constitucional. */
+export function valorEstimadoFerias(salarioMensal: number, dias: number, abonoDias: number) {
+  const diaria = salarioMensal / 30
+  const ferias = diaria * dias
+  const terco = ferias / 3
+  const abono = diaria * abonoDias
+  const tercoAbono = abono / 3
+  const r = (v: number) => Math.round(v * 100) / 100
+  return { ferias: r(ferias), terco: r(terco), abono: r(abono), tercoAbono: r(tercoAbono), total: r(ferias + terco + abono + tercoAbono) }
+}
+
+/** Avisos que não impedem programar, mas o RH precisa saber. */
+export function avisosProgramacao(nova: Pick<ProgramacaoFerias, 'inicio' | 'dias'>, periodo: PeriodoAquisitivo | undefined, hoje: string): string[] {
+  const avisos: string[] = []
+  if (!nova.inicio) return avisos
+  if (nova.inicio < somarDias(hoje, 30)) {
+    avisos.push('Menos de 30 dias de antecedência: a CLT exige avisar o funcionário por escrito 30 dias antes (art. 135).')
+  }
+  if (periodo && fimDasFerias(nova.inicio, nova.dias || 1) > periodo.limiteConcessivo) {
+    avisos.push(`Termina depois do limite (${periodo.limiteConcessivo.split('-').reverse().join('/')}): os dias fora do prazo são pagos em dobro (art. 137).`)
+  }
+  if (periodo && !periodo.completo) avisos.push('Período aquisitivo ainda em formação: são férias antecipadas.')
+  return avisos
 }

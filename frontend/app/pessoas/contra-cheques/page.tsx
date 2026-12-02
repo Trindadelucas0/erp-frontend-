@@ -216,6 +216,8 @@ function ConteudoContracheques() {
             ))}
             <p className="text-sm text-muted-foreground">
               Cargo: {aberto.cargo || '—'} · Base INSS: {formatarMoeda(aberto.baseInss)}
+              {aberto.baseIrrf != null ? ` · Base IRRF: ${formatarMoeda(aberto.baseIrrf)}` : ''}
+              {aberto.fgts != null ? ` · FGTS do mês (${formatarMoeda(aberto.baseFgts)}): ${formatarMoeda(aberto.fgts)}` : ''}
               {aberto.baseComissao ? ` · Vendas: ${formatarMoeda(aberto.baseComissao)}` : ''}
             </p>
             <table className="w-full text-sm">
@@ -260,7 +262,11 @@ function ConteudoContracheques() {
                 </tr>
               </tfoot>
             </table>
-            <p className="text-xs text-muted-foreground">IRRF e outros descontos legais não são calculados automaticamente — confira antes de pagar.</p>
+            <p className="text-xs text-muted-foreground">
+              Calculado pela CLT: extras 50%/100%, adicional noturno, DSR sobre variáveis, perda do DSR por falta, insalubridade ou
+              periculosidade, INSS, IRRF (com redutor da Lei 15.270/2025) e vale-transporte. O FGTS é depositado pela empresa e não sai
+              do salário. Feriados, pensão alimentícia, 13º e rescisão não entram — confira antes de pagar (pagamento até o 5º dia útil, art. 459).
+            </p>
           </div>
         )}
       </Modal>

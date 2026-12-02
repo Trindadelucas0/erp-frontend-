@@ -80,9 +80,9 @@ describe('ponto', () => {
 
 describe('folha', () => {
   it('INSS progressivo pela tabela', () => {
-    expect(calcularInss(1518, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(113.85)
-    expect(calcularInss(3000, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(253.41)
-    expect(calcularInss(20000, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(951.63)
+    expect(calcularInss(1621, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(121.57)
+    expect(calcularInss(3000, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(248.6)
+    expect(calcularInss(20000, CONFIG_FOLHA_PADRAO.tabelaInss)).toBe(988.09)
   })
   it('comissão percentual e por faixas', () => {
     const simples: RegraComissao = { id: 'c', nome: '2%', tipo: 'percentual', percentual: 2, faixas: [] }
@@ -117,11 +117,15 @@ describe('folha', () => {
       regra, comissao, config: CONFIG_FOLHA_PADRAO, apuracao, baseComissao: 10000,
     })
     const valor = (cod: string) => [...cc.proventos, ...cc.descontos].find((l) => l.codigo === cod)?.valor
-    expect(valor('001')).toBe(1518)
+    expect(valor('001')).toBe(1621)
     expect(valor('020')).toBe(200)
-    expect(valor('101')).toBe(50.6) // 1 falta (dia 3)
+    expect(valor('016')).toBe(40) // DSR da comissão: 200 ÷ 25 úteis × 5 domingos
+    expect(valor('101')).toBe(54.03) // 1 falta (dia 3)
+    expect(valor('103')).toBe(54.03) // perde o DSR da semana da falta
     expect(valor('040')).toBe(25)
-    expect(cc.baseInss).toBe(1667.4)
+    expect(cc.baseInss).toBe(1752.94)
+    expect(valor('111')).toBeUndefined() // isento de IRRF
+    expect(cc.fgts).toBe(140.24)
     expect(cc.liquido).toBe(Math.round((cc.totalProventos - cc.totalDescontos) * 100) / 100)
   })
 })

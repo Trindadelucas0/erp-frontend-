@@ -155,8 +155,48 @@ export function validarJornada(j: Omit<Jornada, 'id'>): Record<string, string> {
       break
     }
   }
-  if (!Number.isFinite(j.toleranciaMinutos) || j.toleranciaMinutos < 0 || j.toleranciaMinutos > 60) {
-    erros.toleranciaMinutos = 'Tolerância entre 0 e 60 minutos.'
+  if (!Number.isFinite(j.toleranciaMinutos) || j.toleranciaMinutos < 0 || j.toleranciaMinutos > 10) {
+    erros.toleranciaMinutos = 'Tolerância de 0 a 10 minutos por dia (art. 58 §1º da CLT).'
+  }
+  if (j.dias.length === 7) erros.dias = 'Deixe pelo menos um dia de descanso semanal (art. 67 da CLT).'
+  if (!erros.periodos) {
+    if (minutosPorSemana(j) > 44 * 60) erros.periodos = `A jornada soma ${formatarMinutos(minutosPorSemana(j))} por semana; o limite é 44h (CF art. 7º, XIII).`
+    const trabalho = minutosTrabalhoPorDia(j)
+    const intervalo = maiorIntervaloPrevisto(j)
+    if (trabalho > 6 * 60 && intervalo < 60) erros.periodos = 'Acima de 6h por dia, o intervalo para descanso precisa ter pelo menos 1h (art. 71 da CLT).'
+    else if (trabalho > 4 * 60 && trabalho <= 6 * 60 && intervalo < 15) erros.periodos = 'De 4h a 6h por dia, inclua um intervalo de pelo menos 15 min (art. 71 §1º da CLT).'
+    if (trabalho > 10 * 60) erros.periodos = 'A jornada passa de 10h por dia (8h + 2h extras, art. 59). Escalas como 12x36 precisam de acordo e não são aceitas aqui.'
   }
   return erros
+}
+
+function maiorIntervaloPrevisto(j: Pick<Jornada, 'periodos'>): number {
+  return j.periodos.filter((p) => p.tipo === 'intervalo').reduce((m, p) => Math.max(m, duracaoPeriodo(p.inicio, p.fim)), 0)
+}
+
+/** Minutos previstos entre 22h e 5h num dia da jornada. */
+export function minutosNoturnosPrevistos(j: Pick<Jornada, 'periodos'>): number {
+  let total = 0
+  for (const p of j.periodos.filter((x) => x.tipo === 'trabalho')) {
+    const inicio = minutosDaHora(p.inicio)
+    for (let m = 0; m < duracaoPeriodo(p.inicio, p.fim); m++) {
+      const relogio = (inicio + m) % 1440
+      if (relogio >= 22 * 60 || relogio < 5 * 60) total++
+    }
+  }
+  return total
+}
+
+/** Avisos (não impedem salvar) sobre a jornada, escritos por extenso. */
+export function avisosJornada(j: Omit<Jornada, 'id'>): string[] {
+  const avisos: string[] = []
+  const trabalho = minutosTrabalhoPorDia(j)
+  if (trabalho > 8 * 60) avisos.push('Mais de 8h por dia: só vale com acordo de compensação ou banco de horas (art. 59 da CLT).')
+  if (maiorIntervaloPrevisto(j) > 120) avisos.push('Intervalo maior que 2h: só vale com acordo escrito ou convenção coletiva (art. 71 da CLT).')
+  const noturno = minutosNoturnosPrevistos(j)
+  if (noturno > 0) avisos.push(`${formatarMinutos(noturno)} por dia entre 22h e 5h: trabalho noturno com adicional de 20% e hora de 52min30s (art. 73 da CLT).`)
+  if (j.dias.includes('dom')) {
+    avisos.push('Trabalho aos domingos: o descanso semanal precisa coincidir com o domingo ao menos uma vez a cada 3 semanas (comércio — Lei 10.101/2000, art. 6º).')
+  }
+  return avisos
 }
