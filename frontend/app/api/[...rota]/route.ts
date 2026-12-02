@@ -1333,7 +1333,7 @@ async function rotear(
     if (contratacao) return json(contratacao.corpo, contratacao.status)
   }
 
-  if (['orcamentos', 'pedidos-venda', 'promocoes', 'relatorios', 'configuracoes', 'metas-vendas'].includes(segmentos[0])) {
+  if (['orcamentos', 'pedidos-venda', 'promocoes', 'relatorios', 'configuracoes', 'metas-vendas', 'comissao-vendas'].includes(segmentos[0])) {
     const vendas = await tratarVendasGestao(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
     if (vendas) return json(vendas.corpo, vendas.status)
   }

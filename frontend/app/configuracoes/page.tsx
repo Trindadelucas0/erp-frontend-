@@ -15,7 +15,6 @@ import { ListaDocumentosZapsign } from '@/components/assinatura-zapsign/lista-do
 import { PainelConfiguracaoFocusNfe } from '@/components/focus-nfe/painel-configuracao-focus-nfe'
 import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades-medida'
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
-import { PainelComissaoVendas } from '@/components/configuracoes/painel-comissao-vendas'
 import { PainelPromocoes } from '@/components/configuracoes/painel-promocoes'
 import { PainelMetasVendas } from '@/components/configuracoes/painel-metas-vendas'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
@@ -57,11 +56,11 @@ type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
-type SecaoVendas = 'parametrizacao' | 'comissao' | 'metas' | 'promocoes'
+// A comissão de vendas fica em Pessoas › Salários › aba "Comissão de vendas" (cadastro único).
+type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes'
 
 const ABAS_VENDAS = [
   { id: 'parametrizacao', rotulo: 'Parametrização de custos' },
-  { id: 'comissao', rotulo: 'Comissão de Vendas' },
   { id: 'metas', rotulo: 'Metas de Vendas' },
   { id: 'promocoes', rotulo: 'Promoções' },
 ]
@@ -454,10 +453,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeParametrizacao =
     temAcessoConfiguracoes &&
     ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:parametrizacao')
-  const podeComissaoVendas = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:comissao')
   const podePromocoes = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:promocoes')
   const podeMetasVendas = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:metas')
-  const podeVendasParam = podeParametrizacao || podeComissaoVendas || podeMetasVendas || podePromocoes
+  const podeVendasParam = podeParametrizacao || podeMetasVendas || podePromocoes
 
   const abasDisponiveis = useMemo(() => {
     const lista: Array<{ id: AbaConfig; rotulo: string }> = []
@@ -580,15 +578,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const secoesVendas = useMemo(
     () =>
       ABAS_VENDAS.filter((s) =>
-        s.id === 'parametrizacao'
-          ? podeParametrizacao
-          : s.id === 'comissao'
-            ? podeComissaoVendas
-            : s.id === 'metas'
-              ? podeMetasVendas
-              : podePromocoes
+        s.id === 'parametrizacao' ? podeParametrizacao : s.id === 'metas' ? podeMetasVendas : podePromocoes
       ),
-    [podeParametrizacao, podeComissaoVendas, podeMetasVendas, podePromocoes]
+    [podeParametrizacao, podeMetasVendas, podePromocoes]
   )
 
   const secaoVendas: SecaoVendas =
@@ -676,7 +668,6 @@ function ConteudoDaPaginaDeConfiguracoes() {
         <div className="space-y-4">
           {secoesVendas.length > 1 && <Abas abas={secoesVendas} abaAtiva={secaoVendas} aoMudar={mudarSecaoVendas} />}
           {secaoVendas === 'parametrizacao' && podeParametrizacao && <PainelParametrizacaoCustos />}
-          {secaoVendas === 'comissao' && podeComissaoVendas && <PainelComissaoVendas />}
           {secaoVendas === 'metas' && podeMetasVendas && <PainelMetasVendas />}
           {secaoVendas === 'promocoes' && podePromocoes && <PainelPromocoes />}
         </div>

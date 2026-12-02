@@ -1,7 +1,7 @@
 /**
  * Gestão de vendas na API local.
  *
- *   GET|PUT /configuracoes/comissao-vendas     → regra de comissão dos vendedores (PUT: Administrador)
+ *   GET|PUT /comissao-vendas                   → regras de comissão (Pessoas › Salários; quem tem a tela)
  *   GET     /relatorios/vendas?inicio&fim      → vendas do período (totais, por dia, vendedor, produto, cliente, pagamento)
  *   GET|PUT /configuracoes/metas-vendas?competencia=AAAA-MM → metas geral e por vendedor, com o realizado (Administrador)
  *   GET     /metas-vendas/minha                → meta e realizado do mês de quem está logado
@@ -94,7 +94,11 @@ export async function tratarVendasGestao(
   usuario: Registro
 ): Promise<Resposta | null> {
   const [recurso, id, acao] = segmentos
-  if (recurso === 'configuracoes' && id === 'comissao-vendas') return tratarConfigComissao(metodo, corpo, usuario)
+  if (recurso === 'comissao-vendas' && !id) return tratarConfigComissao(metodo, corpo, usuario)
+  // Endereço antigo (a tela saiu de Configurações): não deixa cair no CRUD genérico.
+  if (recurso === 'configuracoes' && id === 'comissao-vendas') {
+    return falha('A comissão de vendas mudou para Pessoas › Salários › aba “Comissão de vendas”.', 410)
+  }
   if (recurso === 'configuracoes' && id === 'metas-vendas') return tratarConfigMetas(metodo, query, corpo, usuario)
   if (recurso === 'metas-vendas' && id === 'minha' && metodo === 'GET') return minhaMeta(usuario)
   if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
@@ -129,7 +133,7 @@ async function tratarConfigComissao(metodo: string, corpo: Record<string, unknow
     return { corpo: { config: completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>), padrao: CONFIG_COMISSAO_PADRAO } }
   }
   if (metodo !== 'PUT' && metodo !== 'PATCH') return falha('Rota não encontrada.', 404)
-  if (!montarPerfilPessoa(banco, usuario).ehAdmin) return falha('Só o Administrador altera a regra de comissão.', 403)
+  // Quem pode gravar é decidido em lib/autorizacao.ts (acesso à tela Pessoas › Salários).
   const nova = completarConfigComissao(corpo as Partial<ConfigComissaoVendas>)
   const erro = validarConfigComissao(nova)
   if (erro) return falha(erro)

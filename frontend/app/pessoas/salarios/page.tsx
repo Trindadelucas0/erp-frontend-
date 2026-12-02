@@ -2,8 +2,8 @@
 
 /**
  * Pessoas › Salários — regras de salário por cargo (ex.: Vendedor = Mínimo + Comissão;
- * Logística = Mínimo + V.A. por dia) e os valores legais da folha. A comissão é escolhida entre
- * as regras de Configurações › Vendas › Comissão de Vendas.
+ * Logística = Mínimo + V.A. por dia), as regras de comissão de vendas (aba própria; a regra de
+ * salário escolhe uma delas) e os valores legais da folha.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Trash2 } from 'lucide-react'
@@ -35,11 +35,12 @@ import {
 } from '@/lib/rh/folha'
 import type { Cargo } from '@/lib/rh/desempenho'
 import type { SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
+import { PainelComissaoVendas } from '@/components/pessoas/painel-comissao-vendas'
 
 /** AAAA-MM-DD → DD/MM/AAAA */
 const dataBr = (iso: string) => iso.split('-').reverse().join('/')
 
-type Aba = 'salarios' | 'legais'
+type Aba = 'salarios' | 'comissao' | 'legais'
 
 // ─── Formulários em texto (valores digitados em R$ / %) ──────────────────────
 
@@ -103,7 +104,7 @@ function pct(t: string) {
   return Number.isFinite(v) ? v : NaN
 }
 
-/** Regra de comissão de Configurações › Vendas › Comissão (lista vinda de /regras-comissao). */
+/** Regra de comissão da aba "Comissão de vendas" (lista vinda de /regras-comissao). */
 type RegraComissaoVendas = { id: string; nome: string; descricao: string }
 type ComissoesVendas = { regras: RegraComissaoVendas[]; ativo: boolean; carregado: boolean }
 
@@ -119,6 +120,13 @@ function ConteudoSalarios() {
   const [mensagem, setMensagem] = useState('')
   const [oficial, setOficial] = useState<SalarioMinimoOficial | null>(null)
 
+  function carregarComissoes() {
+    clienteHttp
+      .get<{ regras: RegraComissaoVendas[]; ativo: boolean }>('/regras-comissao')
+      .then(({ data }) => setComissoes({ regras: data.regras ?? [], ativo: data.ativo !== false, carregado: true }))
+      .catch(() => setComissoes((c) => ({ ...c, carregado: true })))
+  }
+
   useEffect(() => {
     clienteHttp
       .get<{ config: ConfigFolha }>('/configuracoes-rh')
@@ -127,10 +135,7 @@ function ConteudoSalarios() {
         setConfigCarregada(true)
       })
       .catch(() => undefined)
-    clienteHttp
-      .get<{ regras: RegraComissaoVendas[]; ativo: boolean }>('/regras-comissao')
-      .then(({ data }) => setComissoes({ regras: data.regras ?? [], ativo: data.ativo !== false, carregado: true }))
-      .catch(() => setComissoes((c) => ({ ...c, carregado: true })))
+    carregarComissoes()
     // Se o Banco Central não responder, a tela segue normal (sem aviso).
     clienteHttp
       .get<SalarioMinimoOficial>('/configuracoes-rh/salario-minimo-oficial')
@@ -170,12 +175,14 @@ function ConteudoSalarios() {
           aoMudar={(id) => setAba(id as Aba)}
           abas={[
             { id: 'salarios', rotulo: 'Regras de salário', contador: regras.itens.length },
+            { id: 'comissao', rotulo: 'Comissão de vendas', contador: comissoes.regras.length },
             { id: 'legais', rotulo: 'Valores legais (mínimo, INSS, IRRF)' },
           ]}
         />
         {aba === 'salarios' && (
           <AbaRegrasSalario regras={regras} comissoes={comissoes} cargos={cargos.itens} config={config} aoMensagem={setMensagem} />
         )}
+        {aba === 'comissao' && <PainelComissaoVendas embutido aoSalvar={carregarComissoes} />}
         {aba === 'legais' && <AbaValoresLegais config={config} aoSalvar={(c) => { setConfig(c); setMensagem('Valores legais atualizados.') }} />}
       </CardPadrao>
     </div>
@@ -390,12 +397,12 @@ function AbaRegrasSalario({
                 placeholder="Sem comissão"
                 dica={
                   comissoes.carregado && !comissoes.regras.length
-                    ? 'Nenhuma regra cadastrada. Cadastre em Configurações › Vendas › Comissão de Vendas.'
-                    : 'Regras de Configurações › Vendas › Comissão de Vendas. A escolhida aqui vale para os funcionários destes cargos; o valor sai das vendas do mês.'
+                    ? 'Nenhuma regra cadastrada. Cadastre na aba “Comissão de vendas”.'
+                    : 'Regras da aba “Comissão de vendas”. A escolhida aqui vale para os funcionários destes cargos; o valor sai das vendas do mês.'
                 }
               />
               {form.regraComissaoId && !comissoes.ativo && (
-                <p className="text-xs text-destructive">A comissão de vendas está desligada em Configurações: o contracheque não paga comissão.</p>
+                <p className="text-xs text-destructive">A comissão de vendas está desligada (aba “Comissão de vendas”): o contracheque não paga comissão.</p>
               )}
             </div>
             <InputPadrao

@@ -1,13 +1,13 @@
 'use client'
 
 /**
- * Configurações › Vendas › Comissão de Vendas — regras de comissionamento dos vendedores:
+ * Pessoas › Salários › aba "Comissão de vendas" — regras de comissionamento dos vendedores:
  * várias regras (para todos ou alguns vendedores; percentual ou faixas), com produtos que
  * pagam um percentual próprio, quando a venda entra na base e devoluções. Só produtos
  * marcados "Gera comissão" pagam comissão, sempre. Tem simulador.
  * O relatório Relatórios › Comissão calcula o valor de cada vendedor com esta regra.
  */
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -287,7 +287,20 @@ function ProdutosEspeciais({
   )
 }
 
-export function PainelComissaoVendas() {
+const DESCRICAO_PAINEL = 'Como a comissão dos vendedores é calculada. O valor de cada um sai em Relatórios › Comissão e no contracheque.'
+
+/** Com `embutido`, o painel aparece dentro de outra caixa (aba de Pessoas › Salários), sem cartão próprio. */
+function Moldura({ embutido, children }: { embutido?: boolean; children: ReactNode }) {
+  if (!embutido) return <CardPadrao titulo="Comissão de vendas" descricao={DESCRICAO_PAINEL}>{children}</CardPadrao>
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">{DESCRICAO_PAINEL}</p>
+      {children}
+    </div>
+  )
+}
+
+export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => void; embutido?: boolean } = {}) {
   const [config, setConfig] = useState<ConfigComissaoVendas | null>(null)
   const [vendedores, setVendedores] = useState<Funcionario[]>([])
   const [produtos, setProdutos] = useState<Produto[]>([])
@@ -299,7 +312,7 @@ export function PainelComissaoVendas() {
 
   useEffect(() => {
     Promise.all([
-      clienteHttp.get<{ config: ConfigComissaoVendas }>('/configuracoes/comissao-vendas'),
+      clienteHttp.get<{ config: ConfigComissaoVendas }>('/comissao-vendas'),
       clienteHttp.get<{ funcionarios: Funcionario[] }>('/funcionarios'),
       clienteHttp.get<{ produtos: Produto[] }>('/produtos'),
     ])
@@ -322,7 +335,7 @@ export function PainelComissaoVendas() {
   }, [config, erroValidacao, simValor, simVendedor, simProduto, produtos])
 
   if (!config) {
-    return <CardPadrao titulo="Comissão de Vendas">{mensagem ? <Aviso tipo="erro">{mensagem.texto}</Aviso> : <p className="text-sm text-muted-foreground">Carregando...</p>}</CardPadrao>
+    return <Moldura embutido={embutido}>{mensagem ? <Aviso tipo="erro">{mensagem.texto}</Aviso> : <p className="text-sm text-muted-foreground">Carregando...</p>}</Moldura>
   }
 
   function alterar<K extends keyof ConfigComissaoVendas>(chave: K, valor: ConfigComissaoVendas[K]) {
@@ -335,9 +348,10 @@ export function PainelComissaoVendas() {
     setSalvando(true)
     setMensagem(null)
     try {
-      const { data } = await clienteHttp.put<{ config: ConfigComissaoVendas }>('/configuracoes/comissao-vendas', config)
+      const { data } = await clienteHttp.put<{ config: ConfigComissaoVendas }>('/comissao-vendas', config)
       setConfig(data.config)
-      setMensagem({ tipo: 'sucesso', texto: 'Regra de comissão salva. O relatório Relatórios › Comissão já usa a regra nova.' })
+      setMensagem({ tipo: 'sucesso', texto: 'Regras de comissão salvas. O relatório de comissão e os contracheques já usam as regras novas.' })
+      aoSalvar?.()
     } catch (err) {
       setMensagem({ tipo: 'erro', texto: mensagemDeErroApi(err, 'Não foi possível salvar.') })
     } finally {
@@ -350,7 +364,7 @@ export function PainelComissaoVendas() {
   }
 
   return (
-    <CardPadrao titulo="Comissão de Vendas" descricao="Como a comissão dos vendedores é calculada. O valor de cada um sai em Relatórios › Comissão.">
+    <Moldura embutido={embutido}>
       <form className="space-y-6" onSubmit={(e) => void salvar(e)} noValidate>
         {mensagem && <Aviso tipo={mensagem.tipo}>{mensagem.texto}</Aviso>}
 
@@ -368,7 +382,7 @@ export function PainelComissaoVendas() {
               Regras de comissão ({config.regras.length})
             </h3>
             <p className="text-xs text-muted-foreground">
-              Quem manda é a regra de salário do cargo (Pessoas › Salários › campo “Comissão de vendas”): o vendedor usa a regra escolhida lá, ou nenhuma se
+              Quem manda é a regra de salário do cargo (aba “Regras de salário”, campo “Comissão de vendas”): o vendedor usa a regra escolhida lá, ou nenhuma se
               lá estiver “Sem comissão”. Só se o cargo não tiver regra de salário vale a escolha de vendedores abaixo (a regra dele, ou a de todos). Na regra,
               todos os produtos seguem o percentual dela, menos os da lista “comissão diferente”. Produto sem “Gera comissão” no cadastro nunca paga comissão.
             </p>
@@ -518,6 +532,6 @@ export function PainelComissaoVendas() {
           )}
         </div>
       </form>
-    </CardPadrao>
+    </Moldura>
   )
 }

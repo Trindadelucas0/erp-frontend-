@@ -135,10 +135,10 @@ export async function tratarPessoas(
     return null
   }
 
-  // Regras de comissão: são as de Configurações › Vendas › Comissão (cadastro único).
-  // Esta rota só lista, para a regra de salário escolher e o RH não precisar de acesso a Configurações.
+  // Regras de comissão: as de Pessoas › Salários › aba "Comissão de vendas" (GET|PUT /comissao-vendas).
+  // Esta rota só lista, para a regra de salário escolher.
   if (recurso === 'regras-comissao') {
-    if (metodo !== 'GET') return falha('As regras de comissão são cadastradas em Configurações › Vendas › Comissão de Vendas.', 405)
+    if (metodo !== 'GET') return falha('As regras de comissão são cadastradas em Pessoas › Salários › aba “Comissão de vendas”.', 405)
     const banco = await lerBanco()
     const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
     const regras = config.regras.map((r) => ({ id: r.id, nome: r.nome, descricao: descreverRegra(r) }))

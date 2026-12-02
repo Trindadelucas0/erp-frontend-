@@ -2,7 +2,7 @@
 
 /**
  * Relatórios › Comissão — comissão de cada vendedor no período, pela regra de
- * Configurações › Vendas › Comissão de Vendas. O vendedor vê só a própria.
+ * Pessoas › Salários › aba "Comissão de vendas". O vendedor vê só a própria.
  */
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -68,7 +68,7 @@ function Conteudo() {
             Regra: venda conta {dados.config.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}
             {' · só produtos marcados “Gera comissão”'}
             {` · ${dados.config.regras} regra${dados.config.regras === 1 ? '' : 's'}`}
-            {dados.config.descontarDevolucoes ? ' · devoluções descontadas' : ''}. Para mudar: Configurações › Vendas › Comissão de Vendas.
+            {dados.config.descontarDevolucoes ? ' · devoluções descontadas' : ''}. Para mudar: Pessoas › Salários › aba “Comissão de vendas”.
           </p>
         )}
       </CardPadrao>

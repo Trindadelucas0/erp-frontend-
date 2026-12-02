@@ -1,5 +1,5 @@
 /**
- * Comissão de vendas (Configurações › Vendas › Comissão de Vendas).
+ * Comissão de vendas (Pessoas › Salários › aba "Comissão de vendas").
  *
  * Várias regras, cada uma para todos ou alguns vendedores (a do vendedor ganha da de todos).
  * Se o cargo do vendedor tem regra de salário (Pessoas › Salários), vale a comissão escolhida
