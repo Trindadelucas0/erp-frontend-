@@ -45,7 +45,11 @@ import {
   OPCOES_CONDICAO_PAGAMENTO,
   OPCOES_FRETE,
   aplicarClienteNoOrcamento,
+  avisoProdutoRepetido,
   avisoQuantidadeForaDoMultiplo,
+  erroProdutosRepetidos,
+  linhaDoProduto,
+  separarImportados,
   enderecoEntregaDoCliente,
   entregaSemFrete,
   entregaSemEndereco,
@@ -506,9 +510,24 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
   /** Itens confirmados na importação por IA entram no fim do orçamento, na ordem do pedido. */
   async function adicionarItensImportados(itens: { produtoId: string; quantidade: number }[]) {
-    const linhas = await Promise.all(itens.map((i) => montarLinhaProduto(i.produtoId, i.quantidade)))
-    setOrcamento((atual) => ({ ...atual, itens: [...atual.itens, ...linhas] }))
-    mostrarAviso(`${linhas.length} ${linhas.length === 1 ? 'item adicionado' : 'itens adicionados'} pela importação com IA. Confira preços e quantidades.`)
+    // Produto que já está no orçamento não entra de novo; repetido na própria importação vira uma linha só.
+    const { novos, jaExistentes } = separarImportados(itens, orcamento.itens)
+    const linhas = await Promise.all(novos.map((i) => montarLinhaProduto(i.produtoId, i.quantidade)))
+    setOrcamento((atual) => {
+      const semRepetir = linhas.filter((l) => !linhaDoProduto(atual.itens, l.produtoId))
+      return { ...atual, itens: [...atual.itens, ...semRepetir] }
+    })
+    const nomesJaExistentes = jaExistentes.map((i) => {
+      const linha = linhaDoProduto(orcamento.itens, i.produtoId)
+      return `${orcamento.itens[linha - 1]?.descricao || 'produto'} (linha ${linha})`
+    })
+    mostrarAviso(
+      `${linhas.length} ${linhas.length === 1 ? 'item adicionado' : 'itens adicionados'} pela importação com IA. Confira preços e quantidades.` +
+        (nomesJaExistentes.length
+          ? ` Não entraram de novo porque já estão no orçamento: ${nomesJaExistentes.join(', ')}. Ajuste a quantidade nessas linhas, se precisar.`
+          : ''),
+      nomesJaExistentes.length > 0
+    )
   }
 
   async function adicionarProdutoSelecionado() {
@@ -516,10 +535,19 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       mostrarAviso('Selecione um produto na busca antes de adicionar.', true)
       return
     }
+    // O mesmo produto não entra duas vezes: avisa e aponta a linha que já existe.
+    const linhaExistente = linhaDoProduto(orcamento.itens, produtoId)
+    if (linhaExistente) {
+      mostrarAviso(avisoProdutoRepetido(orcamento.itens[linhaExistente - 1], linhaExistente), true)
+      setProdutoId('')
+      setProdutosBusca([])
+      return
+    }
     setOcupado(true)
     try {
       const novaLinha = await montarLinhaProduto(produtoId)
-      setOrcamento((atual) => ({ ...atual, itens: [...atual.itens, novaLinha] }))
+      // Proteção contra duplo clique: confere de novo com a lista atual antes de incluir.
+      setOrcamento((atual) => (linhaDoProduto(atual.itens, novaLinha.produtoId) ? atual : { ...atual, itens: [...atual.itens, novaLinha] }))
       setProdutoId('')
       setProdutosBusca([])
     } catch (erro) {
@@ -591,6 +619,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   }
 
   async function gravar(): Promise<OrcamentoApi> {
+    // Orçamento com o mesmo produto em duas linhas não é salvo (pode vir de antes desta regra).
+    const repetido = erroProdutosRepetidos(orcamento.itens)
+    if (repetido) {
+      mostrarAviso(repetido, true)
+      throw new ErroValidacaoOrcamento(repetido)
+    }
     const itemForaDoMultiplo = orcamento.itens.find((item) => avisoQuantidadeForaDoMultiplo(item))
     if (itemForaDoMultiplo) {
       const avisoQtd = avisoQuantidadeForaDoMultiplo(itemForaDoMultiplo) ?? 'Quantidade inválida'

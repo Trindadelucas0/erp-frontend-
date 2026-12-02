@@ -255,6 +255,65 @@ export function avisoQuantidadeForaDoMultiplo(
   return null
 }
 
+// ─── Item repetido ───────────────────────────────────────────────────────────
+// O mesmo produto não pode aparecer em duas linhas do orçamento: para vender mais, aumenta a
+// quantidade da linha que já existe.
+
+type ItemComProduto = { produtoId?: string | null; descricao?: string; codigo?: string }
+
+/** Número da linha (1, 2, …) em que o produto já está no orçamento, ou 0. */
+export function linhaDoProduto(itens: readonly ItemComProduto[], produtoId: string | null | undefined): number {
+  if (!produtoId) return 0
+  return itens.findIndex((i) => i.produtoId === produtoId) + 1
+}
+
+/** Texto do aviso quando tentam adicionar um produto que já está no orçamento. */
+export function avisoProdutoRepetido(item: ItemComProduto, linha: number): string {
+  return `${item.descricao || item.codigo || 'Este produto'} já está no orçamento (linha ${linha}). Para vender mais, aumente a quantidade nessa linha.`
+}
+
+/** Produtos que aparecem em mais de uma linha (para impedir salvar), com as linhas de cada um. */
+export function produtosRepetidos(itens: readonly ItemComProduto[]): { nome: string; linhas: number[] }[] {
+  const porProduto = new Map<string, { nome: string; linhas: number[] }>()
+  itens.forEach((i, indice) => {
+    if (!i.produtoId) return
+    const atual = porProduto.get(i.produtoId) ?? { nome: i.descricao || i.codigo || 'Produto', linhas: [] }
+    atual.linhas.push(indice + 1)
+    porProduto.set(i.produtoId, atual)
+  })
+  return [...porProduto.values()].filter((p) => p.linhas.length > 1)
+}
+
+/** Mensagem de erro para salvar um orçamento com produto repetido ('' = sem repetição). */
+export function erroProdutosRepetidos(itens: readonly ItemComProduto[]): string {
+  const repetidos = produtosRepetidos(itens)
+  if (!repetidos.length) return ''
+  const lista = repetidos.map((p) => `${p.nome} (linhas ${p.linhas.join(' e ')})`).join('; ')
+  return `Produto repetido no orçamento: ${lista}. Deixe uma linha só para cada produto (some as quantidades e apague a repetida).`
+}
+
+/**
+ * Itens da importação com IA: o produto que já está no orçamento fica de fora; o que vem
+ * repetido na própria importação vira uma linha só, somando as quantidades.
+ */
+export function separarImportados<T extends { produtoId: string; quantidade: number }>(
+  importados: readonly T[],
+  jaNoOrcamento: readonly ItemComProduto[]
+): { novos: T[]; jaExistentes: T[] } {
+  const novos: T[] = []
+  const jaExistentes: T[] = []
+  for (const item of importados) {
+    if (linhaDoProduto(jaNoOrcamento, item.produtoId)) {
+      jaExistentes.push(item)
+      continue
+    }
+    const mesmo = novos.find((n) => n.produtoId === item.produtoId)
+    if (mesmo) mesmo.quantidade += item.quantidade
+    else novos.push({ ...item })
+  }
+  return { novos, jaExistentes }
+}
+
 export type SituacaoEstoque = 'ok' | 'baixo' | 'sem' | 'desconhecido'
 
 export function situacaoEstoque(estoque: number | null, quantidade: number): SituacaoEstoque {

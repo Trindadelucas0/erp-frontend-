@@ -30,6 +30,7 @@ import {
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
+import { erroProdutosRepetidos } from '@/lib/orcamento-layout'
 import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, type Promocao } from '@/lib/vendas/promocoes'
 import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
 import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
@@ -346,6 +347,12 @@ async function tratarOrcamento(
   }
   if (orcamento && restrito && !ehMeu) return falha('Este orçamento é de outro vendedor.', metodo === 'GET' ? 404 : 403)
   if (metodo === 'GET') return null
+
+  // O mesmo produto não pode aparecer em duas linhas do orçamento (a tela avisa antes; aqui é a trava).
+  if ((metodo === 'POST' && !id) || ((metodo === 'PUT' || metodo === 'PATCH') && id && !acao)) {
+    const erroRepetido = Array.isArray(corpo.itens) ? erroProdutosRepetidos(corpo.itens as { produtoId?: string | null; descricao?: string }[]) : ''
+    if (erroRepetido) return falha(erroRepetido)
+  }
 
   if (metodo === 'POST' && !id) {
     corpo.criadoPor = usuario.id
