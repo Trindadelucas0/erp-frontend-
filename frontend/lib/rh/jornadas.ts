@@ -27,6 +27,29 @@ export type PeriodoJornada = {
   fim: string
 }
 
+/**
+ * O que acontece com as horas a mais (e a menos) em dia de trabalho:
+ *   hora_extra  → pagas com adicional no contracheque; atrasos são descontados.
+ *   banco_horas → vão para o banco de horas (crédito e débito), sem pagar nem descontar no mês
+ *                 (art. 59 §§2º e 5º da CLT: acordo escrito, compensação em até 6 meses, ou 1 ano por convenção).
+ * Trabalho em dia de folga continua pago a 100% e falta do dia inteiro continua descontada.
+ * Vazio: jornada antiga, ainda sem a escolha (tratada como hora extra).
+ */
+export type CompensacaoHoras = 'hora_extra' | 'banco_horas'
+
+export const OPCOES_COMPENSACAO: readonly { valor: CompensacaoHoras; rotulo: string; descricao: string }[] = [
+  { valor: 'hora_extra', rotulo: 'Hora extra', descricao: 'As horas a mais são pagas com adicional no contracheque (50%) e os atrasos são descontados.' },
+  {
+    valor: 'banco_horas',
+    rotulo: 'Banco de horas',
+    descricao: 'As horas a mais e a menos vão para o banco de horas e são compensadas com folgas, sem pagar nem descontar no mês. Exige acordo escrito; compensação em até 6 meses (art. 59 §5º da CLT).',
+  },
+]
+
+export function rotuloCompensacao(c: CompensacaoHoras | '' | undefined): string {
+  return OPCOES_COMPENSACAO.find((o) => o.valor === c)?.rotulo ?? 'Hora extra (não definido)'
+}
+
 export type Jornada = {
   id: string
   nome: string
@@ -36,11 +59,15 @@ export type Jornada = {
   periodos: PeriodoJornada[]
   /** Minutos de tolerância para atraso/saída antecipada (CLT: até 10 min/dia). */
   toleranciaMinutos: number
+  /** Banco de horas ou hora extra (ver CompensacaoHoras). */
+  compensacao?: CompensacaoHoras | ''
   ativo?: boolean
 }
 
 export const JORNADA_VAZIA: Omit<Jornada, 'id'> = {
   nome: '',
+  // Em branco de propósito: quem cadastra precisa escolher.
+  compensacao: '',
   dias: ['seg', 'ter', 'qua', 'qui', 'sex'],
   periodos: [
     { tipo: 'trabalho', nome: 'Manhã', inicio: '08:00', fim: '12:00' },
@@ -182,6 +209,9 @@ export function validarJornada(j: Omit<Jornada, 'id'>): Record<string, string> {
     erros.toleranciaMinutos = 'Tolerância de 0 a 10 minutos por dia (art. 58 §1º da CLT).'
   }
   if (j.dias.length === 7) erros.dias = 'Deixe pelo menos um dia de descanso semanal (art. 67 da CLT).'
+  if (j.compensacao !== 'hora_extra' && j.compensacao !== 'banco_horas') {
+    erros.compensacao = 'Escolha se as horas a mais vão para o banco de horas ou são pagas como hora extra.'
+  }
   if (!erros.periodos) {
     if (minutosPorSemana(j) > 44 * 60) erros.periodos = `A jornada soma ${formatarMinutos(minutosPorSemana(j))} por semana; o limite é 44h (CF art. 7º, XIII).`
     const trabalho = minutosTrabalhoPorDia(j)

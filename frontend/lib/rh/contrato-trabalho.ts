@@ -21,7 +21,8 @@ export type DadosContratoTrabalho = {
   /** Salário mensal. */
   salario: number | null
   /** Resumo da jornada (dias, horários, horas por dia e por semana). */
-  jornada: { nome: string; resumo: string }
+  /** compensacao: banco de horas ou hora extra (da jornada). */
+  jornada: { nome: string; resumo: string; compensacao?: 'hora_extra' | 'banco_horas' | '' }
   dataAdmissao: string
   /** Ex.: "45/45". Vazio = prazo indeterminado desde o início. */
   contratoExperiencia: string
@@ -111,7 +112,11 @@ export function montarContratoTrabalho(d: DadosContratoTrabalho): string {
     `O(A) EMPREGADO(A) receberá o salário mensal de **${formatarMoeda(d.salario)}**, pago até o 5º (quinto) dia útil do mês seguinte ao trabalhado (art. 459, § 1º, da CLT), com os descontos previstos em lei.`,
     '',
     '## Cláusula 3ª – Jornada de trabalho',
-    `A jornada de trabalho será a **${d.jornada.nome}**: ${d.jornada.resumo}, com intervalo para repouso e alimentação conforme a lei. As horas extraordinárias, quando houver, serão pagas ou compensadas na forma da lei e dos acordos aplicáveis. O registro de ponto é obrigatório.`,
+    `A jornada de trabalho será a **${d.jornada.nome}**: ${d.jornada.resumo}, com intervalo para repouso e alimentação conforme a lei. ` +
+      (d.jornada.compensacao === 'banco_horas'
+        ? 'As horas trabalhadas além da jornada, e as não trabalhadas, serão lançadas em **banco de horas** e compensadas com folgas no prazo máximo de 6 (seis) meses, nos termos do art. 59, § 5º, da CLT; as horas não compensadas nesse prazo serão pagas como extras. '
+        : 'As horas trabalhadas além da jornada serão pagas como **horas extras**, com o adicional mínimo de 50% (art. 7º, XVI, da Constituição Federal). ') +
+      'O registro de ponto é obrigatório.',
     '',
     '## Cláusula 4ª – Prazo',
     clausulaPrazo,

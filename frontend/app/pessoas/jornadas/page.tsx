@@ -28,8 +28,10 @@ import {
 import {
   DIAS_SEMANA,
   JORNADA_VAZIA,
+  OPCOES_COMPENSACAO,
   avisosJornada,
   calcularHorasJornada,
+  rotuloCompensacao,
   duracaoPeriodo,
   formatarMinutos,
   minutosPorSemana,
@@ -103,7 +105,13 @@ function ConteudoJornadas() {
     setIdEdicao(j?.id ?? null)
     setForm(
       j
-        ? { nome: j.nome, dias: [...j.dias], periodos: j.periodos.map((p) => ({ ...p })), toleranciaMinutos: j.toleranciaMinutos ?? 10 }
+        ? {
+            nome: j.nome,
+            dias: [...j.dias],
+            periodos: j.periodos.map((p) => ({ ...p })),
+            toleranciaMinutos: j.toleranciaMinutos ?? 10,
+            compensacao: j.compensacao ?? '',
+          }
         : { ...JORNADA_VAZIA, periodos: JORNADA_VAZIA.periodos.map((p) => ({ ...p })), dias: [...JORNADA_VAZIA.dias] }
     )
     setTentou(false)
@@ -203,7 +211,7 @@ function ConteudoJornadas() {
       >
         <form id={ID_FORM} onSubmit={salvar} noValidate className="space-y-5">
           {erroSalvar && <Aviso tipo="erro">{erroSalvar}</Aviso>}
-          <div className="grid gap-3 sm:grid-cols-[1fr_10rem] sm:items-end">
+          <div className="grid gap-3 sm:grid-cols-[1fr_10rem] sm:items-start">
             <InputPadrao
               rotulo="Nome da jornada"
               name="nome"
@@ -224,6 +232,40 @@ function ConteudoJornadas() {
               mensagemDeErro={tentou ? erros.toleranciaMinutos : undefined}
             />
           </div>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">
+              As horas a mais vão para banco de horas ou são pagas como hora extra?<span className="ml-0.5 text-destructive">*</span>
+            </legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {OPCOES_COMPENSACAO.map((o) => {
+                const marcado = form.compensacao === o.valor
+                return (
+                  <label
+                    key={o.valor}
+                    htmlFor={`compensacao-${o.valor}`}
+                    className={cn('flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm', marcado ? 'border-primary bg-primary/5' : 'border-border')}
+                  >
+                    <input
+                      id={`compensacao-${o.valor}`}
+                      type="radio"
+                      name="compensacao"
+                      value={o.valor}
+                      checked={marcado}
+                      onChange={() => setForm((f) => ({ ...f, compensacao: o.valor }))}
+                      className="mt-0.5 size-4"
+                    />
+                    <span>
+                      <span className="font-medium">{o.rotulo}</span>
+                      <span className="block text-xs text-muted-foreground">{o.descricao}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">Nos dois casos, trabalho em dia de folga é pago a 100% e falta do dia inteiro é descontada.</p>
+            {tentou && erros.compensacao && <p className="text-sm text-destructive">{erros.compensacao}</p>}
+          </fieldset>
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">
@@ -375,13 +417,14 @@ function ConteudoJornadas() {
                 <Th>Dias</Th>
                 <Th>Horários</Th>
                 <Th>Carga</Th>
+                <Th>Horas a mais</Th>
                 <Th>Funcionários</Th>
               </tr>
             </thead>
             <tbody>
-              {jornadas.carregando && <LinhasCarregando colunas={5} />}
+              {jornadas.carregando && <LinhasCarregando colunas={6} />}
               {!jornadas.carregando && ordenadas.length === 0 && (
-                <LinhaVazia colunas={5}>Nenhuma jornada cadastrada. Clique em “+ Nova jornada”.</LinhaVazia>
+                <LinhaVazia colunas={6}>Nenhuma jornada cadastrada. Clique em “+ Nova jornada”.</LinhaVazia>
               )}
               {!jornadas.carregando &&
                 ordenadas.map((j) => (
@@ -397,6 +440,9 @@ function ConteudoJornadas() {
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
                       {formatarMinutos(minutosTrabalhoPorDia(j))}/dia · {formatarMinutos(minutosPorSemana(j))}/sem
+                    </td>
+                    <td className={cn('whitespace-nowrap px-2 py-2', !j.compensacao && 'text-amber-700 dark:text-amber-400')}>
+                      {j.compensacao ? rotuloCompensacao(j.compensacao) : 'Não definido: abra e escolha'}
                     </td>
                     <td className="px-2 py-2">
                       <BadgeStatus variante={usoPorJornada.get(j.id) ? 'ativo' : 'inativo'}>

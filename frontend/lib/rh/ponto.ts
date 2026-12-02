@@ -81,6 +81,13 @@ export type ApuracaoMes = {
   extras100: number
   /** Soma dos dias com saldo negativo acima da tolerância (sem contar faltas). */
   debito: number
+  /**
+   * Jornada com banco de horas: crédito (extras 50%) menos débito (atrasos) do mês, em minutos.
+   * Nesse caso extras e debito ficam zerados (não são pagos nem descontados no contracheque).
+   */
+  bancoHoras: number
+  /** Regime da jornada usado na apuração. */
+  compensacao: 'hora_extra' | 'banco_horas'
   faltas: number
   /** Semanas (segunda a domingo) com falta não justificada: perdem o DSR (Lei 605/1949). */
   semanasComFalta: number
@@ -181,7 +188,7 @@ export function diasDaCompetencia(competencia: string): string[] {
   return Array.from({ length: ultimo }, (_, i) => `${competencia}-${String(i + 1).padStart(2, '0')}`)
 }
 
-type JornadaApuracao = Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'>
+type JornadaApuracao = Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'> & Partial<Pick<Jornada, 'compensacao'>>
 
 export function apurarDia(
   data: string,
@@ -256,6 +263,8 @@ export function apurarMes(
     extras: 0,
     extras100: 0,
     debito: 0,
+    bancoHoras: 0,
+    compensacao: jornada?.compensacao === 'banco_horas' ? 'banco_horas' : 'hora_extra',
     faltas: 0,
     semanasComFalta: 0,
     abonos: 0,
@@ -286,6 +295,13 @@ export function apurarMes(
     if (!d.falta && d.saldo < -tolerancia) resumo.debito += -d.saldo
   }
   resumo.semanasComFalta = semanas.size
+  // Banco de horas: o que passou e o que faltou no dia útil vão para o banco (não pagam nem descontam).
+  // Trabalho em folga (extras100) e faltas do dia inteiro seguem como antes.
+  if (resumo.compensacao === 'banco_horas') {
+    resumo.bancoHoras = resumo.extras - resumo.debito
+    resumo.extras = 0
+    resumo.debito = 0
+  }
   return resumo
 }
 

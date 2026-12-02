@@ -133,7 +133,7 @@ describe('Contratação pelo link (contratado)', () => {
   })
 })
 
-const jornada = { ...JORNADA_VAZIA, nome: 'Comercial' }
+const jornada = { ...JORNADA_VAZIA, nome: 'Comercial', compensacao: 'hora_extra' as const }
 const opcoes = { hoje: '2026-11-10' }
 
 describe('ponto (Portaria 671 e CLT)', () => {
@@ -193,6 +193,23 @@ describe('jornada (CLT)', () => {
     expect(validarJornada({ ...jornada, dias: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'] }).dias).toMatch(/descanso semanal/)
     expect(validarJornada({ ...jornada, periodos: [{ tipo: 'trabalho', nome: '', inicio: '08:00', fim: '15:00' }] }).periodos).toMatch(/pelo menos 1h/)
     expect(validarJornada({ ...jornada, dias: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab'] }).periodos).toMatch(/44h/)
+    // Banco de horas ou hora extra: obrigatório escolher.
+    expect(validarJornada({ ...jornada, compensacao: '' }).compensacao).toMatch(/banco de horas ou são pagas como hora extra/)
+    expect(validarJornada({ ...jornada, compensacao: 'banco_horas' })).toEqual({})
+  })
+
+  it('banco de horas: extras e atrasos vão para o banco, folga e falta seguem iguais', () => {
+    const registros = [
+      { data: '2026-11-02', batidas: ['08:00', '12:00', '13:00', '19:00'] }, // seg: +2h
+      { data: '2026-11-03', batidas: ['08:30', '12:00', '13:00', '17:00'] }, // ter: -30min
+      { data: '2026-11-07', batidas: ['08:00', '12:00'] }, // sáb (folga): 4h a 100%
+    ]
+    const hora = apurarMes('2026-11', registros, jornada, { hoje: '2026-11-07', admissao: '2026-11-02' })
+    expect(hora).toMatchObject({ compensacao: 'hora_extra', extras: 120, debito: 30, bancoHoras: 0, extras100: 240 })
+    const banco = apurarMes('2026-11', registros, { ...jornada, compensacao: 'banco_horas' }, { hoje: '2026-11-07', admissao: '2026-11-02' })
+    expect(banco).toMatchObject({ compensacao: 'banco_horas', extras: 0, debito: 0, bancoHoras: 90, extras100: 240 })
+    // As faltas (qua a sex sem marcação) continuam faltas.
+    expect(banco.faltas).toBe(hora.faltas)
   })
   it('avisa trabalho noturno', () => {
     const noturna = { ...jornada, periodos: [
@@ -224,6 +241,7 @@ describe('folha (CLT)', () => {
     const apuracao = {
       dias: [], previsto: 0, trabalhado: 0, saldo: 0, extras: 0, extras100: 0, debito: 0, faltas: 0,
       semanasComFalta: 0, abonos: 0, noturno: 105, diasTrabalhados: 20, diasComAtraso: 0, incompletos: 0, diasComAlerta: 0,
+      bancoHoras: 0, compensacao: 'hora_extra',
     } satisfies ApuracaoMes
     const cc = calcularContracheque({
       competencia: '2026-11',

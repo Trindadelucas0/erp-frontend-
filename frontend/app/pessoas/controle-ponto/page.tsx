@@ -268,7 +268,7 @@ function ConteudoPonto() {
                     <Th>Atrasos</Th>
                     <Th>Marc. faltando</Th>
                     <Th>Alertas CLT</Th>
-                    <Th>Extras 50%</Th>
+                    <Th>Extras 50% / banco</Th>
                     <Th>Extras 100%</Th>
                     <Th>Noturno</Th>
                     <Th>Saldo</Th>
@@ -292,7 +292,16 @@ function ConteudoPonto() {
                           <td className="px-2 py-2">{apuracao.diasComAtraso}</td>
                           <td className={cn('px-2 py-2', apuracao.incompletos && 'text-amber-700')}>{apuracao.incompletos}</td>
                           <td className={cn('px-2 py-2', apuracao.diasComAlerta && 'font-semibold text-amber-700')}>{apuracao.diasComAlerta}</td>
-                          <td className="whitespace-nowrap px-2 py-2">{formatarMinutos(apuracao.extras)}</td>
+                          <td className="whitespace-nowrap px-2 py-2">
+                            {apuracao.compensacao === 'banco_horas' ? (
+                              <span title="Jornada com banco de horas: vai para o banco, não é paga">
+                                Banco {apuracao.bancoHoras > 0 ? '+' : ''}
+                                {formatarMinutos(apuracao.bancoHoras)}
+                              </span>
+                            ) : (
+                              formatarMinutos(apuracao.extras)
+                            )}
+                          </td>
                           <td className="whitespace-nowrap px-2 py-2">{formatarMinutos(apuracao.extras100)}</td>
                           <td className="whitespace-nowrap px-2 py-2">{formatarMinutos(apuracao.noturno)}</td>
                           <td className={cn('whitespace-nowrap px-2 py-2 font-medium', apuracao.saldo < 0 ? 'text-destructive' : 'text-emerald-600')}>
@@ -326,7 +335,15 @@ function ConteudoPonto() {
               <Indicador rotulo="Trabalhado" valor={formatarMinutos(detalhe.apuracao.trabalhado)} />
               <Indicador rotulo="Previsto até hoje" valor={formatarMinutos(detalhe.apuracao.previsto)} />
               <Indicador rotulo="Saldo" valor={`${detalhe.apuracao.saldo > 0 ? '+' : ''}${formatarMinutos(detalhe.apuracao.saldo)}`} destaque={detalhe.apuracao.saldo < 0 ? 'ruim' : 'bom'} />
-              <Indicador rotulo="Extras 50%" valor={formatarMinutos(detalhe.apuracao.extras)} />
+              {detalhe.apuracao.compensacao === 'banco_horas' ? (
+                <Indicador
+                  rotulo="Banco de horas no mês"
+                  valor={`${detalhe.apuracao.bancoHoras > 0 ? '+' : ''}${formatarMinutos(detalhe.apuracao.bancoHoras)}`}
+                  destaque={detalhe.apuracao.bancoHoras < 0 ? 'ruim' : 'bom'}
+                />
+              ) : (
+                <Indicador rotulo="Extras 50%" valor={formatarMinutos(detalhe.apuracao.extras)} />
+              )}
               <Indicador rotulo="Extras 100% (folga)" valor={formatarMinutos(detalhe.apuracao.extras100)} />
               <Indicador rotulo="Noturno (22h–5h)" valor={formatarMinutos(detalhe.apuracao.noturno)} />
               <Indicador rotulo="Faltas" valor={String(detalhe.apuracao.faltas)} destaque={detalhe.apuracao.faltas ? 'ruim' : undefined} />

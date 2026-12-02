@@ -23,7 +23,7 @@ import { periodosAquisitivos, validarProgramacao } from './ferias'
 import { atingimento, avaliarFuncionario, type Cargo } from './desempenho'
 import { novaAdmissao, pendenciasDaAdmissao } from './admissao'
 
-const logistica = { ...JORNADA_VAZIA, nome: 'Logística' }
+const logistica = { ...JORNADA_VAZIA, nome: 'Logística', compensacao: 'hora_extra' as const }
 
 describe('jornadas', () => {
   it('logística 8–12, almoço, 13–17, seg a sex', () => {

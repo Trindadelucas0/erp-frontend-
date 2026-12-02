@@ -25,6 +25,11 @@ describe('Contrato de trabalho', () => {
     expect(t).toContain('Brasília, 2 de dezembro de 2026.')
   })
 
+  it('cláusula de jornada conforme banco de horas ou hora extra', () => {
+    expect(montarContratoTrabalho({ ...dados, jornada: { ...dados.jornada, compensacao: 'banco_horas' } })).toContain('**banco de horas**')
+    expect(montarContratoTrabalho({ ...dados, jornada: { ...dados.jornada, compensacao: 'hora_extra' } })).toContain('**horas extras**, com o adicional mínimo de 50%')
+  })
+
   it('sem experiência: prazo indeterminado', () => {
     expect(montarContratoTrabalho({ ...dados, contratoExperiencia: '' })).toContain('vigora por **prazo indeterminado**, com início em 15/12/2026')
   })

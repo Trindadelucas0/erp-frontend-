@@ -329,6 +329,13 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
   }
   if (!regra) avisos.push('Nenhuma regra de salário para o cargo — usado só o salário do cadastro.')
   if (!apuracao) avisos.push('Funcionário sem jornada: faltas, extras, noturno e V.A. não foram calculados.')
+  if (apuracao?.compensacao === 'banco_horas' && apuracao.bancoHoras) {
+    const h = Math.abs(apuracao.bancoHoras) / 60
+    avisos.push(
+      `Banco de horas: ${apuracao.bancoHoras > 0 ? 'crédito' : 'débito'} de ${h.toFixed(2).replace('.', ',')} h no mês, ` +
+        'não pago nem descontado (compensar com folgas em até 6 meses, art. 59 §5º da CLT).'
+    )
+  }
 
   const dias = diasDeContratoNoMes(e.competencia, e.funcionario.dataAdmissao, e.funcionario.dataDesligamento)
   const salarioMes = arredondar((salarioContratual / 30) * dias)

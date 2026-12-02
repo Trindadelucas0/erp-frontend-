@@ -297,7 +297,7 @@ function dadosDoContrato(banco: Banco, f: Registro): DadosContratoTrabalho {
     },
     cargo: { nome: texto(cargo?.nome ?? f.cargo), cbo: texto(cargo?.cbo) },
     salario: salarioDoFuncionario(banco, f).salario,
-    jornada: { nome: texto(jornada?.nome ?? f.escalaTrabalho), resumo: jornada ? resumoJornada(jornada) : '' },
+    jornada: { nome: texto(jornada?.nome ?? f.escalaTrabalho), resumo: jornada ? resumoJornada(jornada) : '', compensacao: jornada?.compensacao ?? '' },
     dataAdmissao: texto(f.dataAdmissao),
     contratoExperiencia: texto(f.contratoExperiencia),
     hoje: new Date().toISOString().slice(0, 10),
