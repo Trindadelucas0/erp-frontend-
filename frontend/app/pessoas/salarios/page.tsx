@@ -5,6 +5,7 @@
  * Logística = Mínimo + V.A. por dia), regras de comissão e os valores legais da folha.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { Abas } from '@/components/ui/abas'
@@ -22,6 +23,7 @@ import {
   calcularComissao,
   calcularInss,
   calcularIrrf,
+  cargosDaRegra,
   descreverRegraComissao,
   descreverRegraSalario,
   formatarMoeda,
@@ -42,18 +44,19 @@ type Aba = 'salarios' | 'comissoes' | 'legais'
 
 type FormRegra = {
   nome: string
-  cargoId: string
+  cargoIds: string[]
   base: 'minimo' | 'fixo'
   valorFixo: string
   regraComissaoId: string
   valeAlimentacaoDia: string
   valeTransporteDia: string
-  adicionais: { descricao: string; valor: string }[]
+  /** incideInss: '' enquanto ninguém respondeu (obrigatório responder). */
+  adicionais: { descricao: string; valor: string; incideInss: '' | 'sim' | 'nao' }[]
 }
 
 const REGRA_VAZIA: FormRegra = {
   nome: '',
-  cargoId: '',
+  cargoIds: [],
   base: 'minimo',
   valorFixo: '',
   regraComissaoId: '',
@@ -65,13 +68,13 @@ const REGRA_VAZIA: FormRegra = {
 function regraParaForm(r: RegraSalario): FormRegra {
   return {
     nome: r.nome,
-    cargoId: r.cargoId ?? '',
+    cargoIds: cargosDaRegra(r),
     base: r.base,
     valorFixo: formatarValor(r.valorFixo),
     regraComissaoId: r.regraComissaoId ?? '',
     valeAlimentacaoDia: formatarValor(r.valeAlimentacaoDia),
     valeTransporteDia: formatarValor(r.valeTransporteDia),
-    adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor) })),
+    adicionais: (r.adicionais ?? []).map((a) => ({ descricao: a.descricao, valor: formatarValor(a.valor), incideInss: a.incideInss === false ? 'nao' : 'sim' })),
   }
 }
 
@@ -82,13 +85,15 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
   }
   return {
     nome: f.nome.trim(),
-    cargoId: f.cargoId || null,
+    cargoIds: f.cargoIds,
+    // Limpa o formato antigo (um cargo só) ao salvar.
+    cargoId: null,
     base: f.base,
     valorFixo: f.base === 'fixo' ? num(f.valorFixo) : null,
     regraComissaoId: f.regraComissaoId || null,
     valeAlimentacaoDia: num(f.valeAlimentacaoDia),
     valeTransporteDia: num(f.valeTransporteDia),
-    adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN })),
+    adicionais: f.adicionais.map((a) => ({ descricao: a.descricao.trim(), valor: num(a.valor) ?? NaN, incideInss: a.incideInss !== 'nao' })),
   }
 }
 
@@ -198,11 +203,21 @@ function AbaRegrasSalario({
   const dados = useMemo(() => formParaRegra(form), [form])
   const erros = useMemo(() => {
     const e = validarRegraSalario(dados)
-    if (dados.cargoId && regras.itens.some((r) => r.cargoId === dados.cargoId && r.id !== idEdicao)) {
-      e.cargoId = 'Este cargo já tem uma regra de salário.'
+    if (!e.adicionais && form.adicionais.some((a) => !a.incideInss)) {
+      e.adicionais = 'Responda, em cada adicional, se ele entra na base do INSS.'
+    }
+    // Cada cargo fica em uma regra só (senão o contracheque não saberia qual usar).
+    const repetidos = form.cargoIds
+      .map((id) => ({ id, regra: regras.itens.find((r) => r.id !== idEdicao && cargosDaRegra(r).includes(id)) }))
+      .filter((x) => x.regra)
+    if (repetidos.length) {
+      e.cargoIds = repetidos
+        .map((x) => `${cargos.find((c) => c.id === x.id)?.nome ?? 'Cargo'} já está na regra “${x.regra!.nome}”`)
+        .join('; ')
+        .concat('. Tire o cargo da outra regra ou desmarque aqui.')
     }
     return e
-  }, [dados, regras.itens, idEdicao])
+  }, [dados, form.cargoIds, regras.itens, idEdicao, cargos])
 
   function abrir(r?: RegraSalario) {
     setIdEdicao(r?.id ?? null)
@@ -248,7 +263,9 @@ function AbaRegrasSalario({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Uma regra por cargo. O salário do cadastro do funcionário, se preenchido, prevalece sobre a base da regra.</p>
+        <p className="text-sm text-muted-foreground">
+          Uma regra pode valer para vários cargos (cada cargo fica em uma regra só). O salário do cadastro do funcionário, se preenchido, prevalece sobre a base da regra.
+        </p>
         <BotaoPrimario type="button" onClick={() => abrir()}>+ Nova regra de salário</BotaoPrimario>
       </div>
       <div className="overflow-x-auto rounded-md border border-border">
@@ -256,7 +273,7 @@ function AbaRegrasSalario({
           <thead>
             <tr className="border-b border-border bg-muted/50">
               <Th>Regra</Th>
-              <Th>Cargo</Th>
+              <Th>Cargos</Th>
               <Th>Composição</Th>
             </tr>
           </thead>
@@ -266,7 +283,12 @@ function AbaRegrasSalario({
             {regras.itens.map((r) => (
               <LinhaTabelaClicavel key={r.id} aoClicar={() => abrir(r)} ariaLabel={`Abrir regra ${r.nome}`}>
                 <td className="px-2 py-2 font-medium">{r.nome}</td>
-                <td className="px-2 py-2">{cargos.find((c) => c.id === r.cargoId)?.nome ?? '—'}</td>
+                <td className="px-2 py-2">
+                  {cargosDaRegra(r)
+                    .map((id) => cargos.find((c) => c.id === id)?.nome)
+                    .filter(Boolean)
+                    .join(', ') || '—'}
+                </td>
                 <td className="px-2 py-2 text-muted-foreground">{descreverRegraSalario(r, config, comissoes)}</td>
               </LinhaTabelaClicavel>
             ))}
@@ -293,18 +315,47 @@ function AbaRegrasSalario({
       >
         <form id="form-regra-salario" onSubmit={salvar} noValidate className="space-y-4">
           {erro && <Aviso tipo="erro">{erro}</Aviso>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <InputPadrao rotulo="Nome da regra" name="nome" obrigatorio placeholder="Ex.: Vendedor" value={form.nome} onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))} mensagemDeErro={tentou ? erros.nome : undefined} />
-            <SelectNativo
-              rotulo="Cargo"
-              name="cargoId"
-              valor={form.cargoId}
-              aoMudar={(v) => setForm((f) => ({ ...f, cargoId: v, nome: f.nome || cargos.find((c) => c.id === v)?.nome || '' }))}
-              opcoes={cargos.map((c) => ({ valor: c.id, rotulo: c.nome }))}
-              placeholder={cargos.length ? 'Selecione o cargo...' : 'Cadastre cargos em Pessoas › Cargos'}
-              mensagemDeErro={tentou ? erros.cargoId : undefined}
-            />
-          </div>
+          <InputPadrao rotulo="Nome da regra" name="nome" obrigatorio placeholder="Ex.: Vendedor" value={form.nome} onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))} mensagemDeErro={tentou ? erros.nome : undefined} />
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Cargos que usam esta regra (marque um ou mais)</legend>
+            {cargos.length ? (
+              <div className="flex flex-wrap gap-2">
+                {cargos.map((c) => {
+                  const marcado = form.cargoIds.includes(c.id)
+                  const emOutra = regras.itens.find((r) => r.id !== idEdicao && cargosDaRegra(r).includes(c.id))
+                  return (
+                    <label
+                      key={c.id}
+                      htmlFor={`regra-cargo-${c.id}`}
+                      className={cn('flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm', marcado ? 'border-primary bg-primary/5' : 'border-border')}
+                    >
+                      <input
+                        id={`regra-cargo-${c.id}`}
+                        type="checkbox"
+                        name="cargoIds"
+                        value={c.id}
+                        checked={marcado}
+                        className="size-4"
+                        onChange={() =>
+                          setForm((f) => {
+                            const cargoIds = marcado ? f.cargoIds.filter((x) => x !== c.id) : [...f.cargoIds, c.id]
+                            // Sem nome ainda: sugere o nome do primeiro cargo marcado.
+                            return { ...f, cargoIds, nome: f.nome || (marcado ? '' : c.nome) }
+                          })
+                        }
+                      />
+                      {c.nome}
+                      {emOutra && !marcado && <span className="text-xs text-muted-foreground">(na regra {emOutra.nome})</span>}
+                    </label>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">Cadastre cargos em Pessoas › Cargos.</p>
+            )}
+            {tentou && erros.cargoIds && <p className="text-sm text-destructive">{erros.cargoIds}</p>}
+          </fieldset>
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Salário base</legend>
@@ -356,14 +407,55 @@ function AbaRegrasSalario({
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">+ Adicionais fixos por mês</legend>
-            {form.adicionais.map((a, i) => (
-              <div key={i} className="flex flex-wrap items-end gap-2">
-                <InputPadrao rotulo={`Descrição ${i + 1}`} name={`adicional-${i}-descricao`} placeholder="Ex.: Gratificação de função" value={a.descricao} onChange={(e) => setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, descricao: e.target.value } : x)) }))} />
-                <InputPadrao rotulo={`Valor ${i + 1} (R$)`} name={`adicional-${i}-valor`} inputMode="decimal" value={a.valor} onChange={(e) => setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, valor: e.target.value } : x)) }))} className="w-40" />
-                <Button type="button" variant="ghost" size="sm" onClick={() => setForm((f) => ({ ...f, adicionais: f.adicionais.filter((_, idx) => idx !== i) }))}>Remover</Button>
-              </div>
-            ))}
-            <Button type="button" variant="outline" size="sm" onClick={() => setForm((f) => ({ ...f, adicionais: [...f.adicionais, { descricao: '', valor: '' }] }))}>
+            {form.adicionais.map((a, i) => {
+              const mudar = (campo: 'descricao' | 'valor' | 'incideInss', valor: string) =>
+                setForm((f) => ({ ...f, adicionais: f.adicionais.map((x, idx) => (idx === i ? { ...x, [campo]: valor } : x)) }))
+              return (
+                <div key={i} className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-[1fr_9rem_auto_auto] sm:items-end">
+                  <InputPadrao rotulo={`Descrição ${i + 1}`} name={`adicional-${i}-descricao`} placeholder="Ex.: Gratificação de função" value={a.descricao} onChange={(e) => mudar('descricao', e.target.value)} />
+                  <InputPadrao rotulo={`Valor ${i + 1} (R$)`} name={`adicional-${i}-valor`} inputMode="decimal" value={a.valor} onChange={(e) => mudar('valor', e.target.value)} />
+                  <fieldset className="space-y-1">
+                    <legend className="text-sm font-medium">
+                      Entra na base do INSS?<span className="ml-0.5 text-destructive">*</span>
+                    </legend>
+                    <div className="flex h-10 items-center gap-3">
+                      {(['sim', 'nao'] as const).map((v) => (
+                        <label key={v} htmlFor={`adicional-${i}-inss-${v}`} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                          <input
+                            id={`adicional-${i}-inss-${v}`}
+                            type="radio"
+                            name={`adicional-${i}-incide-inss`}
+                            value={v}
+                            checked={a.incideInss === v}
+                            onChange={() => mudar('incideInss', v)}
+                            className="size-4"
+                          />
+                          {v === 'sim' ? 'Sim' : 'Não'}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    name={`remover-adicional-${i}`}
+                    aria-label={`Remover o adicional ${a.descricao || i + 1}`}
+                    title={`Remover o adicional ${a.descricao || i + 1}`}
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={() => setForm((f) => ({ ...f, adicionais: f.adicionais.filter((_, idx) => idx !== i) }))}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </Button>
+                  {a.incideInss === 'nao' && (
+                    <p className="text-xs text-muted-foreground sm:col-span-4">
+                      Pago no contracheque fora da base do INSS (e, por isso, também fora do FGTS e do IR). Use só para verbas indenizatórias; na dúvida, confirme com o contador.
+                    </p>
+                  )}
+                </div>
+              )
+            })}
+            <Button type="button" variant="outline" size="sm" onClick={() => setForm((f) => ({ ...f, adicionais: [...f.adicionais, { descricao: '', valor: '', incideInss: '' }] }))}>
               + Adicional fixo
             </Button>
             {tentou && erros.adicionais && <p className="text-sm text-destructive">{erros.adicionais}</p>}

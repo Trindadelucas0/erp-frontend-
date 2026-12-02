@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 import { AreaTexto, Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import { FONTES_METRICA, validarCargo, type Cargo, type FonteMetrica, type MetricaCargo } from '@/lib/rh/desempenho'
 import type { Funcionario } from '@/lib/funcionarios'
-import { GRAUS_INSALUBRIDADE, type RegraSalario } from '@/lib/rh/folha'
+import { GRAUS_INSALUBRIDADE, regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { Abas } from '@/components/ui/abas'
@@ -445,7 +445,7 @@ function ConteudoCargos() {
               )}
               {!cargos.carregando &&
                 ordenados.map((c) => {
-                  const regra = regras.itens.find((r) => r.cargoId === c.id)
+                  const regra = regraDoCargo(regras.itens, c.id)
                   return (
                     <LinhaTabelaClicavel key={c.id} aoClicar={() => abrir(c)} ariaLabel={`Abrir cargo ${c.nome}`}>
                       <td className="px-2 py-2 font-medium">

@@ -47,7 +47,7 @@ import { configFolha } from '@/lib/servidor/pessoas'
 import { consultarDocumentoZapsign, criarDocumentoZapsign, type DocumentoZapsign } from '@/lib/servidor/zapsign'
 import { montarContratoTrabalho, pendenciasContrato, type DadosContratoTrabalho } from '@/lib/rh/contrato-trabalho'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
-import type { RegraSalario } from '@/lib/rh/folha'
+import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -249,7 +249,7 @@ async function alterarAdmissao(
 
 /** Salário pela regra de salário do cargo (mínimo nacional ou valor fixo). */
 export function salarioDoCargo(banco: Banco, cargoId: string): { salario: number | null; origem: string } {
-  const regra = (colecao(banco, 'regrasSalario') as unknown as RegraSalario[]).find((r) => r.cargoId === cargoId && r.ativo !== false)
+  const regra = regraDoCargo(colecao(banco, 'regrasSalario') as unknown as RegraSalario[], cargoId)
   if (!regra) return { salario: null, origem: 'O cargo não tem regra de salário (Pessoas › Salários).' }
   if (regra.base === 'minimo') return { salario: configFolha(banco).salarioMinimo, origem: `Regra “${regra.nome}”: salário mínimo` }
   return { salario: regra.valorFixo ?? null, origem: `Regra “${regra.nome}”` }

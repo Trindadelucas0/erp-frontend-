@@ -26,7 +26,7 @@ import {
   nomeCompetencia,
   useColecao,
 } from '@/components/pessoas/comum'
-import { formatarMoeda, formatarValor, interpretarValor, type Contracheque, type RegraComissao, type RegraSalario } from '@/lib/rh/folha'
+import { formatarMoeda, formatarValor, interpretarValor, regraDoCargo, type Contracheque, type RegraComissao, type RegraSalario } from '@/lib/rh/folha'
 import type { Funcionario } from '@/lib/funcionarios'
 
 function mesAnterior(c: string) {
@@ -52,7 +52,7 @@ function ConteudoContracheques() {
       funcionarios.itens
         .filter((f) => !f.dataDesligamento || f.dataDesligamento >= `${competencia}-01`)
         .map((f) => {
-          const regra = regras.itens.find((r) => r.cargoId === f.cargoId)
+          const regra = regraDoCargo(regras.itens, f.cargoId)
           const comissao = comissoes.itens.find((c) => c.id === regra?.regraComissaoId)
           return comissao ? { f, comissao } : null
         })

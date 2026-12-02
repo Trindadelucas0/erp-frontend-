@@ -15,6 +15,7 @@ import {
   calcularContracheque,
   completarConfigFolha,
   diasDeContratoNoMes,
+  regraDoCargo,
   validarConfigFolha,
   type ConfigFolha,
   type GrauInsalubridade,
@@ -354,7 +355,7 @@ export async function tratarPessoas(
         const admissao = (f.dataAdmissao as string) || null
         const desligamento = (f.dataDesligamento as string) || null
         if (!diasDeContratoNoMes(competencia, admissao, desligamento)) continue
-        const regra = regras.find((r) => r.cargoId === f.cargoId && r.ativo !== false) ?? null
+        const regra = regraDoCargo(regras, f.cargoId as string | undefined)
         const comissao = regra?.regraComissaoId ? comissoes.find((c) => c.id === regra.regraComissaoId) ?? null : null
         const jornada = jornadas.find((j) => j.id === f.jornadaId) ?? null
         const apuracao = jornada

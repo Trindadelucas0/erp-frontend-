@@ -13,8 +13,10 @@ import {
   calcularComissao,
   calcularContracheque,
   calcularInss,
+  cargosDaRegra,
   diasDeContratoNoMes,
   interpretarValor,
+  regraDoCargo,
   validarRegraComissao,
   type RegraComissao,
   type RegraSalario,
@@ -127,6 +129,38 @@ describe('folha', () => {
     expect(valor('111')).toBeUndefined() // isento de IRRF
     expect(cc.fgts).toBe(140.24)
     expect(cc.liquido).toBe(Math.round((cc.totalProventos - cc.totalDescontos) * 100) / 100)
+  })
+
+  it('regra para vários cargos e regra antiga de um cargo só', () => {
+    const regras = [
+      { id: 'a', cargoIds: ['vend', 'caixa'], ativo: true },
+      { id: 'b', cargoId: 'log' },
+      { id: 'c', cargoIds: ['adm'], ativo: false },
+    ]
+    expect(regraDoCargo(regras, 'caixa')?.id).toBe('a')
+    expect(regraDoCargo(regras, 'log')?.id).toBe('b')
+    expect(regraDoCargo(regras, 'adm')).toBeNull()
+    expect(cargosDaRegra({ cargoId: 'x' })).toEqual(['x'])
+  })
+
+  it('adicional fixo fora da base do INSS: pago, mas não entra na base', () => {
+    const base: RegraSalario = { id: 'r', nome: 'Fixo', cargoIds: ['c'], base: 'fixo', valorFixo: 3000, regraComissaoId: null, valeAlimentacaoDia: null, adicionais: [] }
+    const calcular = (incideInss: boolean) =>
+      calcularContracheque({
+        competencia: '2026-11',
+        funcionario: { id: 'f', nome: 'Ana', dataAdmissao: '2025-01-01' },
+        regra: { ...base, adicionais: [{ descricao: 'Ajuda de custo', valor: 300, incideInss }] },
+        comissao: null,
+        config: CONFIG_FOLHA_PADRAO,
+        apuracao: null,
+        baseComissao: 0,
+      })
+    const com = calcular(true)
+    const sem = calcular(false)
+    expect(com.baseInss).toBe(3300)
+    expect(sem.baseInss).toBe(3000)
+    expect(sem.proventos.find((p) => p.descricao === 'Ajuda de custo')).toMatchObject({ valor: 300, referencia: 'não incide INSS' })
+    expect(sem.totalProventos).toBe(com.totalProventos)
   })
 })
 

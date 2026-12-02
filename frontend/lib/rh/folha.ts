@@ -84,12 +84,23 @@ export function completarConfigFolha(salva: Partial<ConfigFolha> | null | undefi
 
 export type TipoBaseSalario = 'minimo' | 'fixo'
 
-export type AdicionalFixo = { descricao: string; valor: number }
+export type AdicionalFixo = {
+  descricao: string
+  valor: number
+  /**
+   * Entra na base do INSS? Ausente (adicionais antigos) = sim.
+   * Não: pago no contracheque fora da base (aqui FGTS e IRRF usam a mesma base, então também ficam de fora).
+   */
+  incideInss?: boolean
+}
 
 export type RegraSalario = {
   id: string
   nome: string
-  cargoId: string | null
+  /** Cargos que usam esta regra (um cargo fica em uma regra só). */
+  cargoIds?: string[]
+  /** Formato antigo (um cargo só): ainda lido em regras já salvas. */
+  cargoId?: string | null
   base: TipoBaseSalario
   valorFixo: number | null
   regraComissaoId: string | null
@@ -137,6 +148,18 @@ export type RegraComissao = {
   /** Faixas progressivas por valor vendido no mês: cada faixa paga o seu % sobre a parte dela. */
   faixas: FaixaComissao[]
   ativo?: boolean
+}
+
+/** Cargos da regra (aceita o formato antigo, com um cargo só). */
+export function cargosDaRegra(r: Pick<RegraSalario, 'cargoIds' | 'cargoId'>): string[] {
+  if (Array.isArray(r.cargoIds) && r.cargoIds.length) return r.cargoIds
+  return r.cargoId ? [r.cargoId] : []
+}
+
+/** Regra de salário ativa do cargo. */
+export function regraDoCargo<T extends Pick<RegraSalario, 'cargoIds' | 'cargoId' | 'ativo'>>(regras: T[], cargoId: string | null | undefined): T | null {
+  if (!cargoId) return null
+  return regras.find((r) => r.ativo !== false && cargosDaRegra(r).includes(cargoId)) ?? null
 }
 
 export const arredondar = (v: number) => Math.round(v * 100) / 100
@@ -209,7 +232,7 @@ export function descreverRegraSalario(
   if (comissao) partes.push(`Comissão ${comissao.nome}`)
   if (r.valeAlimentacaoDia) partes.push(`V.A. ${formatarMoeda(r.valeAlimentacaoDia)}/dia`)
   if (r.valeTransporteDia) partes.push(`V.T. ${formatarMoeda(r.valeTransporteDia)}/dia`)
-  for (const a of r.adicionais) partes.push(`${a.descricao} ${formatarMoeda(a.valor)}`)
+  for (const a of r.adicionais) partes.push(`${a.descricao} ${formatarMoeda(a.valor)}${a.incideInss === false ? ' (sem INSS)' : ''}`)
   return partes.join(' + ')
 }
 
@@ -404,7 +427,9 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     })
   }
 
+  // Adicionais fixos que entram na base do INSS (os que não entram vão depois do cálculo, como o V.A.).
   for (const [i, a] of (regra?.adicionais ?? []).entries()) {
+    if (a.incideInss === false) continue
     proventos.push({ codigo: `03${i}`, descricao: a.descricao, referencia: '', valor: arredondar((a.valor / 30) * dias) })
   }
 
@@ -458,6 +483,11 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     if (desconto > 0) {
       descontos.push({ codigo: '120', descricao: `Vale-transporte (até ${config.percentualValeTransporte}%)`, referencia: `${apuracao.diasTrabalhados} dias`, valor: desconto })
     }
+  }
+
+  for (const [i, a] of (regra?.adicionais ?? []).entries()) {
+    if (a.incideInss !== false) continue
+    proventos.push({ codigo: `03${i}`, descricao: a.descricao, referencia: 'não incide INSS', valor: arredondar((a.valor / 30) * dias) })
   }
 
   // V.A. não integra a base do INSS (benefício), entra depois do cálculo.
