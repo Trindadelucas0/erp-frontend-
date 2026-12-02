@@ -12,7 +12,8 @@
  *   demais cargos veem todos).
  *   POST /orcamentos/:id/crm                   → { etapa?, proximoContato?, texto? }
  *   POST /orcamentos/:id/perder                → { motivo, detalhe } justificativa obrigatória
- *   POST /orcamentos/:id/reabrir               → { validade } volta para negociação
+ *   POST /orcamentos/:id/reabrir               → volta para negociação: validade padrão a partir de
+ *                                                hoje e preços atualizados pelo cadastro atual
  *   GET  /relatorios/dre?inicio&fim&regime     → DRE pelos planos financeiros
  *   GET  /relatorios/comissao?inicio&fim       → comissão por vendedor
  *   GET  /relatorios/estoque                   → posição e valor do estoque
@@ -31,6 +32,15 @@ import {
 } from '@/lib/vendas/comissao'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { erroProdutosRepetidos } from '@/lib/orcamento-layout'
+import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
+import {
+  atualizarPrecosDoOrcamento,
+  descreverAlteracoes,
+  totalDoOrcamento,
+  validadeAPartirDeHoje,
+  type AlteracaoPreco,
+  type ItemParaReabrir,
+} from '@/lib/vendas/reabrir-orcamento'
 import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, type Promocao } from '@/lib/vendas/promocoes'
 import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
 import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
@@ -380,6 +390,7 @@ async function tratarOrcamento(
     const quem = String(usuario.nome ?? usuario.id)
     const em = new Date().toISOString()
     let erro = ''
+    let precosAlterados: AlteracaoPreco[] = []
     const atualizado = await alterarBanco((b) => {
       const o = colecao(b, 'orcamentos').find((x) => x.id === id)
       if (!o) {
@@ -441,22 +452,40 @@ async function tratarOrcamento(
           erro = 'Este orçamento já virou pedido.'
           return null
         }
-        const validade = String(corpo.validade ?? '').slice(0, 10)
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(validade) || validade < hoje()) {
-          erro = 'Informe a nova validade (hoje ou depois).'
-          return null
-        }
+        // Validade: a padrão das configurações, contada de hoje (o vendedor não escolhe).
+        const validade = validadeAPartirDeHoje(hoje(), normalizarParametrizacao(b.parametrizacaoCustos).validadeOrcamentoDias)
+        // Preços: confere com o cadastro atual (promoção vigente ou preço de venda) e atualiza o que mudou.
+        const promocoes = colecao(b, 'promocoes') as unknown as Promocao[]
+        const produtos = produtosPreco(b)
+        const { itens, alteracoes } = atualizarPrecosDoOrcamento(
+          (Array.isArray(o.itens) ? o.itens : []) as ItemParaReabrir[],
+          (produtoId) => {
+            const p = produtos.find((x) => x.id === produtoId)
+            if (!p) return null
+            return melhorPromocao(promocoes, p.id, p.precoVenda, hoje())?.preco ?? p.precoVenda
+          }
+        )
+        o.itens = itens
+        o.total = totalDoOrcamento(o as Parameters<typeof totalDoOrcamento>[0])
+        precosAlterados = alteracoes
         o.status = 'em_aberto'
         o.validade = validade
         crm.perda = null
-        crm.interacoes.push({ em, por: quem, texto: `Negociação reaberta, válido até ${validade.split('-').reverse().join('/')}.`, tipo: 'reabertura' })
+        crm.interacoes.push({
+          em,
+          por: quem,
+          texto:
+            `Negociação reaberta, válido até ${validade.split('-').reverse().join('/')}.` +
+            (alteracoes.length ? ` Preços atualizados: ${descreverAlteracoes(alteracoes)}.` : ' Preços conferidos: nenhum mudou.'),
+          tipo: 'reabertura',
+        })
       }
       o.crm = crm
       o.updatedAt = em
       return o
     })
     if (!atualizado) return falha(erro, erro === 'Orçamento não encontrado.' ? 404 : 400)
-    return { corpo: { orcamento: semSegredos(atualizado), ok: true } }
+    return { corpo: { orcamento: semSegredos(atualizado), ok: true, precosAlterados } }
   }
   return null
 }

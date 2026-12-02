@@ -27,6 +27,7 @@ import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import { formatarDataCivil } from '@/lib/orcamento-layout'
+import { descreverAlteracoes, type AlteracaoPreco } from '@/lib/vendas/reabrir-orcamento'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
 import { clienteHttp } from '@/services/api'
 import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
@@ -108,7 +109,6 @@ function ConteudoDaPagina() {
   const [proximoContato, setProximoContato] = useState('')
   const [motivo, setMotivo] = useState('')
   const [detalhe, setDetalhe] = useState('')
-  const [novaValidade, setNovaValidade] = useState('')
   const [erroModal, setErroModal] = useState('')
   const [minhaMeta, setMinhaMeta] = useState<{ meta: number | null; realizado: number; percentual: number | null; faltaPorDia: number | null } | null>(null)
   const [enviando, setEnviando] = useState(false)
@@ -218,18 +218,22 @@ function ConteudoDaPagina() {
 
   function abrirReabrir(o: Orcamento) {
     setReabrir(o)
-    const d = new Date()
-    d.setDate(d.getDate() + 7)
-    setNovaValidade(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
     setErroModal('')
   }
 
-  async function enviarAcao(o: Orcamento, acao: 'crm' | 'perder' | 'reabrir', corpo: Record<string, unknown>, sucesso: string) {
+  type RespostaAcao = { orcamento?: Orcamento; precosAlterados?: AlteracaoPreco[] }
+
+  async function enviarAcao(
+    o: Orcamento,
+    acao: 'crm' | 'perder' | 'reabrir',
+    corpo: Record<string, unknown>,
+    sucesso: string | ((resposta: RespostaAcao) => string)
+  ) {
     setEnviando(true)
     setErroModal('')
     try {
-      await clienteHttp.post(`/orcamentos/${o.id}/${acao}`, corpo)
-      setAviso(sucesso)
+      const { data } = await clienteHttp.post<RespostaAcao>(`/orcamentos/${o.id}/${acao}`, corpo)
+      setAviso(typeof sucesso === 'function' ? sucesso(data ?? {}) : sucesso)
       setContato(null)
       setPerda(null)
       setReabrir(null)
@@ -262,8 +266,15 @@ function ConteudoDaPagina() {
   function salvarReabrir(e: FormEvent) {
     e.preventDefault()
     if (!reabrir) return
-    if (!novaValidade || novaValidade < hoje) return setErroModal('A nova validade precisa ser hoje ou depois.')
-    void enviarAcao(reabrir, 'reabrir', { validade: novaValidade }, `Orçamento ${reabrir.numero} de volta à negociação.`)
+    // Validade padrão e preços atualizados: o servidor decide; aqui só mostra o resultado.
+    void enviarAcao(reabrir, 'reabrir', {}, (r) => {
+      const validade = r.orcamento?.validade ? formatarDataCivil(r.orcamento.validade) : ''
+      const alterados = r.precosAlterados ?? []
+      return (
+        `Orçamento ${reabrir.numero} reaberto${validade ? `, válido até ${validade}` : ''}. ` +
+        (alterados.length ? `Preços atualizados: ${descreverAlteracoes(alterados)}.` : 'Preços conferidos: nenhum mudou.')
+      )
+    })
   }
 
   /**
@@ -595,7 +606,7 @@ function ConteudoDaPagina() {
         aberto={!!reabrir}
         aoFechar={() => !enviando && setReabrir(null)}
         titulo={reabrir ? `Reabrir a negociação do orçamento ${reabrir.numero}` : ''}
-        descricao="O orçamento volta para “Orçamentos em aberto” com a nova validade."
+        descricao="O orçamento volta para “Orçamentos em aberto”."
         largura="md"
         rodape={
           <>
@@ -610,13 +621,11 @@ function ConteudoDaPagina() {
       >
         <form id="form-reabrir" className="space-y-3" onSubmit={salvarReabrir} noValidate>
           {erroModal && <p role="alert" className="text-sm text-destructive">{erroModal}</p>}
-          <div className="space-y-1">
-            <label htmlFor="reabrir-validade" className="text-sm font-medium">
-              Nova validade
-            </label>
-            <input id="reabrir-validade" name="reabrir-validade" type="date" min={hoje} className={classesCampo} value={novaValidade} onChange={(e) => setNovaValidade(e.target.value)} />
-          </div>
-          <p className="text-xs text-muted-foreground">Confira os preços antes de enviar de novo ao cliente: eles podem ter mudado.</p>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            <li>A validade passa a ser a padrão das configurações, contada a partir de hoje.</li>
+            <li>Os preços dos produtos são conferidos com o cadastro atual (ou a promoção vigente): o que mudou é atualizado no orçamento.</li>
+          </ul>
+          <p className="text-xs text-muted-foreground">Depois de reabrir, aparece quais preços mudaram. Confira antes de enviar de novo ao cliente.</p>
         </form>
       </Modal>
 
