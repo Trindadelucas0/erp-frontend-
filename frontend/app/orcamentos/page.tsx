@@ -4,7 +4,7 @@
  * Vendas › Orçamentos — o CRM do vendedor.
  *
  * O vendedor vê só os orçamentos dele (o servidor filtra; Administrador e demais cargos
- * veem todos, com filtro por vendedor). Funil por etapa (Novo, Em contato, Em negociação),
+ * veem todos, com filtro por vendedor). Lista dos orçamentos em aberto (sem funil por etapa),
  * registro de cada contato com o próximo contato agendado, e justificativa obrigatória
  * dos orçamentos que não fecharam (motivo de perda), inclusive os vencidos.
  */
@@ -32,7 +32,6 @@ import { clienteHttp } from '@/services/api'
 import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
 import type { LiberacaoDesconto } from '@/lib/descontos'
 import {
-  ETAPAS_CRM,
   MOTIVOS_PERDA,
   ROTULO_SITUACAO_CRM,
   contatoAtrasado,
@@ -56,7 +55,7 @@ type Orcamento = {
   crm?: Partial<CrmOrcamento> | null
 }
 type Usuario = { id: string; name?: string; nome?: string }
-type Visao = 'funil' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
+type Visao = 'abertos' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
 
 function hojeIso() {
   const d = new Date()
@@ -92,7 +91,7 @@ function ConteudoDaPagina() {
   const [orcamentos, setOrcamentos] = useState<Orcamento[]>([])
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
   const [vendedorFiltro, setVendedorFiltro] = useState('')
-  const [visao, setVisao] = useState<Visao>('funil')
+  const [visao, setVisao] = useState<Visao>('abertos')
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [carregando, setCarregando] = useState(true)
@@ -176,8 +175,8 @@ function ConteudoDaPagina() {
 
   const filtrados = useMemo(() => {
     if (visao === 'todos') return comSituacao
-    const alvo: Record<Exclude<Visao, 'funil' | 'todos'>, SituacaoCrm> = { vencidos: 'vencido', ganhos: 'ganho', perdidos: 'perdido' }
-    if (visao === 'funil') return comSituacao.filter((x) => x.situacao === 'negociacao')
+    const alvo: Record<Exclude<Visao, 'abertos' | 'todos'>, SituacaoCrm> = { vencidos: 'vencido', ganhos: 'ganho', perdidos: 'perdido' }
+    if (visao === 'abertos') return comSituacao.filter((x) => x.situacao === 'negociacao')
     return comSituacao.filter((x) => x.situacao === alvo[visao])
   }, [comSituacao, visao])
 
@@ -300,36 +299,24 @@ function ConteudoDaPagina() {
     )
   }
 
-  function Cartao({ o, crm }: { o: Orcamento; crm: CrmOrcamento }) {
+  /** Validade e próximo contato do orçamento em aberto (o que os cartões do funil mostravam). */
+  function DetalhesAberto({ o, crm }: { o: Orcamento; crm: CrmOrcamento }) {
     const atrasado = contatoAtrasado(o, hoje)
     const dias = o.validade ? diasAte(o.validade, hoje) : null
-    const ultimo = crm.interacoes[crm.interacoes.length - 1]
     return (
-      <article aria-label={`Orçamento ${o.numero} de ${o.clienteNome}`} className="space-y-2 rounded-md border border-border bg-background p-3 text-sm">
-        <div className="flex items-start justify-between gap-2">
-          <p className="font-medium">
-            Nº {o.numero} · {o.clienteNome || 'Sem cliente'}
-          </p>
-          <p className="font-semibold tabular-nums">{formatarMoeda(o.total)}</p>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Criado em {formatarDataCivil(o.data)}
-          {dias != null && ` · ${dias === 0 ? 'vence hoje' : `vence em ${dias} dia(s)`}`}
-          {variosVendedores && ` · ${nomeVendedor(o.vendedorId)}`}
-        </p>
-        <p className={`text-xs ${atrasado ? 'font-semibold text-destructive' : ''}`}>
+      <>
+        {dias != null && <span className="block text-xs text-muted-foreground">{dias === 0 ? 'vence hoje' : `vence em ${dias} dia(s)`}</span>}
+        <span className={`block text-xs ${atrasado ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
           {crm.proximoContato
             ? `${atrasado ? 'Contato atrasado: era ' : 'Próximo contato: '}${formatarDataCivil(crm.proximoContato)}`
             : 'Sem próximo contato agendado'}
-        </p>
-        {ultimo && <p className="line-clamp-2 text-xs text-muted-foreground">Último: {ultimo.texto}</p>}
-        <Acoes o={o} situacao="negociacao" />
-      </article>
+        </span>
+      </>
     )
   }
 
   const abasVisao = [
-    { id: 'funil', rotulo: `Funil (${indicadores.negociacao})` },
+    { id: 'abertos', rotulo: `Orçamentos em aberto (${indicadores.negociacao})` },
     { id: 'vencidos', rotulo: `Vencidos para justificar (${indicadores.vencidos})` },
     { id: 'ganhos', rotulo: 'Fechados' },
     { id: 'perdidos', rotulo: 'Perdidos' },
@@ -363,7 +350,7 @@ function ConteudoDaPagina() {
       )}
 
       <section aria-label="Indicadores dos orçamentos" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Indicador rotulo="Em negociação" valor={String(indicadores.negociacao)} detalhe={formatarMoeda(indicadores.valorNegociacao)} />
+        <Indicador rotulo="Em aberto" valor={String(indicadores.negociacao)} detalhe={formatarMoeda(indicadores.valorNegociacao)} />
         <Indicador rotulo="Vencidos para justificar" valor={String(indicadores.vencidos)} destaque={indicadores.vencidos > 0} />
         <Indicador rotulo="Contatos atrasados" valor={String(indicadores.atrasados)} destaque={indicadores.atrasados > 0} />
         <Indicador rotulo="Fechados no mês" valor={String(indicadores.ganhosMes)} detalhe={formatarMoeda(indicadores.valorGanhosMes)} />
@@ -420,28 +407,10 @@ function ConteudoDaPagina() {
           </p>
         ) : carregando ? (
           <p className="mt-3 text-sm text-muted-foreground">Carregando…</p>
-        ) : visao === 'funil' ? (
-          <div className="mt-3 grid gap-3 md:grid-cols-3">
-            {ETAPAS_CRM.map((etapa) => {
-              const daEtapa = filtrados.filter((x) => x.crm.etapa === etapa.valor)
-              return (
-                <section key={etapa.valor} aria-labelledby={`etapa-${etapa.valor}`} className="space-y-2 rounded-md bg-muted/40 p-2">
-                  <h3 id={`etapa-${etapa.valor}`} className="flex justify-between px-1 text-sm font-semibold">
-                    <span>{etapa.rotulo}</span>
-                    <span className="text-muted-foreground">
-                      {daEtapa.length} · {formatarMoeda(daEtapa.reduce((s, x) => s + Number(x.o.total || 0), 0))}
-                    </span>
-                  </h3>
-                  {daEtapa.length === 0 && <p className="px-1 text-xs text-muted-foreground">Nenhum orçamento nesta etapa.</p>}
-                  {daEtapa.map((x) => (
-                    <Cartao key={x.o.id} o={x.o} crm={x.crm} />
-                  ))}
-                </section>
-              )
-            })}
-          </div>
         ) : filtrados.length === 0 ? (
-          <p className="mt-3 text-sm text-muted-foreground">{visao === 'vencidos' ? 'Nenhum orçamento vencido sem justificativa.' : 'Nenhum orçamento.'}</p>
+          <p className="mt-3 text-sm text-muted-foreground">
+            {visao === 'vencidos' ? 'Nenhum orçamento vencido sem justificativa.' : visao === 'abertos' ? 'Nenhum orçamento em aberto.' : 'Nenhum orçamento.'}
+          </p>
         ) : (
           <div className="mt-3 min-w-0 overflow-x-auto">
             {visao === 'vencidos' && (
@@ -468,7 +437,10 @@ function ConteudoDaPagina() {
                     <td className="px-2 py-3">{o.clienteNome}</td>
                     {variosVendedores && <td className="px-2 py-3">{nomeVendedor(o.vendedorId)}</td>}
                     <td className="px-2 py-3">{formatarDataCivil(o.data)}</td>
-                    <td className="px-2 py-3">{o.validade ? formatarDataCivil(o.validade) : '—'}</td>
+                    <td className="px-2 py-3">
+                      {o.validade ? formatarDataCivil(o.validade) : '—'}
+                      {situacao === 'negociacao' && <DetalhesAberto o={o} crm={crm} />}
+                    </td>
                     <td className="px-2 py-3">
                       <BadgeStatus variante={VARIANTE_SITUACAO[situacao]}>{ROTULO_SITUACAO_CRM[situacao]}</BadgeStatus>
                       {crm.perda && (
@@ -514,19 +486,7 @@ function ConteudoDaPagina() {
             </label>
             <textarea id="contato-texto" name="contato-texto" rows={3} className={classesCampo + ' h-auto'} value={textoContato} onChange={(e) => setTextoContato(e.target.value)} placeholder="Ex.: cliente pediu desconto à vista; vai decidir na sexta" />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="contato-etapa" className="text-sm font-medium">
-                Etapa
-              </label>
-              <select id="contato-etapa" name="contato-etapa" className={classesCampo} value={etapaContato} onChange={(e) => setEtapaContato(e.target.value as EtapaCrm)}>
-                {ETAPAS_CRM.map((e) => (
-                  <option key={e.valor} value={e.valor}>
-                    {e.rotulo}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="sm:w-1/2">
             <div className="space-y-1">
               <label htmlFor="contato-proximo" className="text-sm font-medium">
                 Próximo contato
@@ -582,7 +542,7 @@ function ConteudoDaPagina() {
         aberto={!!reabrir}
         aoFechar={() => !enviando && setReabrir(null)}
         titulo={reabrir ? `Reabrir a negociação do orçamento ${reabrir.numero}` : ''}
-        descricao="O orçamento volta para o funil com a nova validade."
+        descricao="O orçamento volta para “Orçamentos em aberto” com a nova validade."
         largura="md"
         rodape={
           <>

@@ -38,7 +38,7 @@ export const CRM_VAZIO: CrmOrcamento = { etapa: 'novo', proximoContato: null, in
 export type SituacaoCrm = 'negociacao' | 'vencido' | 'ganho' | 'perdido'
 
 export const ROTULO_SITUACAO_CRM: Record<SituacaoCrm, string> = {
-  negociacao: 'Em negociação',
+  negociacao: 'Em aberto',
   vencido: 'Vencido — justificar',
   ganho: 'Fechado (virou pedido)',
   perdido: 'Perdido',
