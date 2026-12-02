@@ -57,7 +57,7 @@ export const DOCUMENTOS_ADMISSAO: readonly DefinicaoDocumento[] = [
   { chave: 'cpf', nome: 'CPF', obrigatorio: true, dica: 'Se o número do CPF já aparece no RG ou na CNH, envie a mesma foto.' },
   { chave: 'ctps', nome: 'Carteira de Trabalho (CTPS)', obrigatorio: true, dica: 'De preferência a digital: print ou PDF da tela de dados pessoais do app Carteira de Trabalho Digital.' },
   { chave: 'titulo', nome: 'Título de eleitor', obrigatorio: false, condicao: 'maior18', dica: 'Obrigatório a partir de 18 anos. Vale o print do e-Título.' },
-  { chave: 'certidao', nome: 'Certidão de nascimento ou casamento', obrigatorio: true },
+  { chave: 'certidao', nome: 'Certidão de nascimento ou casamento', obrigatorio: false },
   { chave: 'divorcio', nome: 'Certidão de divórcio', obrigatorio: false, condicao: 'divorciado', dica: 'Só para quem é divorciado(a).' },
   { chave: 'certidao_filhos', nome: 'Certidão de nascimento dos filhos', obrigatorio: false, condicao: 'filhos', dica: 'Dos filhos com menos de 14 anos.' },
   { chave: 'cpf_dependentes', nome: 'CPF dos dependentes', obrigatorio: false, condicao: 'dependentes', dica: 'Dos filhos e de quem for dependente no Imposto de Renda.' },

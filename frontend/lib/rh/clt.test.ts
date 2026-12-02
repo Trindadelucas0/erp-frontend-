@@ -84,6 +84,8 @@ describe('Contratação pelo link (contratado)', () => {
     expect(documentoExigido('divorcio', { estadoCivil: 'divorciado' })).toBe(true)
     expect(documentoExigido('divorcio', { estadoCivil: 'casado' })).toBe(false)
     expect(documentoExigido('certidao_filhos', { filhosMenores14: 2 })).toBe(true)
+    // Certidão de nascimento ou casamento: opcional.
+    expect(documentoExigido('certidao', { estadoCivil: 'casado' })).toBe(false)
     expect(documentoExigido('cpf_dependentes', { filhosMenores14: 0, dependentesIrrf: 1 })).toBe(true)
     expect(documentoExigido('cpf_dependentes', { filhosMenores14: 0, dependentesIrrf: 0 })).toBe(false)
     expect(documentoExigido('titulo', { dataNascimento: '2009-06-01', dataAdmissao: '2026-12-10' })).toBe(false)
