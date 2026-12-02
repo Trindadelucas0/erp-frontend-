@@ -3,7 +3,7 @@
  * O CRUD simples (jornadas, cargos, regras, ponto, férias...) fica no genérico.
  *
  *   GET|PUT /configuracoes-rh            → salário mínimo, tabela do INSS
- *   GET|POST /meu-ponto                  → marcações de hoje / bater o próprio ponto (hora do servidor)
+ *   GET      /meu-ponto                  → marcações de hoje (o ponto é registrado só no terminal de ponto)
  *   POST    /registros-ponto/ajustar     → gestor inclui/desconsidera marcações ou abona, com motivo
  *   POST    /admissoes/:id/concluir      → valida e cria o funcionário
  *   POST    /contracheques/gerar         → calcula os contracheques da competência
@@ -34,7 +34,6 @@ import {
   type RegistroPonto,
 } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { baterPontoDaSessao, configRepP } from '@/lib/servidor/ponto-rep'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -86,7 +85,7 @@ export async function tratarPessoas(
     return null
   }
 
-  // Meu ponto: quem está logado registra a própria marcação, com a hora do servidor.
+  // Meu ponto: quem está logado consulta as próprias marcações de hoje.
   if (recurso === 'meu-ponto' && !id) {
     const funcionarioId = String(usuario.id ?? '')
     const { data, hora } = agoraLocal()
@@ -105,13 +104,12 @@ export async function tratarPessoas(
           batidas,
           proxima: proximaMarcacao(batidas),
           jornada: jornada ? String(jornada.nome ?? '') : null,
-          botaoLiberado: configRepP(banco).permitirBotaoLateral,
         },
       }
     }
     if (metodo === 'POST') {
-      // Marcação do REP-P: NSR, hash encadeado e comprovante (lib/servidor/ponto-rep.ts).
-      return baterPontoDaSessao(funcionarioId)
+      // O ponto só é registrado no terminal de ponto (/terminal-ponto), com a digital.
+      return { corpo: { mensagem: 'Registre o ponto no terminal de ponto.' }, status: 405 }
     }
     return null
   }

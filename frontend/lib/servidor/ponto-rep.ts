@@ -49,7 +49,7 @@ import {
   type MarcacaoRep,
   type MetodoIdentificacao,
 } from '@/lib/rh/rep-p'
-import { batidasEfetivas, ordenarBatidas, proximaMarcacao, type AjustePonto } from '@/lib/rh/ponto'
+import { batidasEfetivas, ordenarBatidas, type AjustePonto } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, lerBanco, novoId, senhaBate, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -190,33 +190,6 @@ function respostaComprovante(banco: Banco, marcacao: MarcacaoRep) {
   const config = configRepP(banco)
   const emp = empregadorDe(banco, config) ?? { documento: '', razao: '', cnoCaepf: '', local: config.localPrestacao }
   return { ...montarComprovante(marcacao, emp, config.numeroInpi), metodoRotulo: ROTULO_METODO[marcacao.metodo] }
-}
-
-/** Botão "Bater ponto" (usuário logado). Usado por /meu-ponto. */
-export async function baterPontoDaSessao(funcionarioId: string): Promise<Resposta> {
-  let resposta: Resposta = falha('Não foi possível registrar o ponto.')
-  await alterarBanco((banco) => {
-    const config = configRepP(banco)
-    if (!config.permitirBotaoLateral) {
-      resposta = falha('O ponto desta empresa é registrado no terminal com leitor de digital.', 403)
-      return
-    }
-    const funcionario = colecao(banco, 'funcionarios').find((f) => f.id === funcionarioId && !f.externo)
-    if (!funcionario) {
-      resposta = falha('Seu usuário não é um funcionário com ponto. Fale com o RH.', 409)
-      return
-    }
-    const r = registrarMarcacao(banco, funcionario, { coletor: COLETORES.navegador, metodo: 'sessao' })
-    if ('erro' in r) {
-      resposta = falha(r.erro, r.status)
-      return
-    }
-    resposta = {
-      corpo: { comprovante: respostaComprovante(banco, r.marcacao), batidas: r.batidas, proxima: proximaMarcacao(r.batidas) },
-      status: 201,
-    }
-  })
-  return resposta
 }
 
 // ─── Digitais (criptografadas) ───────────────────────────────────────────────

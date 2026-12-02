@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Botão "Aprovações pendentes" na barra lateral (junto do "Bater ponto"), só para o
+ * Botão "Aprovações pendentes" na barra lateral (junto do "Meu ponto hoje"), só para o
  * Administrador. Mostra quantos contratados aguardam a liberação do acesso.
  */
 import Link from 'next/link'

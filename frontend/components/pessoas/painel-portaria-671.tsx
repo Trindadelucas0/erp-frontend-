@@ -216,7 +216,6 @@ export function PainelPortaria671({ funcionarios, competencia }: { funcionarios:
             </fieldset>
             <fieldset className="space-y-3">
               <legend className="mb-2 text-sm font-semibold">Como o colaborador pode marcar</legend>
-              <Marcador id="rep-botao-lateral" rotulo="Botão “Bater ponto” na barra lateral (usuário logado)" marcado={form.permitirBotaoLateral} aoMudar={(v) => alterar('permitirBotaoLateral', v)} dica="Desmarque para exigir o terminal com leitor de digital." />
               <Marcador id="rep-senha-terminal" rotulo="CPF e senha no terminal, quando a digital não for lida" marcado={form.permitirSenhaNoTerminal} aoMudar={(v) => alterar('permitirSenhaNoTerminal', v)} />
               <Marcador id="rep-simulador" rotulo="Permitir leitor simulado (somente para testes)" marcado={form.permitirSimulador} aoMudar={(v) => alterar('permitirSimulador', v)} dica="As marcações simuladas ficam identificadas. Desligue antes de usar o ponto de verdade." />
             </fieldset>

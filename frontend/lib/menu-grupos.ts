@@ -105,7 +105,6 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'conciliacao-bancaria',
       'movimentacoes-financeiras',
       'extratos-bancarios',
-      'relatorios-financeiros',
     ],
   },
   {
@@ -173,7 +172,6 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   'conciliacao-bancaria': Landmark,
   'movimentacoes-financeiras': ScrollText,
   'extratos-bancarios': FileText,
-  'relatorios-financeiros': FileText,
   jornadas: CalendarClock,
   cargos: Briefcase,
   'controle-ponto': Clock,

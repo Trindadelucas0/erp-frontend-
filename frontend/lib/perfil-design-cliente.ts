@@ -39,7 +39,6 @@ export const paginasPermitidas = [
   { chave: 'conciliacao-bancaria', caminho: '/conciliacao-bancaria', rotulo: 'Conciliação bancária' },
   { chave: 'movimentacoes-financeiras', caminho: '/movimentacoes-financeiras', rotulo: 'Movimentações' },
   { chave: 'extratos-bancarios', caminho: '/extratos-bancarios', rotulo: 'Extratos' },
-  { chave: 'relatorios-financeiros', caminho: '/relatorios-financeiros', rotulo: 'Relatórios' },
   { chave: 'jornadas', caminho: '/pessoas/jornadas', rotulo: 'Jornadas' },
   { chave: 'cargos', caminho: '/pessoas/cargos', rotulo: 'Cargos' },
   { chave: 'controle-ponto', caminho: '/pessoas/controle-ponto', rotulo: 'Controle de ponto' },

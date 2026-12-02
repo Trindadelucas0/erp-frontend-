@@ -2,9 +2,8 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { Download, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
-import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { Input } from '@/components/ui/input'
 import { SelectPadrao } from '@/components/ui/select-padrao'
@@ -12,7 +11,6 @@ import {
   dataHojeIso,
   dataInicioMesIso,
   formatarDataBr,
-  type TotaisConciliacao,
 } from '@/lib/conciliacao-bancaria'
 import { formatarMoedaBr } from '@/lib/contas-a-pagar'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
@@ -142,28 +140,6 @@ export function TelaExtratosBancarios() {
   const [erro, setErro] = useState('')
   useEffect(() => { clienteHttp.get<{ extratos: Extrato[] }>('/conciliacao-bancaria/extratos').then(({ data }) => setExtratos(data.extratos)).catch((e) => setErro(extrairMensagemApi(e, 'Não foi possível carregar os extratos.'))) }, [])
   return <div className="space-y-4"><Cabecalho titulo="Extratos" descricao="Arquivos bancários importados na conciliação." />{erro && <p className="text-sm text-destructive">{erro}</p>}<CardPadrao><Tabela cabecalhos={['Conta', 'Arquivo', 'Origem', 'Período', 'Linhas', 'Usuário', 'Importado em']}>{extratos.map((item) => <tr key={item.id} className="border-b"><td><Link className="font-medium text-primary hover:underline" href={`/conciliacao-bancaria?extratoId=${item.id}&contaEmpresaId=${item.contaEmpresaId}`}>{item.conta}</Link></td><td>{item.arquivo}</td><td>{item.origem.toUpperCase()}</td><td>{item.periodoDe && item.periodoAte ? `${formatarDataBr(item.periodoDe)} a ${formatarDataBr(item.periodoAte)}` : '—'}</td><td>{item.linhas}</td><td>{item.usuario}</td><td>{formatarDataBr(item.importadoEm)}</td></tr>)}</Tabela>{!extratos.length && <Vazio texto="Nenhum extrato importado." />}</CardPadrao></div>
-}
-
-export function TelaRelatoriosFinanceiros() {
-  const contas = useContas()
-  const [filtros, setFiltros] = useState(filtrosIniciais)
-  const [totais, setTotais] = useState<TotaisConciliacao | null>(null)
-  const [erro, setErro] = useState('')
-  const buscar = useCallback(async () => {
-    if (!filtros.contaEmpresaId) { setErro('Selecione uma conta bancária.'); return }
-    try {
-      const { data } = await clienteHttp.get<{ totais: TotaisConciliacao }>('/conciliacao-bancaria/relatorio', { params: filtros })
-      setTotais(data.totais); setErro('')
-    } catch (e) { setErro(extrairMensagemApi(e, 'Não foi possível gerar o relatório.')) }
-  }, [filtros])
-  async function exportar() {
-    try {
-      const { data } = await clienteHttp.get('/conciliacao-bancaria/relatorio.csv', { params: filtros, responseType: 'blob' })
-      const url = URL.createObjectURL(data); const link = document.createElement('a'); link.href = url; link.download = 'relatorio-conciliacao.csv'; link.click(); URL.revokeObjectURL(url)
-    } catch (e) { setErro(extrairMensagemApi(e, 'Não foi possível exportar o relatório.')) }
-  }
-  const cards = totais ? [['Total do extrato', totais.totalExtrato, totais.quantidadeExtrato], ['Conciliado', totais.conciliado, totais.quantidadeConciliada], ['Pendente', totais.pendente, totais.quantidadePendente], ['Não identificado', totais.naoIdentificado, totais.quantidadeNaoIdentificada]] as const : []
-  return <div className="space-y-4"><Cabecalho titulo="Relatórios" descricao="Resumo da conciliação por conta e período." /><FiltrosPeriodo filtros={filtros} definir={setFiltros} contas={contas} buscar={buscar} permitirTodas={false} />{erro && <p className="text-sm text-destructive">{erro}</p>}{totais && <><div className="flex justify-end"><Button variant="outline" onClick={exportar}><Download className="mr-2 size-4" />Exportar CSV</Button></div><div className="grid gap-3 md:grid-cols-4">{cards.map(([rotulo, valor, quantidade]) => <CardPadrao key={rotulo} compacto><p className="text-xs text-muted-foreground">{rotulo}</p><p className="text-xl font-semibold">{formatarMoedaBr(valor)}</p><p className="text-xs text-muted-foreground">{quantidade} lançamentos</p></CardPadrao>)}</div></>}</div>
 }
 
 function Tabela({ cabecalhos, children }: { cabecalhos: string[]; children: React.ReactNode }) {

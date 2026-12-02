@@ -7,7 +7,7 @@ import { ChevronRight, LogOut, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { ResumoDoPerfil } from '@/components/layout/resumo-do-perfil'
-import { BotaoBaterPonto } from '@/components/layout/botao-bater-ponto'
+import { CartaoMeuPonto } from '@/components/layout/cartao-meu-ponto'
 import { BotaoAprovacoesPendentes } from '@/components/layout/botao-aprovacoes-pendentes'
 import { Button } from '@/components/ui/button'
 import {
@@ -203,7 +203,7 @@ export function BarraLateral({ aoFecharMenuMobile, className }: Props) {
 
       <div className="shrink-0 border-t border-border px-6 py-4 space-y-3">
         {estaAutenticado && perfil && <ResumoDoPerfil perfil={perfil} />}
-        {estaAutenticado && perfil && <BotaoBaterPonto key={perfil.usuario.id} aoNavegar={aoFecharMenuMobile} />}
+        {estaAutenticado && perfil && <CartaoMeuPonto key={perfil.usuario.id} aoNavegar={aoFecharMenuMobile} />}
         {estaAutenticado && perfil?.ehAdmin && <BotaoAprovacoesPendentes aoNavegar={aoFecharMenuMobile} />}
         {estaAutenticado && (
           <Button

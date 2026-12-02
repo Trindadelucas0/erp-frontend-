@@ -52,8 +52,6 @@ export type ConfigRepP = {
   permitirSimulador: boolean
   /** Permite marcar no terminal com CPF e senha quando a digital não for lida. */
   permitirSenhaNoTerminal: boolean
-  /** Botão "Bater ponto" da barra lateral (usuário logado). */
-  permitirBotaoLateral: boolean
   atualizadoEm?: string
   atualizadoPor?: string
   responsavelCpf?: string
@@ -69,7 +67,6 @@ export const CONFIG_REP_P_PADRAO: ConfigRepP = {
   desenvolvedorEmail: '',
   permitirSimulador: false,
   permitirSenhaNoTerminal: true,
-  permitirBotaoLateral: true,
 }
 
 export function completarConfigRepP(parcial: Partial<ConfigRepP> | null | undefined): ConfigRepP {
