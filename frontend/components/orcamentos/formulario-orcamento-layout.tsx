@@ -1064,6 +1064,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             />
           </div>
 
+          <p id="dica-setas-quantidade" className="text-xs text-muted-foreground">
+            Na quantidade, as setas ↑ e ↓ passam para o item de cima ou de baixo.
+          </p>
           <div className="min-w-0 overflow-x-auto">
             <table className="w-full min-w-[980px] text-sm">
               <caption className="sr-only">Itens do orçamento</caption>
@@ -1157,7 +1160,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     </td>
                     <td className="px-2 py-2">
                       <input
+                        id={`quantidade-linha-${indice + 1}`}
+                        name={`quantidade-linha-${indice + 1}`}
                         aria-label={`Quantidade da linha ${indice + 1}`}
+                        aria-describedby="dica-setas-quantidade"
+                        onFocus={(evento) => evento.currentTarget.select()}
+                        onKeyDown={(evento) => {
+                          // ↑ ↓ vão para a quantidade do item de cima/baixo (como numa planilha).
+                          if (evento.key !== 'ArrowDown' && evento.key !== 'ArrowUp') return
+                          const destino = document.getElementById(
+                            `quantidade-linha-${indice + 1 + (evento.key === 'ArrowDown' ? 1 : -1)}`
+                          )
+                          if (!(destino instanceof HTMLInputElement)) return
+                          evento.preventDefault()
+                          destino.focus()
+                        }}
                         className={cn(
                           classesCampoCompacto,
                           avisoQuantidadeForaDoMultiplo(item) && 'border-destructive'
