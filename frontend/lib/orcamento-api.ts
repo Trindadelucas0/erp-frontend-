@@ -195,6 +195,7 @@ export function montarCorpoOrcamento(
     complementares,
     observacoes,
     itens: orcamento.itens.filter(linhaPreenchida).map((item) => ({
+      id: item.id,
       produtoId: item.produtoId,
       codigo: item.codigo,
       descricao: item.descricao,
@@ -215,7 +216,8 @@ export function deOrcamentoApi(api: OrcamentoApi): {
   complementares: string
   observacoes: string
 } {
-  const itens: ItemOrcamentoLayout[] = api.itens.map((item) => ({ ...item }))
+  // Item gravado sem id (versão antiga): id local para a tela não misturar as linhas.
+  const itens: ItemOrcamentoLayout[] = api.itens.map((item, i) => ({ ...item, id: item.id || `item-${i + 1}` }))
 
   return {
     orcamento: {

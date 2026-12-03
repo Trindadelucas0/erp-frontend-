@@ -245,6 +245,12 @@ function proximoNumero(itens: Registro[]): number {
   return itens.reduce((max, item) => Math.max(max, Number(item.numero) || 0), 0) + 1
 }
 
+/** Cada item do orçamento com id próprio (a tela usa o id para saber qual linha alterar). */
+function garantirIdsDosItens(o: Registro) {
+  if (!Array.isArray(o.itens)) return
+  o.itens = (o.itens as Registro[]).map((item) => (item && typeof item === 'object' && !item.id ? { ...item, id: novoId() } : item))
+}
+
 function totalOrcamento(corpo: Record<string, unknown>): number {
   const itens = Array.isArray(corpo.itens) ? (corpo.itens as Record<string, unknown>[]) : []
   const produtos = itens.reduce((soma, item) => {
@@ -1173,6 +1179,7 @@ async function crud(
         if (recurso.colecao === 'orcamentos') {
           novo.status = novo.status || 'em_aberto'
           novo.data = novo.data ?? hojeIso()
+          garantirIdsDosItens(novo)
           aplicarCondicaoNoOrcamento(banco, novo)
           novo.total = totalOrcamento(novo)
         }
@@ -1248,6 +1255,7 @@ async function crud(
       Object.assign(item, corpo, { id: item.id })
     }
     if (recurso.colecao === 'orcamentos' && !acao) {
+      garantirIdsDosItens(item)
       aplicarCondicaoNoOrcamento(banco, item)
       item.total = totalOrcamento(item)
     }
