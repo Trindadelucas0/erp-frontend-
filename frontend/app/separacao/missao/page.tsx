@@ -808,7 +808,9 @@ function ConteudoMissao() {
           <p className="text-sm">
             Tempo: {formatarDuracao(concluida.tempoLiquidoSeg)} (meta {formatarDuracao(concluida.metaSeg)}) —{' '}
             {concluida.tempoLiquidoSeg != null && concluida.tempoLiquidoSeg <= concluida.metaSeg ? 'dentro da meta' : 'acima da meta'}.
-            {' '}Itens: {concluida.totalItens}, unidades: {formatarQtd(concluida.unidades)}, leituras erradas: {concluida.erros}
+            {' '}Itens: {concluida.totalItens}, unidades separadas: {formatarQtd(concluida.unidadesSeparadas)}
+            {concluida.unidadesSeparadas < concluida.unidades ? ` de ${formatarQtd(concluida.unidades)} (o restante ficou em falta)` : ''}
+            , leituras erradas: {concluida.erros}
             {concluida.volumes != null ? `, volumes: ${concluida.volumes}` : ''}
             {concluida.areaExpedicao ? `, área ${concluida.areaExpedicao}` : ''}.
           </p>
