@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { itemOrcamentoVazio, resumirOrcamento } from '@/lib/orcamento-layout'
+import { itemNaCondicao, itemOrcamentoVazio, resumirOrcamento } from '@/lib/orcamento-layout'
 import { totalDoOrcamento } from '@/lib/vendas/reabrir-orcamento'
 import { parcelasOferecidas, totalNaForma } from '@/lib/receber-pagamento-orcamento'
 import {
@@ -11,8 +11,8 @@ import {
   parcelasSemAcrescimo,
   percentualDoPagamento,
   recusaFormaNaoAceita,
+  precoNaCondicao,
   validarCondicao,
-  valorAjusteCondicao,
   valorCondicaoNoSelect,
 } from './condicoes-pagamento'
 
@@ -92,9 +92,10 @@ describe('Condições de pagamento', () => {
     expect(
       descreverCondicao({ formas: ['cartao_credito'], prazos: [], parcelasMax: 4, acrescimoParcelas: [0, 0, 2, 3], ajustePercentual: 0 })
     ).toBe('Cartão de Crédito · crédito em até 4x (sem acréscimo até 2x)')
-    expect(valorAjusteCondicao(1000, -5)).toBe(-50)
-    expect(valorAjusteCondicao(647.8, 3)).toBe(19.43)
-    expect(valorAjusteCondicao(1000, 0)).toBe(0)
+    // Ajuste embutido no preço unitário, arredondado ao centavo.
+    expect(precoNaCondicao(1000, -5)).toBe(950)
+    expect(precoNaCondicao(10.33, 4)).toBe(10.74)
+    expect(precoNaCondicao(1.4925, 0)).toBe(1.4925)
   })
 
   it('campo do orçamento: ativas, a inativa salva e a forma antiga', () => {
@@ -119,5 +120,10 @@ describe('Resumo do orçamento com a condição', () => {
     expect(resumirOrcamento(base)).toMatchObject({ ajusteCondicao: 0, total: 110 })
     // Mesma conta do servidor.
     expect(totalDoOrcamento({ ...base, ajusteCondicaoPercentual: -5 })).toBe(105.5)
+    // Preço unitário 10,33 + 4% = 10,74; 3 un. = 32,22 (a soma bate com o preço mostrado).
+    const quebrado = { ...item, precoUnitario: 10.33, quantidade: 3, percentualDesconto: 0 }
+    expect(itemNaCondicao(quebrado, 4).precoUnitario).toBe(10.74)
+    expect(resumirOrcamento({ ...base, itens: [quebrado], valorFrete: 0, ajusteCondicaoPercentual: 4 }).total).toBe(32.22)
+    expect(totalDoOrcamento({ ...base, itens: [quebrado], valorFrete: 0, ajusteCondicaoPercentual: 4 })).toBe(32.22)
   })
 })

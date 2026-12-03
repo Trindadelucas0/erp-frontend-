@@ -66,6 +66,7 @@ import {
   formatarQuantidade,
   itemOrcamentoVazio,
   modoClienteDoOrcamento,
+  itemNaCondicao,
   resumirOrcamento,
   rotuloStatusOrcamento,
   situacaoEstoque,
@@ -960,7 +961,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             <p role="status" className="self-end pb-2 text-sm text-muted-foreground">
               Formas aceitas: {rotuloFormas(orcamento.formasPagamento ?? []) || '—'}
               {orcamento.ajusteCondicaoPercentual
-                ? ` · ${orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de ${Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% sobre os produtos`
+                ? ` · ${orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de ${Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% já no preço unitário dos itens`
                 : ''}
             </p>
           ) : null}
@@ -1202,13 +1203,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       <span>{item.unidade}</span>
                     </td>
                     <td className="px-2 py-2 tabular-nums text-muted-foreground">
-                      {formatarMoeda(item.precoUnitario)}
+                      {formatarMoeda(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual).precoUnitario)}
                     </td>
                     <td className="px-2 py-2 tabular-nums">
-                      {formatarPrecoUnitario(valorLiquidoUnitario(item))}
+                      {formatarPrecoUnitario(valorLiquidoUnitario(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)))}
                     </td>
                     <td className="px-2 py-2 tabular-nums">{formatarMoeda(item.valorSt)}</td>
-                    <td className="px-2 py-2 tabular-nums font-semibold">{formatarMoeda(totalLinha(item))}</td>
+                    <td className="px-2 py-2 tabular-nums font-semibold">
+                      {formatarMoeda(totalLinha(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)))}
+                    </td>
                     <td className="px-2 py-2 print:hidden">
                       <div className="flex items-center gap-1">
                         <MenuAcoesLinha
@@ -1236,6 +1239,13 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3">
+            {orcamento.ajusteCondicaoPercentual ? (
+              <p role="status" className="mr-auto text-sm text-muted-foreground">
+                Preços com {orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de{' '}
+                {Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}%{' '}
+                {orcamento.parcelasEscolhidas ? `do crédito em ${orcamento.parcelasEscolhidas}x` : 'da condição de pagamento'}.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-4 text-sm">
               <span>
                 Qtd. itens: <strong className="tabular-nums">{resumo.qtdItens}</strong>
@@ -1269,19 +1279,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <dt>Desconto total</dt>
                 <dd className="tabular-nums">- {formatarMoeda(resumo.descontoTotal)}</dd>
               </div>
-              {resumo.ajusteCondicao ? (
-                <div className="flex justify-between gap-3">
-                  <dt>
-                    {resumo.ajusteCondicao > 0 ? 'Acréscimo' : 'Desconto'}{' '}
-                    {orcamento.parcelasEscolhidas ? `do crédito em ${orcamento.parcelasEscolhidas}x` : 'da condição'} (
-                    {Math.abs(orcamento.ajusteCondicaoPercentual ?? 0).toLocaleString('pt-BR')}%)
-                  </dt>
-                  <dd className="tabular-nums">
-                    {resumo.ajusteCondicao > 0 ? '+ ' : '- '}
-                    {formatarMoeda(Math.abs(resumo.ajusteCondicao))}
-                  </dd>
-                </div>
-              ) : null}
               {semFrete ? null : (
                 <div className="flex justify-between gap-3">
                   <dt>Frete</dt>
@@ -1499,7 +1496,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       />
       <ModalDescontoOrcamento
         aberto={modalDescontoAberto}
-        itens={orcamento.itens}
+        itens={orcamento.itens.map((item) => itemNaCondicao(item, orcamento.ajusteCondicaoPercentual))}
         selecionados={itensSelecionados}
         limite={perfil?.ehAdmin ? null : perfil?.descontoMaximo ?? null}
         aoFechar={() => setModalDescontoAberto(false)}

@@ -5,7 +5,7 @@
  * vigente ou preço de venda): o que mudou é atualizado no orçamento.
  */
 
-import { valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
+import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
 
 export type ItemParaReabrir = {
   produtoId?: string | null
@@ -60,14 +60,13 @@ export function totalDoOrcamento(o: {
 }): number {
   const produtos = (o.itens ?? []).reduce((soma, item) => {
     const qtd = Number(item.quantidade) || 0
-    const preco = Number(item.precoUnitario) || 0
+    // Acréscimo/desconto da condição de pagamento embutido no preço unitário.
+    const preco = precoNaCondicao(item.precoUnitario, o.ajusteCondicaoPercentual)
     const desconto = Number(item.percentualDesconto) || 0
     return soma + qtd * preco * (1 - desconto / 100)
   }, 0)
   const st = (o.itens ?? []).reduce((soma, item) => soma + (Number(item.valorSt) || 0), 0)
-  // Acréscimo/desconto da condição de pagamento, sobre os produtos.
-  const ajuste = valorAjusteCondicao(produtos, Number(o.ajusteCondicaoPercentual) || 0)
-  return arred(produtos + st + ajuste - (Number(o.descontoTotal) || 0) + (Number(o.valorFrete) || 0) + (Number(o.outrasDespesas) || 0))
+  return arred(produtos + st -(Number(o.descontoTotal) || 0) + (Number(o.valorFrete) || 0) + (Number(o.outrasDespesas) || 0))
 }
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })

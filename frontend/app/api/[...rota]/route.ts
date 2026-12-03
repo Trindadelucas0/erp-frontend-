@@ -32,7 +32,7 @@ import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contra
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
-import { percentualDoPagamento, recusaFormaNaoAceita, valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
+import { percentualDoPagamento, precoNaCondicao, recusaFormaNaoAceita } from '@/lib/financeiro/condicoes-pagamento'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -249,18 +249,16 @@ function totalOrcamento(corpo: Record<string, unknown>): number {
   const itens = Array.isArray(corpo.itens) ? (corpo.itens as Record<string, unknown>[]) : []
   const produtos = itens.reduce((soma, item) => {
     const qtd = Number(item.quantidade) || 0
-    const preco = Number(item.precoUnitario) || 0
+    // Acréscimo/desconto da condição de pagamento embutido no preço unitário (Configurações › Financeiro).
+    const preco = precoNaCondicao(item.precoUnitario, corpo.ajusteCondicaoPercentual)
     const desconto = Number(item.percentualDesconto) || 0
     return soma + qtd * preco * (1 - desconto / 100)
   }, 0)
   const st = itens.reduce((soma, item) => soma + (Number(item.valorSt) || 0), 0)
-  // Acréscimo/desconto da condição de pagamento, sobre os produtos (Configurações › Financeiro).
-  const ajuste = valorAjusteCondicao(produtos, Number(corpo.ajusteCondicaoPercentual) || 0)
   return (
     Math.round(
       (produtos +
-        st +
-        ajuste -
+        st -
         (Number(corpo.descontoTotal) || 0) +
         (Number(corpo.valorFrete) || 0) +
         (Number(corpo.outrasDespesas) || 0)) *

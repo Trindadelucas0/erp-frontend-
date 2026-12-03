@@ -1,4 +1,5 @@
 import { mascaraCep, mascaraCnpj, mascaraCpf, mascaraTelefone } from '@/lib/documentos'
+import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
 
 export const AVISO_SEM_GRAVACAO =
   'Gravação, impressão e envio ficam para a próxima etapa.'
@@ -193,6 +194,11 @@ export function valorLiquidoUnitario(item: ItemOrcamentoLayout): number {
   return liquido4 / 10000
 }
 
+/** Item com o preço unitário já com o acréscimo/desconto da condição de pagamento. */
+export function itemNaCondicao<T extends ItemOrcamentoLayout>(item: T, ajustePercentual: unknown): T {
+  return Number(ajustePercentual) ? { ...item, precoUnitario: precoNaCondicao(item.precoUnitario, ajustePercentual) } : item
+}
+
 export function totalLinha(item: ItemOrcamentoLayout): number {
   return centavosLinha(item) / 100
 }
@@ -200,7 +206,10 @@ export function totalLinha(item: ItemOrcamentoLayout): number {
 export function resumirOrcamento(
   orcamento: Pick<OrcamentoLayout, 'itens' | 'descontoTotal' | 'valorFrete' | 'outrasDespesas' | 'ajusteCondicaoPercentual'>
 ): ResumoOrcamento {
-  const preenchidos = orcamento.itens.filter(linhaPreenchida)
+  const pct = Number(orcamento.ajusteCondicaoPercentual) || 0
+  // Acréscimo/desconto da condição embutido no preço unitário de cada item.
+  const preenchidos = orcamento.itens.filter(linhaPreenchida).map((item) => itemNaCondicao(item, pct))
+  const liquidoSemCondicao = orcamento.itens.reduce((soma, item) => soma + centavosLinha(item), 0)
   const subtotalCentavos = preenchidos.reduce(
     (soma, item) => soma + Math.round(item.precoUnitario * item.quantidade * 100),
     0
@@ -214,10 +223,8 @@ export function resumirOrcamento(
   const freteCentavos = Math.round(orcamento.valorFrete * 100)
   const outrasCentavos = Math.round(orcamento.outrasDespesas * 100)
   const qtdTotal = preenchidos.reduce((soma, item) => soma + item.quantidade, 0)
-  // Mesma conta do servidor (valorAjusteCondicao): % sobre os produtos já com desconto.
-  const ajusteCentavos = Math.round(
-    (liquidoCentavos * (Number(orcamento.ajusteCondicaoPercentual) || 0)) / 100
-  )
+  // Quanto a condição mudou nos produtos (já está dentro dos preços e do total).
+  const ajusteCentavos = liquidoCentavos - liquidoSemCondicao
 
   return {
     subtotal: subtotalCentavos / 100,
@@ -225,7 +232,7 @@ export function resumirOrcamento(
     frete: freteCentavos / 100,
     outrasDespesas: outrasCentavos / 100,
     ajusteCondicao: ajusteCentavos / 100,
-    total: (liquidoCentavos + ajusteCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
+    total: (liquidoCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
     totalSt: totalStCentavos / 100,
     qtdItens: preenchidos.length,
     qtdTotal,

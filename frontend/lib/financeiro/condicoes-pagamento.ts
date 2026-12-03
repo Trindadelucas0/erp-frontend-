@@ -180,9 +180,13 @@ export function opcoesCondicaoOrcamento(condicoes: readonly CondicaoPagamento[],
   return [...opcoes, { value: atual, label: `${rotuloForma(o.condicaoPagamento)} (anterior — escolha uma condição cadastrada)` }]
 }
 
-/** Valor do ajuste da condição sobre o valor dos produtos (já com os descontos dos itens). */
-export function valorAjusteCondicao(valorProdutos: number, ajustePercentual: number | null | undefined): number {
+/**
+ * Preço unitário com o acréscimo (+) ou desconto (−) da condição embutido, arredondado ao centavo.
+ * O preço gravado no item fica o de tabela; o orçamento mostra e soma este.
+ */
+export function precoNaCondicao(preco: unknown, ajustePercentual: unknown): number {
+  const valor = Number(preco) || 0
   const pct = Number(ajustePercentual) || 0
-  if (!pct) return 0
-  return Math.round(valorProdutos * pct) / 100
+  if (!pct) return valor
+  return Math.round(Number((valor * (100 + pct)).toFixed(6))) / 100
 }
