@@ -62,8 +62,8 @@ describe('entregas', () => {
     expect(entregaLiberadaParaSeparar(null, '2026-12-01')).toBe(false)
   })
   it('prioridade: cliente esperando é alta; entrega da manhã também', () => {
-    expect(prioridadeDaSeparacao('no_ato')).toBe(2)
-    expect(prioridadeDaSeparacao('a_retirar')).toBe(2)
+    expect(prioridadeDaSeparacao('no_ato')).toBe(1)
+    expect(prioridadeDaSeparacao('a_retirar')).toBe(1)
     expect(prioridadeDaSeparacao('entregar', '08:00')).toBe(2)
     expect(prioridadeDaSeparacao('entregar', '15:00')).toBe(3)
   })

@@ -52,6 +52,7 @@ export const STATUS_REQUISICAO = [
   'concluida',
   'cancelada',
   'bloqueada',
+  'falta',
 ] as const
 
 export type StatusRequisicao = (typeof STATUS_REQUISICAO)[number]
@@ -65,6 +66,7 @@ export const ROTULO_STATUS: Record<StatusRequisicao, string> = {
   concluida: 'Concluída',
   cancelada: 'Cancelada',
   bloqueada: 'Bloqueada',
+  falta: 'Em falta (aguardando supervisor)',
 }
 
 export const OPCOES_STATUS = STATUS_REQUISICAO.map((value) => ({

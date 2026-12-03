@@ -4,7 +4,9 @@ import {
   calcularIndicadores,
   compararEnderecos,
   formatarDuracao,
+  leituraFoiDigitada,
   metaDaMissaoSeg,
+  prioridadeEfetiva,
   tempoLiquidoSeg,
   validarMetas,
   type MissaoRegistro,
@@ -75,5 +77,32 @@ describe('Missão de separação — regras', () => {
     const r = calcularIndicadores(lista, { de: '2026-12-03', ate: '2026-12-03' }, 'f1')
     expect(r).toMatchObject({ missoes: 2, itens: 6, unidades: 12, itensPorHora: 6, noPrazoPct: 50, precisaoPct: 91.7, erros: 2, expiradas: 1, recusas: 0, tempoMedioAceiteSeg: 30 })
     expect(calcularIndicadores(lista, { de: '2026-12-04', ate: '2026-12-04' }, 'f1').missoes).toBe(0)
+  })
+})
+
+describe('Missão de separação — prioridade, leitura e metas novas', () => {
+  it('prioridade sobe um nível a cada envelhecimentoMin na fila, sem passar de 1', () => {
+    const agora = new Date('2026-12-03T13:40:00.000Z')
+    expect(prioridadeEfetiva(3, '2026-12-03T13:30:00.000Z', 15, agora)).toBe(3)
+    expect(prioridadeEfetiva(3, '2026-12-03T13:20:00.000Z', 15, agora)).toBe(2)
+    expect(prioridadeEfetiva(3, '2026-12-03T12:00:00.000Z', 15, agora)).toBe(1)
+    expect(prioridadeEfetiva(3, '2026-12-03T12:00:00.000Z', 0, agora)).toBe(3)
+  })
+
+  it('leitura com leitor é uma rajada de teclas; devagar ou colada é digitada', () => {
+    expect(leituraFoiDigitada([8, 10, 9, 12, 7], false)).toBe(false)
+    expect(leituraFoiDigitada([180, 220, 150], false)).toBe(true)
+    expect(leituraFoiDigitada([8, 10, 9], true)).toBe(true)
+    expect(leituraFoiDigitada([8], false)).toBe(true)
+  })
+
+  it('validarMetas normaliza áreas de expedição e o liga/desliga da conferência', () => {
+    const r = validarMetas({ ...METAS_PADRAO, areasExpedicao: 'doca-1, Balcao ,,' as unknown as string[], exigirConferencia: true })
+    expect('metas' in r && r.metas.areasExpedicao).toEqual(['DOCA-1', 'BALCAO'])
+    expect('metas' in r && r.metas.exigirConferencia).toBe(true)
+    // Só `true` liga: texto qualquer não liga a conferência por engano.
+    const t = validarMetas({ ...METAS_PADRAO, exigirConferencia: 'sim' as unknown as boolean })
+    expect('metas' in t && t.metas.exigirConferencia).toBe(false)
+    expect(validarMetas({ ...METAS_PADRAO, loteMaxPedidos: 9 })).toHaveProperty('erro')
   })
 })

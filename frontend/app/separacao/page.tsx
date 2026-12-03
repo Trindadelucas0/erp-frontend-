@@ -21,6 +21,7 @@ import {
 function ConteudoLista() {
   const { perfil } = useSessaoDoUsuario()
   const padraoFila = perfil?.ehAdmin ? 'todas' : 'minha'
+  const verIndicadores = !!perfil?.ehAdmin || !!perfil?.paginasPermitidas.some((p) => p.chave === 'indicadores-separacao')
   const [fila, setFila] = useState<'minha' | 'todas'>(padraoFila)
   const [itens, setItens] = useState<RequisicaoWms[]>([])
   const [carregando, setCarregando] = useState(true)
@@ -65,8 +66,13 @@ function ConteudoLista() {
             <Link href="/separacao/missao">Minha missão (coletor)</Link>
           </Button>
           <Button asChild size="sm" variant="outline">
-            <Link href="/separacao/indicadores">Indicadores</Link>
+            <Link href="/separacao/conferencia">Conferência</Link>
           </Button>
+          {verIndicadores ? (
+            <Button asChild size="sm" variant="outline">
+              <Link href="/separacao/indicadores">Indicadores</Link>
+            </Button>
+          ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => void carregar()} disabled={carregando}>
             Atualizar
           </Button>

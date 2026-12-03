@@ -2,11 +2,12 @@
 
 /**
  * Separação › Minha missão — tela do coletor (convocação ativa).
- * O operador fica "disponível"; o sistema convoca a próxima missão (pedido inteiro, na ordem
- * do caminho), com som e vibração. Aceita ou recusa, bipa endereço e produto, pausa com
- * motivo e conclui. O tempo líquido (sem pausas) corre na tela contra a meta.
+ * O operador fica "disponível"; o sistema convoca a próxima missão (um pedido, ou vários em
+ * lote, na ordem do caminho), com som e vibração. Aceita ou recusa, bipa endereço e produto
+ * (a caixa fechada soma a quantidade da caixa), informa falta, pausa com motivo e conclui
+ * informando os volumes e a área de expedição. O tempo líquido (sem pausas) corre na tela.
  */
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Button } from '@/components/ui/button'
@@ -15,13 +16,17 @@ import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { ROTULO_MODALIDADE, type ModalidadeEntrega } from '@/lib/logistica'
 import {
+  MOTIVOS_FALTA,
   MOTIVOS_PAUSA,
   MOTIVOS_RECUSA,
   formatarDuracao,
+  formatarQtd,
+  leituraFoiDigitada,
   type IndicadoresSeparacao,
   type MetasSeparacao,
 } from '@/lib/missoes-separacao'
 import type { MissaoTela } from '@/lib/servidor/missoes-separacao'
+import type { LeituraSeparacao } from '@/lib/servidor/logistica'
 import { cn } from '@/lib/utils'
 
 type RespostaMinha = {
@@ -30,12 +35,15 @@ type RespostaMinha = {
   disponivel: boolean
   missao: MissaoTela | null
   fila: number
+  conferenciasPendentes: number
   meuDia: IndicadoresSeparacao
   metas: MetasSeparacao
 }
 
 const CHAVE_DISPONIVEL = 'separacao-disponivel'
 const INTERVALO_MS = 4000
+/** Sem resposta do servidor por mais que isto: avisa na tela. */
+const AVISO_SEM_CONEXAO_MS = 12_000
 
 function horaCurta(iso: string | null | undefined) {
   if (!iso) return '—'
@@ -75,6 +83,43 @@ function avisarConvocacao(audio: AudioContext | null) {
   }
 }
 
+/** Mantém a tela do coletor acesa enquanto a página está aberta (quando o aparelho deixa). */
+function useTelaAcesa(ligado: boolean) {
+  const [ativo, setAtivo] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!ligado) return
+    type Trava = { released?: boolean; release: () => Promise<void>; addEventListener: (e: 'release', f: () => void) => void }
+    const wl = (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<Trava> } }).wakeLock
+    if (!wl) {
+      setAtivo(false)
+      return
+    }
+    let trava: Trava | null = null
+    let fim = false
+    const pedir = async () => {
+      if (fim || document.visibilityState !== 'visible') return
+      if (trava && !trava.released) return
+      try {
+        trava = await wl.request('screen')
+        setAtivo(true)
+        trava.addEventListener('release', () => setAtivo(false))
+      } catch {
+        setAtivo(false)
+      }
+    }
+    void pedir()
+    // O navegador solta a trava quando a aba sai de vista: pede de novo ao voltar.
+    const aoVoltar = () => void pedir()
+    document.addEventListener('visibilitychange', aoVoltar)
+    return () => {
+      fim = true
+      document.removeEventListener('visibilitychange', aoVoltar)
+      void trava?.release().catch(() => undefined)
+    }
+  }, [ligado])
+  return ativo
+}
+
 function Indicador({ rotulo, valor }: { rotulo: string; valor: string }) {
   return (
     <div className="rounded-md border border-border p-2">
@@ -111,15 +156,24 @@ function ConteudoMissao() {
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
   const [concluida, setConcluida] = useState<MissaoTela | null>(null)
   const [codigo, setCodigo] = useState('')
+  const [qtdLeitura, setQtdLeitura] = useState('')
   const [focoId, setFocoId] = useState<string | null>(null)
   const [motivoRecusa, setMotivoRecusa] = useState('')
   const [motivoPausa, setMotivoPausa] = useState('')
+  const [motivoFalta, setMotivoFalta] = useState('')
+  const [volumes, setVolumes] = useState<Record<string, string>>({})
+  const [area, setArea] = useState('')
   const [agora, setAgora] = useState(() => Date.now())
+  const [ultimaRespostaEm, setUltimaRespostaEm] = useState(() => Date.now())
   const audio = useRef<AudioContext | null>(null)
   const avisada = useRef<string | null>(null)
   const campoBip = useRef<HTMLInputElement>(null)
+  // Tempo entre teclas da leitura atual: leitor = rajada; à mão = devagar.
+  const teclas = useRef<number[]>([])
+  const colado = useRef(false)
 
   const missao = dados?.missao ?? null
+  const telaAcesa = useTelaAcesa(!!dados?.operador)
 
   useEffect(() => {
     setDisponivel(sessionStorage.getItem(CHAVE_DISPONIVEL) === '1')
@@ -132,6 +186,7 @@ function ConteudoMissao() {
       })
       setDados(data)
       setErro('')
+      setUltimaRespostaEm(Date.now())
     } catch (e) {
       setErro(extrairMensagemApi(e, 'Não foi possível consultar a fila de missões.'))
     }
@@ -149,7 +204,7 @@ function ConteudoMissao() {
     }
   }, [carregar])
 
-  // Relógio da tela (cronômetro e prazo de aceite).
+  // Relógio da tela (cronômetro, prazo de aceite e aviso de conexão).
   useEffect(() => {
     const t = setInterval(() => setAgora(Date.now()), 1000)
     return () => clearInterval(t)
@@ -160,6 +215,8 @@ function ConteudoMissao() {
     if (missao?.status === 'convocada' && avisada.current !== missao.id) {
       avisada.current = missao.id
       setConcluida(null)
+      setVolumes({})
+      setArea('')
       avisarConvocacao(audio.current)
     }
     document.title = missao?.status === 'convocada' ? '● Nova missão — Separação' : 'Minha missão — Separação'
@@ -200,7 +257,10 @@ function ConteudoMissao() {
     }
   }
 
-  async function acao(nome: 'aceitar' | 'recusar' | 'pausar' | 'retomar' | 'concluir', corpo: Record<string, unknown> = {}) {
+  async function acao(
+    nome: 'aceitar' | 'recusar' | 'pausar' | 'retomar' | 'concluir' | 'falta',
+    corpo: Record<string, unknown> = {}
+  ) {
     if (!missao) return
     setOcupado(nome)
     setAviso(null)
@@ -211,9 +271,11 @@ function ConteudoMissao() {
       )
       setDados((d) => (d ? { ...d, missao: data.missao } : d))
       if (nome === 'recusar') setAviso({ tipo: 'ok', texto: 'Missão recusada. Ela voltou para a fila.' })
+      if (nome === 'falta') setAviso({ tipo: 'ok', texto: 'Falta registrada. O supervisor decide; siga para o próximo item.' })
       if (nome === 'concluir' && data.concluida) setConcluida(data.concluida)
       setMotivoPausa('')
       setMotivoRecusa('')
+      setMotivoFalta('')
       setFocoId(null)
       void carregar()
     } catch (e) {
@@ -223,29 +285,45 @@ function ConteudoMissao() {
     }
   }
 
+  function aoTeclar(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') return
+    teclas.current.push(performance.now())
+  }
+
   async function bipar(e: FormEvent) {
     e.preventDefault()
     const valor = codigo.trim()
     if (!missao || !valor || ocupado) return
+    const marcas = teclas.current
+    const intervalos = marcas.slice(1).map((t, i) => t - marcas[i])
+    const digitado = leituraFoiDigitada(intervalos, colado.current)
+    teclas.current = []
+    colado.current = false
+    const quantidade = qtdLeitura.trim()
     setCodigo('')
     setOcupado('bipar')
     try {
-      const { data } = await clienteHttp.post<{ missao: MissaoTela }>(`/missoes-separacao/${missao.id}/bipar`, {
-        valor,
-        requisicaoId: focoId ?? undefined,
-      })
+      const { data } = await clienteHttp.post<{ missao: MissaoTela; leitura?: LeituraSeparacao }>(
+        `/missoes-separacao/${missao.id}/bipar`,
+        { valor, requisicaoId: focoId ?? undefined, quantidade: quantidade || undefined, digitado }
+      )
       const antes = missao.itens.find((i) => i.requisicaoId === (focoId ?? missao.itemAtualId))
       const depois = data.missao.itens.find((i) => i.requisicaoId === antes?.requisicaoId)
       setDados((d) => (d ? { ...d, missao: data.missao } : d))
       if (depois?.completo) setFocoId(null)
+      if (data.leitura?.tipo === 'produto') setQtdLeitura('')
+      const soma =
+        data.leitura?.tipo === 'produto'
+          ? `+${formatarQtd(data.leitura.soma)}${data.leitura.embalagem ? ' (caixa fechada)' : ''}. `
+          : ''
       setAviso({
         tipo: 'ok',
         texto:
-          antes && !antes.enderecoConferido && depois?.enderecoConferido
-            ? `Endereço ${depois.endereco} confirmado. Agora bipe o produto.`
+          data.leitura?.tipo === 'endereco'
+            ? `Endereço ${depois?.endereco ?? ''} confirmado. Agora bipe o produto.`
             : depois?.completo
-              ? `${depois.produtoNome}: completo (${depois.separada} ${depois.unidade}).`
-              : `Produto confirmado: ${depois?.separada ?? 0} de ${depois?.quantidade ?? 0}.`,
+              ? `${soma}${depois.produtoNome}: completo (${formatarQtd(depois.separada)} ${depois.unidade}).`
+              : `${soma}Produto confirmado: ${formatarQtd(depois?.separada ?? 0)} de ${formatarQtd(depois?.quantidade ?? 0)}.`,
       })
     } catch (falha) {
       const resposta = (falha as { response?: { data?: { missao?: MissaoTela } } }).response?.data
@@ -261,6 +339,16 @@ function ConteudoMissao() {
     }
   }
 
+  function concluir() {
+    if (!missao) return
+    const pedidos = missao.pedidos
+    const corpoVolumes =
+      pedidos.length > 1
+        ? Object.fromEntries(pedidos.map((p) => [String(p.id), Number(volumes[String(p.id)] ?? '')]))
+        : Number(volumes[String(pedidos[0]?.id)] ?? '')
+    void acao('concluir', { volumes: corpoVolumes, areaExpedicao: area.trim() || undefined })
+  }
+
   if (!dados && !erro) return <p className="text-sm text-muted-foreground">Carregando…</p>
 
   // Cronômetro: o servidor manda o tempo no instante `agora`; a tela soma o que passou.
@@ -272,6 +360,14 @@ function ConteudoMissao() {
   const itemAtual = missao ? missao.itens.find((i) => i.requisicaoId === (focoId ?? missao.itemAtualId)) ?? null : null
   const tudoSeparado = !!missao && missao.totalItens > 0 && missao.itensCompletos === missao.totalItens
   const passouMeta = tempoSeg != null && missao ? tempoSeg - missao.metaSeg : null
+  const emLote = !!missao && missao.pedidos.length > 1
+  const semConexaoSeg = Math.round((agora - ultimaRespostaEm) / 1000)
+  const areas = dados?.metas.areasExpedicao ?? []
+  const volumesOk = !!missao && missao.pedidos.every((p) => {
+    const v = Number(volumes[String(p.id)] ?? '')
+    return Number.isInteger(v) && v >= 1 && v <= 999
+  })
+  const areaOk = !areas.length || !!area.trim()
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
@@ -280,10 +376,23 @@ function ConteudoMissao() {
           <h1 className="text-lg font-bold">Minha missão</h1>
           <p className="text-sm text-muted-foreground">Separação de pedidos no coletor.</p>
         </div>
-        <Button asChild variant="outline" size="sm">
-          <Link href="/separacao">Lista de ordens</Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {dados?.conferenciasPendentes ? (
+            <Button asChild size="sm">
+              <Link href="/separacao/conferencia">Conferir separações ({dados.conferenciasPendentes})</Link>
+            </Button>
+          ) : null}
+          <Button asChild variant="outline" size="sm">
+            <Link href="/separacao">Lista de ordens</Link>
+          </Button>
+        </div>
       </div>
+
+      {semConexaoSeg * 1000 >= AVISO_SEM_CONEXAO_MS ? (
+        <p className="rounded-lg border-2 border-destructive bg-destructive/10 p-3 text-base font-semibold" role="alert">
+          Sem conexão com o servidor há {semConexaoSeg} s. As leituras não estão sendo gravadas: volte para perto do Wi-Fi.
+        </p>
+      ) : null}
 
       {erro ? (
         <p className="text-sm text-destructive" role="alert">
@@ -298,6 +407,12 @@ function ConteudoMissao() {
         </p>
       ) : null}
 
+      {dados?.operador && telaAcesa === false ? (
+        <p className="text-sm text-muted-foreground" role="status">
+          Este aparelho não deixou manter a tela acesa. Ajuste o tempo de bloqueio da tela para não perder convocações.
+        </p>
+      ) : null}
+
       {/* Disponibilidade */}
       {dados?.operador && (!missao || missao.status === 'convocada') ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-border bg-card p-3" aria-live="polite">
@@ -305,7 +420,7 @@ function ConteudoMissao() {
             {disponivel ? (
               <>
                 <strong>Você está disponível.</strong>{' '}
-                {missao ? 'Há uma missão para você abaixo.' : `Aguardando missão… ${dados.fila} pedido(s) na fila.`}
+                {missao ? 'Há uma missão para você abaixo.' : `Aguardando missão… ${dados.fila} missão(ões) na fila.`}
                 {!dados.noTurno ? ' Atenção: o ponto mostra você fora do turno; bata o ponto para receber missões.' : ''}
               </>
             ) : (
@@ -343,12 +458,17 @@ function ConteudoMissao() {
         <section className="space-y-3 rounded-lg border-4 border-primary bg-primary/5 p-4" aria-labelledby="titulo-convocacao">
           <h2 id="titulo-convocacao" className="text-xl font-bold">
             Nova missão nº {missao.numero}
+            {emLote ? ` · lote de ${missao.pedidos.length} pedidos` : ''}
           </h2>
           <dl className="grid grid-cols-2 gap-2 text-sm">
-            <div>
-              <dt className="text-muted-foreground">Pedido</dt>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">{emLote ? 'Pedidos (uma caixa para cada)' : 'Pedido'}</dt>
               <dd className="font-medium">
-                nº {missao.pedidoVendaNumero ?? '—'} · {missao.clienteNome ?? '—'}
+                {missao.pedidos.map((p) => (
+                  <span key={String(p.id)} className="block">
+                    {emLote ? `Caixa ${p.letra}: ` : ''}nº {p.numero ?? '—'} · {p.clienteNome ?? '—'}
+                  </span>
+                ))}
               </dd>
             </div>
             <div>
@@ -358,7 +478,7 @@ function ConteudoMissao() {
             <div>
               <dt className="text-muted-foreground">Itens e unidades</dt>
               <dd className="font-medium">
-                {missao.totalItens} item(ns), {missao.unidades} unidade(s)
+                {missao.totalItens} item(ns), {formatarQtd(missao.unidades)} unidade(s)
               </dd>
             </div>
             <div>
@@ -409,9 +529,10 @@ function ConteudoMissao() {
         <section className="space-y-4 rounded-lg border-2 border-border bg-card p-4" aria-labelledby="titulo-execucao">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="titulo-execucao" className="text-lg font-bold">
-              Missão nº {missao.numero} · pedido nº {missao.pedidoVendaNumero ?? '—'}
+              Missão nº {missao.numero} ·{' '}
+              {emLote ? `lote de ${missao.pedidos.length} pedidos` : `pedido nº ${missao.pedidoVendaNumero ?? '—'}`}
             </h2>
-            <p className="text-sm text-muted-foreground">{missao.clienteNome}</p>
+            <p className="text-sm text-muted-foreground">{emLote ? 'Separe cada item na caixa da letra indicada.' : missao.clienteNome}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -425,7 +546,8 @@ function ConteudoMissao() {
               : passouMeta > 0
                 ? `Passou ${formatarDuracao(passouMeta)} da meta.`
                 : `Dentro da meta: faltam ${formatarDuracao(-passouMeta)}.`}{' '}
-            Unidades: {missao.unidadesSeparadas} de {missao.unidades}.
+            Unidades: {formatarQtd(missao.unidadesSeparadas)} de {formatarQtd(missao.unidades)}.
+            {missao.itensEmFalta ? ` Itens em falta: ${missao.itensEmFalta}.` : ''}
           </p>
 
           {missao.status === 'pausada' ? (
@@ -441,14 +563,19 @@ function ConteudoMissao() {
             <div className="space-y-3 rounded-lg border-2 border-primary p-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Item atual</p>
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">
+                    Item atual{emLote ? ` · caixa ${itemAtual.letra} (pedido nº ${itemAtual.pedidoNumero ?? '—'})` : ''}
+                  </p>
                   <p className="text-base font-semibold">{itemAtual.produtoNome}</p>
-                  <p className="text-sm text-muted-foreground">
-                    SKU {itemAtual.produtoSku ?? '—'} · barras {itemAtual.produtoCodigoBarras ?? '—'}
-                  </p>
+                  <p className="text-sm text-muted-foreground">SKU {itemAtual.produtoSku ?? '—'}</p>
                   <p className="mt-1 text-lg font-semibold">
-                    {itemAtual.separada} de {itemAtual.quantidade} {itemAtual.unidade}
+                    {formatarQtd(itemAtual.separada)} de {formatarQtd(itemAtual.quantidade)} {itemAtual.unidade}
                   </p>
+                  {itemAtual.caixas.length ? (
+                    <p className="text-sm">
+                      Caixa fechada: bipe a etiqueta da caixa e soma {itemAtual.caixas.map((c) => formatarQtd(c)).join(' ou ')} de uma vez.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="rounded-lg border-2 border-border px-4 py-2 text-center">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Endereço</p>
@@ -456,12 +583,18 @@ function ConteudoMissao() {
                   <p className="text-xs">{itemAtual.endereco ? (itemAtual.enderecoConferido ? 'conferido ✓' : 'bipe a etiqueta') : 'não exigido'}</p>
                 </div>
               </div>
-              <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(e) => void bipar(e)}>
-                <div className="min-w-0 flex-1 space-y-1">
+              {itemAtual.semSaldoNoEndereco ? (
+                <p className="rounded-md border-2 border-amber-500 bg-amber-500/10 p-2 text-sm" role="status">
+                  O sistema não tinha saldo suficiente em endereço para este item. Procure no local indicado; se não houver, informe a
+                  falta abaixo.
+                </p>
+              ) : null}
+              <form className="grid gap-2 sm:grid-cols-[1fr_8rem_auto] sm:items-end" onSubmit={(e) => void bipar(e)}>
+                <div className="min-w-0 space-y-1">
                   <label htmlFor="codigo-bipado" className="text-sm font-medium">
                     {itemAtual.endereco && !itemAtual.enderecoConferido
                       ? `Bipe a etiqueta do endereço ${itemAtual.endereco}`
-                      : 'Bipe o código de barras do produto (cada leitura soma 1)'}
+                      : 'Bipe o código do produto ou da caixa'}
                   </label>
                   <input
                     ref={campoBip}
@@ -470,18 +603,80 @@ function ConteudoMissao() {
                     autoComplete="off"
                     className={cn(classesCampo, 'min-h-12 text-base')}
                     value={codigo}
-                    onChange={(e) => setCodigo(e.target.value)}
+                    onKeyDown={aoTeclar}
+                    onPaste={() => {
+                      colado.current = true
+                    }}
+                    onChange={(e) => {
+                      if (!e.target.value) {
+                        teclas.current = []
+                        colado.current = false
+                      }
+                      setCodigo(e.target.value)
+                    }}
                     disabled={ocupado !== null}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="quantidade-leitura" className="text-sm font-medium">
+                    Quantidade
+                  </label>
+                  <input
+                    id="quantidade-leitura"
+                    name="quantidade-leitura"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="1"
+                    className={cn(classesCampo, 'min-h-12 text-base')}
+                    value={qtdLeitura}
+                    onChange={(e) => setQtdLeitura(e.target.value)}
+                    disabled={ocupado !== null || (!!itemAtual.endereco && !itemAtual.enderecoConferido)}
                   />
                 </div>
                 <Button type="submit" className="min-h-12" disabled={ocupado !== null || !codigo.trim()}>
                   Confirmar leitura
                 </Button>
               </form>
+              <p className="text-xs text-muted-foreground">
+                Quantidade vazia: cada leitura da unidade soma 1. Para muitas unidades ou fração (ex.: 2,5 m), digite a quantidade e
+                bipe uma vez.
+              </p>
+              {missao.status === 'em_execucao' ? (
+                <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-end">
+                  <div className="flex-1 space-y-1">
+                    <label htmlFor="motivo-falta" className="text-sm font-medium">
+                      Não achou o produto? Motivo da falta
+                    </label>
+                    <select
+                      id="motivo-falta"
+                      name="motivo-falta"
+                      className={classesCampo}
+                      value={motivoFalta}
+                      onChange={(e) => setMotivoFalta(e.target.value)}
+                    >
+                      <option value="">Escolha…</option>
+                      {MOTIVOS_FALTA.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={ocupado !== null || !motivoFalta}
+                    onClick={() => void acao('falta', { requisicaoId: itemAtual.requisicaoId, motivo: motivoFalta })}
+                  >
+                    Informar falta deste item
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : tudoSeparado ? (
             <p className="rounded-lg border-2 border-emerald-600 bg-emerald-600/10 p-3 font-semibold" role="status">
-              Todos os itens foram separados. Leve ao ponto de entrega e conclua a missão.
+              Todos os itens foram separados{missao.itensEmFalta ? ' (os em falta ficam com o supervisor)' : ''}. Leve à área de
+              expedição, informe os volumes e conclua a missão.
             </p>
           ) : null}
 
@@ -495,15 +690,16 @@ function ConteudoMissao() {
                     key={item.requisicaoId}
                     className={cn(
                       'flex flex-wrap items-center justify-between gap-2 rounded-md border-2 px-3 py-2 text-sm',
-                      item.completo ? 'border-emerald-600' : atual ? 'border-primary bg-primary/5' : 'border-border'
+                      item.emFalta ? 'border-destructive' : item.completo ? 'border-emerald-600' : atual ? 'border-primary bg-primary/5' : 'border-border'
                     )}
                   >
                     <span>
                       <span className="font-mono font-semibold">
                         {i + 1}. {item.endereco ?? 'sem endereço'}
                       </span>{' '}
-                      · {item.produtoNome} · {item.separada}/{item.quantidade} {item.unidade} ·{' '}
-                      <strong>{item.completo ? 'Separado ✓' : atual ? 'Atual' : 'Pendente'}</strong>
+                      {emLote ? `· caixa ${item.letra} ` : ''}· {item.produtoNome} · {formatarQtd(item.separada)}/{formatarQtd(item.quantidade)}{' '}
+                      {item.unidade} ·{' '}
+                      <strong>{item.emFalta ? 'Em falta (supervisor)' : item.completo ? 'Separado ✓' : atual ? 'Atual' : 'Pendente'}</strong>
                     </span>
                     {!item.completo && !atual && missao.status === 'em_execucao' ? (
                       <Button type="button" size="sm" variant="outline" onClick={() => setFocoId(item.requisicaoId)}>
@@ -515,6 +711,47 @@ function ConteudoMissao() {
               })}
             </ol>
           </div>
+
+          {missao.status === 'em_execucao' && tudoSeparado ? (
+            <div className="space-y-3 border-t border-border pt-3">
+              <h3 className="font-semibold">Fechar a missão</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {missao.pedidos.map((p) => {
+                  const idCampo = `volumes-${p.letra}`
+                  return (
+                    <div key={String(p.id)} className="space-y-1">
+                      <label htmlFor={idCampo} className="text-sm font-medium">
+                        {emLote ? `Volumes da caixa ${p.letra} (pedido nº ${p.numero ?? '—'})` : 'Quantos volumes ficaram?'}
+                      </label>
+                      <input
+                        id={idCampo}
+                        name={idCampo}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        className={cn(classesCampo, 'min-h-12 text-base')}
+                        value={volumes[String(p.id)] ?? ''}
+                        onChange={(e) => setVolumes((v) => ({ ...v, [String(p.id)]: e.target.value.replace(/\D/g, '') }))}
+                      />
+                    </div>
+                  )
+                })}
+                <div className="space-y-1">
+                  <label htmlFor="area-expedicao" className="text-sm font-medium">
+                    {areas.length ? 'Bipe a área de expedição onde deixou' : 'Área de expedição (opcional)'}
+                  </label>
+                  <input
+                    id="area-expedicao"
+                    name="area-expedicao"
+                    autoComplete="off"
+                    className={cn(classesCampo, 'min-h-12 text-base')}
+                    value={area}
+                    onChange={(e) => setArea(e.target.value)}
+                  />
+                  {areas.length ? <p className="text-xs text-muted-foreground">Áreas: {areas.join(', ')}.</p> : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {missao.status === 'em_execucao' ? (
             <div className="flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-end sm:justify-between">
@@ -547,13 +784,19 @@ function ConteudoMissao() {
                   Pausar missão
                 </Button>
               </div>
-              <Button type="button" size="lg" disabled={ocupado !== null || !tudoSeparado} onClick={() => void acao('concluir')}>
+              <Button type="button" size="lg" disabled={ocupado !== null || !tudoSeparado || !volumesOk || !areaOk} onClick={concluir}>
                 Concluir missão
               </Button>
             </div>
           ) : null}
           {missao.status === 'em_execucao' && !tudoSeparado ? (
-            <p className="text-sm text-muted-foreground">Concluir missão libera quando todos os itens estiverem separados.</p>
+            <p className="text-sm text-muted-foreground">Concluir missão libera quando todos os itens estiverem separados ou em falta.</p>
+          ) : missao.status === 'em_execucao' && (!volumesOk || !areaOk) ? (
+            <p className="text-sm text-muted-foreground">
+              Para concluir, informe {!volumesOk ? 'os volumes (de 1 a 999)' : ''}
+              {!volumesOk && !areaOk ? ' e ' : ''}
+              {!areaOk ? 'a área de expedição' : ''}.
+            </p>
           ) : null}
         </section>
       ) : null}
@@ -565,8 +808,13 @@ function ConteudoMissao() {
           <p className="text-sm">
             Tempo: {formatarDuracao(concluida.tempoLiquidoSeg)} (meta {formatarDuracao(concluida.metaSeg)}) —{' '}
             {concluida.tempoLiquidoSeg != null && concluida.tempoLiquidoSeg <= concluida.metaSeg ? 'dentro da meta' : 'acima da meta'}.
-            {' '}Itens: {concluida.totalItens}, unidades: {concluida.unidades}, leituras erradas: {concluida.erros}.
+            {' '}Itens: {concluida.totalItens}, unidades: {formatarQtd(concluida.unidades)}, leituras erradas: {concluida.erros}
+            {concluida.volumes != null ? `, volumes: ${concluida.volumes}` : ''}
+            {concluida.areaExpedicao ? `, área ${concluida.areaExpedicao}` : ''}.
           </p>
+          {concluida.conferencia ? (
+            <p className="text-sm">A separação vai para a conferência por outra pessoa antes de liberar o pedido.</p>
+          ) : null}
           <p className="text-sm">
             {disponivel ? 'A próxima missão aparece aqui sozinha.' : 'Fique disponível para receber a próxima missão.'}
           </p>

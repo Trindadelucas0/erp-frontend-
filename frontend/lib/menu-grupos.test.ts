@@ -22,6 +22,7 @@ describe('GRUPOS_DO_MENU', () => {
       'contagens',
       'estoque',
       'enderecos-wms',
+      'saldos-endereco',
       'requisicoes',
       'guardar-mercadorias',
       'separacao',

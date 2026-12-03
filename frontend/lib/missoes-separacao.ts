@@ -39,12 +39,82 @@ export type MetasSeparacao = {
   tempoPorUnidadeSeg: number
   /** Prazo para o operador aceitar a convocação, em segundos. */
   prazoAceiteSeg: number
+  /** A cada tantos minutos na fila a missão sobe um nível de prioridade (0 = não sobe). */
+  envelhecimentoMin: number
+  /** Missão na fila há mais que isto vira alerta no painel, em minutos. */
+  esperaMaxMin: number
+  /** Coletor sem sinal há mais que isto, com missão aberta, vira alerta, em minutos. */
+  semSinalMin: number
+  /** Separação em lote: até quantos pedidos pequenos vão juntos numa missão (1 = desligado). */
+  loteMaxPedidos: number
+  /** Pedido "pequeno" para o lote: até quantos itens (linhas). */
+  loteMaxItens: number
+  /** Conferência por outra pessoa antes de liberar o pedido. */
+  exigirConferencia: boolean
+  /** Áreas de expedição (etiquetas) onde o operador deixa a separação; vazio = texto livre. */
+  areasExpedicao: string[]
 }
 
-export const METAS_PADRAO: MetasSeparacao = { tempoBaseSeg: 60, tempoPorItemSeg: 45, tempoPorUnidadeSeg: 3, prazoAceiteSeg: 90 }
+export const METAS_PADRAO: MetasSeparacao = {
+  tempoBaseSeg: 60,
+  tempoPorItemSeg: 45,
+  tempoPorUnidadeSeg: 3,
+  prazoAceiteSeg: 90,
+  envelhecimentoMin: 15,
+  esperaMaxMin: 10,
+  semSinalMin: 3,
+  loteMaxPedidos: 1,
+  loteMaxItens: 3,
+  exigirConferencia: false,
+  areasExpedicao: [],
+}
+
+/** Campos numéricos das metas: rótulo, mínimo, máximo e unidade (para validar e montar o formulário). */
+export const CAMPOS_NUMERICOS_METAS: { campo: keyof MetasSeparacao; rotulo: string; min: number; max: number; unidade: string }[] = [
+  { campo: 'tempoBaseSeg', rotulo: 'Tempo base da missão', min: 0, max: 3600, unidade: 's' },
+  { campo: 'tempoPorItemSeg', rotulo: 'Tempo por item/linha', min: 1, max: 3600, unidade: 's' },
+  { campo: 'tempoPorUnidadeSeg', rotulo: 'Tempo por unidade', min: 0, max: 600, unidade: 's' },
+  { campo: 'prazoAceiteSeg', rotulo: 'Prazo para aceitar a convocação', min: 15, max: 1800, unidade: 's' },
+  { campo: 'envelhecimentoMin', rotulo: 'Subir prioridade a cada (0 = não sobe)', min: 0, max: 240, unidade: 'min' },
+  { campo: 'esperaMaxMin', rotulo: 'Alerta de missão parada na fila', min: 1, max: 240, unidade: 'min' },
+  { campo: 'semSinalMin', rotulo: 'Alerta de coletor sem sinal', min: 1, max: 60, unidade: 'min' },
+  { campo: 'loteMaxPedidos', rotulo: 'Pedidos por missão em lote (1 = desligado)', min: 1, max: 6, unidade: 'pedidos' },
+  { campo: 'loteMaxItens', rotulo: 'Itens de um pedido pequeno (lote)', min: 1, max: 20, unidade: 'itens' },
+]
 
 export const MOTIVOS_PAUSA = ['Banheiro', 'Refeição', 'Problema no coletor', 'Chamado pelo supervisor', 'Produto avariado', 'Outro'] as const
 export const MOTIVOS_RECUSA = ['Em outra tarefa', 'Saindo do turno', 'Problema no coletor', 'Não tenho acesso à área', 'Outro'] as const
+export const MOTIVOS_FALTA = ['Não encontrei no endereço', 'Quantidade menor que a pedida', 'Produto avariado', 'Endereço bloqueado/inacessível'] as const
+
+/** Letras das caixas/sacolas de cada pedido numa missão em lote. */
+export const LETRAS_LOTE = ['A', 'B', 'C', 'D', 'E', 'F'] as const
+
+/** Leitura feita com leitor (rajada rápida de teclas) ou digitada à mão? */
+export function leituraFoiDigitada(intervalosMs: readonly number[], colado: boolean): boolean {
+  if (colado) return true
+  if (intervalosMs.length < 3) return true
+  const media = intervalosMs.reduce((s, x) => s + x, 0) / intervalosMs.length
+  return media > 40
+}
+
+/** Prioridade efetiva: sobe um nível a cada `envelhecimentoMin` na fila (nunca abaixo de 1). */
+export function prioridadeEfetiva(prioridade: number, desdeIso: string | null | undefined, envelhecimentoMin: number, agora: Date = new Date()): number {
+  const base = Number(prioridade) || 3
+  const desde = desdeIso ? new Date(desdeIso).getTime() : NaN
+  if (!envelhecimentoMin || !Number.isFinite(desde)) return base
+  const minutos = Math.max(0, (agora.getTime() - desde) / 60_000)
+  return Math.max(1, base - Math.floor(minutos / envelhecimentoMin))
+}
+
+/** Quantidade com até 3 casas, sem lixo de ponto flutuante. */
+export function arredQtd(v: number): number {
+  return Math.round(v * 1000) / 1000
+}
+
+export function formatarQtd(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return v.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+}
 
 /** Presença no coletor: quem chamou a fila há menos que isto está disponível. */
 export const PRESENCA_VALIDA_MS = 20_000
@@ -52,18 +122,17 @@ export const PRESENCA_VALIDA_MS = 20_000
 export const BLOQUEIO_APOS_RECUSA_MS = 5 * 60_000
 
 export function validarMetas(m: Partial<MetasSeparacao>): { erro: string } | { metas: MetasSeparacao } {
-  const metas = { ...METAS_PADRAO, ...m }
-  const campos: [keyof MetasSeparacao, string, number, number][] = [
-    ['tempoBaseSeg', 'Tempo base da missão', 0, 3600],
-    ['tempoPorItemSeg', 'Tempo por item', 1, 3600],
-    ['tempoPorUnidadeSeg', 'Tempo por unidade', 0, 600],
-    ['prazoAceiteSeg', 'Prazo para aceitar', 15, 1800],
-  ]
-  for (const [campo, rotulo, min, max] of campos) {
+  const metas: MetasSeparacao = { ...METAS_PADRAO, ...m }
+  for (const { campo, rotulo, min, max, unidade } of CAMPOS_NUMERICOS_METAS) {
     const v = Number(metas[campo])
-    if (!Number.isFinite(v) || v < min || v > max) return { erro: `${rotulo}: informe de ${min} a ${max} segundos.` }
-    metas[campo] = Math.round(v)
+    if (!Number.isFinite(v) || v < min || v > max) return { erro: `${rotulo}: informe de ${min} a ${max} ${unidade}.` }
+    ;(metas as Record<string, unknown>)[campo] = Math.round(v)
   }
+  metas.exigirConferencia = metas.exigirConferencia === true
+  const areas = Array.isArray(metas.areasExpedicao)
+    ? metas.areasExpedicao
+    : String(metas.areasExpedicao ?? '').split(/[,;\n]/)
+  metas.areasExpedicao = [...new Set(areas.map((a) => String(a).trim().toUpperCase()).filter(Boolean))].slice(0, 50)
   return { metas }
 }
 
@@ -95,14 +164,16 @@ export function segundosPausados(pausas: readonly PausaMissao[] | null | undefin
 
 /** Tempo líquido da missão (aceite → conclusão, sem as pausas), em segundos. */
 export function tempoLiquidoSeg(
-  m: { aceitaEm?: string | null; concluidaEm?: string | null; pausas?: readonly PausaMissao[] | null },
+  m: { aceitaEm?: string | null; concluidaEm?: string | null; pausas?: readonly PausaMissao[] | null; tempoAnteriorSeg?: number | null },
   agora: Date = new Date()
 ): number | null {
+  // Missão trocada de mãos: soma o tempo de quem estava com ela antes.
+  const anterior = Math.max(0, Number(m.tempoAnteriorSeg) || 0)
   const ini = ms(m.aceitaEm)
-  if (!Number.isFinite(ini)) return null
+  if (!Number.isFinite(ini)) return anterior > 0 ? anterior : null
   const fim = m.concluidaEm ? ms(m.concluidaEm) : agora.getTime()
   if (!Number.isFinite(fim) || fim < ini) return null
-  return Math.max(0, Math.round((fim - ini) / 1000) - segundosPausados(m.pausas, m.concluidaEm ? new Date(m.concluidaEm) : agora))
+  return anterior + Math.max(0, Math.round((fim - ini) / 1000) - segundosPausados(m.pausas, m.concluidaEm ? new Date(m.concluidaEm) : agora))
 }
 
 /** "1 h 05 min", "12 min 05 s", "40 s". */
@@ -117,6 +188,50 @@ export function formatarDuracao(seg: number | null | undefined): string {
   return `${r} s`
 }
 
+/** Pedido dentro da missão (em lote há vários; cada um vai numa caixa com uma letra). */
+export type PedidoDaMissao = { id: string | null; numero: number | string | null; clienteNome: string | null; letra: string }
+
+/** Item que o operador não achou (falta na separação), aguardando decisão do supervisor. */
+export type FaltaMissao = {
+  requisicaoId: string
+  produtoNome: string
+  endereco: string | null
+  pedida: number
+  separada: number
+  motivo: string
+  em: string
+  pessoaNome: string
+  /** Requisição de inventário criada para contar o endereço. */
+  inventarioRequisicaoId: string | null
+  resolucao: null | { tipo: 'separar_de_novo' | 'liberar_com_separado'; por: string; em: string; observacao: string | null }
+}
+
+/** Troca de operador feita pelo supervisor (devolver à fila ou passar para outra pessoa). */
+export type ReatribuicaoMissao = { de: string | null; para: string | null; motivo: string; por: string; em: string }
+
+export type StatusConferencia = 'pendente' | 'em_andamento' | 'aprovada' | 'divergente' | 'liberada_com_divergencia'
+
+/** Conferência às cegas por outra pessoa, depois da separação. */
+export type ConferenciaMissao = {
+  status: StatusConferencia
+  conferenteId: string | null
+  conferenteNome: string | null
+  iniciadaEm: string | null
+  finalizadaEm: string | null
+  /** Contado por produto (às cegas: a tela do conferente não mostra o esperado). */
+  contado: Record<string, number>
+  divergencias: { produtoId: string; produtoNome: string; separado: number; conferido: number }[]
+  liberacao: null | { por: string; motivo: string; em: string }
+}
+
+export const ROTULO_STATUS_CONFERENCIA: Record<StatusConferencia, string> = {
+  pendente: 'Aguardando conferência',
+  em_andamento: 'Em conferência',
+  aprovada: 'Conferida',
+  divergente: 'Divergente — recontar ou liberar',
+  liberada_com_divergencia: 'Liberada com divergência',
+}
+
 /** Missão como fica gravada (coleção missoesSeparacao). */
 export type MissaoRegistro = {
   id: string
@@ -127,7 +242,22 @@ export type MissaoRegistro = {
   clienteNome: string | null
   modalidade: string | null
   prioridade: number
+  /** Pedidos da missão (lote). Sem o campo, é só o pedido de pedidoVendaId. */
+  pedidos?: PedidoDaMissao[]
   requisicaoIds: string[]
+  /** Leituras de produto certas (a de endereço não entra na precisão). */
+  leiturasProduto?: number
+  /** Leituras digitadas à mão (sem leitor). */
+  leiturasDigitadas?: number
+  faltas?: FaltaMissao[]
+  reatribuicoes?: ReatribuicaoMissao[]
+  /** Tempo de operadores anteriores (antes de o supervisor trocar), em segundos. */
+  tempoAnteriorSeg?: number
+  /** Desde quando está na fila (a prioridade sobe com a espera). */
+  naFilaDesde?: string
+  volumes?: number | null
+  areaExpedicao?: string | null
+  conferencia?: ConferenciaMissao | null
   responsavelId: string | null
   responsavelNome: string | null
   convocadaEm: string | null
@@ -160,9 +290,16 @@ export type IndicadoresSeparacao = {
   unidadesPorHora: number | null
   /** % das missões concluídas dentro da meta. */
   noPrazoPct: number | null
-  /** % de leituras certas (erros de endereço/produto derrubam). */
+  /** % de leituras de produto certas (erro de produto ou de quantidade derruba). */
   precisaoPct: number | null
   erros: number
+  /** Endereço errado bipado (fica à parte da precisão de produto). */
+  errosEndereco: number
+  /** % das leituras de produto feitas digitando, sem leitor. */
+  digitadasPct: number | null
+  faltas: number
+  /** Conferências com divergência nas missões desta pessoa. */
+  divergenciasConferencia: number
   recusas: number
   expiradas: number
   /** Tempo médio entre a convocação e o aceite. */
@@ -199,7 +336,11 @@ export function calcularIndicadores(
   let comMeta = 0
   let noPrazo = 0
   let erros = 0
+  let errosEndereco = 0
   let certas = 0
+  let digitadas = 0
+  let faltas = 0
+  let divergencias = 0
   const aceites: number[] = []
   for (const m of concluidas) {
     itens += Number(m.itens) || 0
@@ -210,8 +351,19 @@ export function calcularIndicadores(
       comMeta++
       if (m.noPrazo) noPrazo++
     }
-    erros += (m.erros ?? []).length
-    certas += Number(m.leiturasCertas) || 0
+    const lista = m.erros ?? []
+    if (m.leiturasProduto != null) {
+      // Missões novas: a precisão é só das leituras de produto.
+      errosEndereco += lista.filter((e) => e.tipo === 'endereco').length
+      erros += lista.filter((e) => e.tipo !== 'endereco').length
+      certas += Number(m.leiturasProduto) || 0
+    } else {
+      erros += lista.length
+      certas += Number(m.leiturasCertas) || 0
+    }
+    digitadas += Number(m.leiturasDigitadas) || 0
+    faltas += (m.faltas ?? []).length
+    if (m.conferencia && ['divergente', 'liberada_com_divergencia'].includes(m.conferencia.status)) divergencias++
     const a = ms(m.aceitaEm) - ms(m.convocadaEm)
     if (Number.isFinite(a) && a >= 0) aceites.push(a / 1000)
   }
@@ -237,6 +389,10 @@ export function calcularIndicadores(
     noPrazoPct: comMeta ? arred1((noPrazo / comMeta) * 100) : null,
     precisaoPct: leituras ? arred1((certas / leituras) * 100) : null,
     erros,
+    errosEndereco,
+    digitadasPct: certas ? arred1((Math.min(digitadas, certas) / certas) * 100) : null,
+    faltas,
+    divergenciasConferencia: divergencias,
     recusas,
     expiradas,
     tempoMedioAceiteSeg: aceites.length ? Math.round(aceites.reduce((s, x) => s + x, 0) / aceites.length) : null,

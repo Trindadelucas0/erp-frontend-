@@ -57,6 +57,7 @@ import {
 import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
 import { tratarMissoesSeparacao } from '@/lib/servidor/missoes-separacao'
+import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
@@ -1649,6 +1650,18 @@ async function rotear(
       return json(resposta.corpo, resposta.status ?? 200)
     } catch (falha) {
       if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Saldo por endereço (WMS): consulta, ajuste/inventário e histórico.
+  if (segmentos[0] === 'estoque-enderecos') {
+    const params = req.nextUrl.searchParams
+    try {
+      const resposta = await alterarBanco((banco) => tratarEstoqueEnderecos(banco, req.method, segmentos, params, corpo, usuario))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroEndereco) return erro(falha.message, falha.status)
       throw falha
     }
   }

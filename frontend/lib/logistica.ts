@@ -79,14 +79,41 @@ export function confereEndereco(bipado: string, endereco: string | null | undefi
   return a === b || a.replace(/[^A-Z0-9]/g, '') === b.replace(/[^A-Z0-9]/g, '')
 }
 
-/** O código bipado é deste produto (código de barras, barras de embalagem ou SKU)? */
-export function confereProduto(bipado: string, produto: Record<string, unknown> | null | undefined): boolean {
-  if (!produto) return false
+/**
+ * Lê um código de produto: código de barras ou SKU valem 1 unidade; o código de uma
+ * embalagem fechada (caixa master) vale a quantidade da caixa. Devolve null se não é do produto.
+ */
+export function lerCodigoProduto(
+  bipado: string,
+  produto: Record<string, unknown> | null | undefined
+): { fator: number; embalagem: boolean } | null {
+  if (!produto) return null
   const valor = normalizarCodigo(bipado)
-  if (!valor) return false
-  const embalagens = Array.isArray(produto.codigosBarrasEmbalagem) ? produto.codigosBarrasEmbalagem : []
-  const codigos = [produto.codigoBarras, produto.sku, ...embalagens.map((e) => (typeof e === 'object' && e ? (e as { codigo?: unknown }).codigo : e))]
-  return codigos.some((c) => c != null && normalizarCodigo(c) === valor)
+  if (!valor) return null
+  if ([produto.codigoBarras, produto.sku].some((c) => c != null && String(c).trim() && normalizarCodigo(c) === valor)) {
+    return { fator: 1, embalagem: false }
+  }
+  // Cadastro de produto: embalagensMaster [{ codigoBarras, quantidade }].
+  for (const e of Array.isArray(produto.embalagensMaster) ? produto.embalagensMaster : []) {
+    const emb = (e ?? {}) as { codigoBarras?: unknown; quantidade?: unknown }
+    if (emb.codigoBarras != null && String(emb.codigoBarras).trim() && normalizarCodigo(emb.codigoBarras) === valor) {
+      const fator = Number(emb.quantidade)
+      return { fator: Number.isFinite(fator) && fator > 0 ? fator : 1, embalagem: true }
+    }
+  }
+  // Formato antigo: codigosBarrasEmbalagem ['789…'] ou [{ codigo, quantidade }].
+  for (const e of Array.isArray(produto.codigosBarrasEmbalagem) ? produto.codigosBarrasEmbalagem : []) {
+    const codigo = typeof e === 'object' && e ? (e as { codigo?: unknown }).codigo : e
+    if (codigo == null || normalizarCodigo(codigo) !== valor) continue
+    const fator = typeof e === 'object' && e ? Number((e as { quantidade?: unknown }).quantidade) : NaN
+    return { fator: Number.isFinite(fator) && fator > 0 ? fator : 1, embalagem: true }
+  }
+  return null
+}
+
+/** O código bipado é deste produto (código de barras, embalagem fechada ou SKU)? */
+export function confereProduto(bipado: string, produto: Record<string, unknown> | null | undefined): boolean {
+  return lerCodigoProduto(bipado, produto) != null
 }
 
 /** Data local de hoje no formato AAAA-MM-DD. */
@@ -107,9 +134,13 @@ export function entregaLiberadaParaSeparar(agendamento: { data?: string | null }
   return !!agendamento?.data && agendamento.data <= hoje
 }
 
-/** Prioridade da separação: no ato e retirada (cliente esperando) são altas; entrega conforme horário. */
+/**
+ * Prioridade da separação (1 = crítica). No ato e retirada/encomenda pedida no totem têm o
+ * cliente esperando na loja: 1. Entrega de manhã: 2. Entrega à tarde ou sem horário: 3.
+ * Na fila, a prioridade ainda sobe com o tempo de espera (ver prioridadeEfetiva).
+ */
 export function prioridadeDaSeparacao(modalidade: ModalidadeEntrega, hora?: string | null): number {
-  if (modalidade === 'no_ato' || modalidade === 'a_retirar' || modalidade === 'encomenda') return 2
+  if (modalidade === 'no_ato' || modalidade === 'a_retirar' || modalidade === 'encomenda') return 1
   if (hora && hora < '12:00') return 2
   return 3
 }

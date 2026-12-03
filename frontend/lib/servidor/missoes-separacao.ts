@@ -1,46 +1,79 @@
 /**
  * Missões de separação na API local (convocação ativa). Ver lib/missoes-separacao.ts.
  *
- * Rotas:
+ * Rotas do operador (tela Minha missão):
  *   GET  /missoes-separacao/minha?disponivel=1        → minha missão, fila, meu dia (marca presença)
  *   POST /missoes-separacao/disponibilidade           → { disponivel }
- *   POST /missoes-separacao/:id/{aceitar|recusar|pausar|retomar|bipar|concluir}
- *   GET  /missoes-separacao/indicadores?de=&ate=      → por operador, equipe e missões ativas
- *   GET  /missoes-separacao/metas | PUT (supervisor)  → metas de tempo e prazo de aceite
+ *   POST /missoes-separacao/:id/{aceitar|recusar|pausar|retomar|bipar|falta|concluir}
+ * Conferência (outra pessoa, às cegas):
+ *   GET  /missoes-separacao/conferencias              → separações aguardando conferência
+ *   GET  /missoes-separacao/:id/conferencia           → itens a conferir (sem o esperado)
+ *   POST /missoes-separacao/:id/{conferencia-iniciar|conferencia-bipar|conferencia-finalizar|conferencia-recontar}
+ * Supervisor (tela Indicadores da separação):
+ *   POST /missoes-separacao/:id/{devolver|passar|resolver-falta|liberar-conferencia}
+ *   GET  /missoes-separacao/indicadores?de=&ate=      → por operador, equipe, missões abertas, faltas, alertas
+ *   GET  /missoes-separacao/metas | PUT (supervisor)  → metas de tempo, prioridade, lote e conferência
  */
 import {
   BLOQUEIO_APOS_RECUSA_MS,
+  LETRAS_LOTE,
   METAS_PADRAO,
   MISSAO_ATIVA,
   MISSAO_COM_OPERADOR,
   PRESENCA_VALIDA_MS,
+  arredQtd,
   calcularIndicadores,
   compararEnderecos,
   metaDaMissaoSeg,
+  prioridadeEfetiva,
   tempoLiquidoSeg,
   validarMetas,
+  type ConferenciaMissao,
   type MetasSeparacao,
   type MissaoRegistro,
+  type PedidoDaMissao,
   type StatusMissao,
 } from '@/lib/missoes-separacao'
-import { hojeLocal } from '@/lib/logistica'
+import { hojeLocal, lerCodigoProduto, normalizarCodigo } from '@/lib/logistica'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { ErroLogistica, aoConcluirSeparacao, biparRequisicao, eventoRequisicao, situacaoDosColaboradores } from '@/lib/servidor/logistica'
+import {
+  ErroLogistica,
+  aoConcluirSeparacao,
+  biparRequisicao,
+  criarOrdensDoItem,
+  eventoRequisicao,
+  situacaoDosColaboradores,
+} from '@/lib/servidor/logistica'
+import { bloquearAteContagem, criarInventarioEndereco, enderecoControlado } from '@/lib/servidor/estoque-enderecos'
+import { itensQueSaem } from '@/lib/servidor/estoque'
 
 type Resposta = { corpo: unknown; status?: number }
 
 const REQ_ATIVAS = ['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada']
+const CONFERENCIA_ABERTA = ['pendente', 'em_andamento', 'divergente']
 
 // ─── Presença no coletor (memória do servidor) ───────────────────────────────
 
 const presenca: Map<string, number> = ((globalThis as { __presencaSeparacao?: Map<string, number> }).__presencaSeparacao ??= new Map())
+/** Último contato do coletor de cada pessoa (mesmo depois de sair da presença). */
+const sinais: Map<string, number> = ((globalThis as { __sinaisSeparacao?: Map<string, number> }).__sinaisSeparacao ??= new Map())
 
 export function marcarPresenca(pessoaId: string, agora = Date.now()) {
   presenca.set(pessoaId, agora)
+  sinais.set(pessoaId, agora)
 }
 
 export function tirarPresenca(pessoaId: string) {
   presenca.delete(pessoaId)
+}
+
+/** O coletor falou com o servidor (qualquer consulta da tela Minha missão). */
+export function marcarSinal(pessoaId: string, agora = Date.now()) {
+  sinais.set(pessoaId, agora)
+}
+
+export function ultimoSinal(pessoaId: string): number | null {
+  return sinais.get(pessoaId) ?? null
 }
 
 export function estaPresente(pessoaId: string, agora = Date.now()): boolean {
@@ -66,6 +99,12 @@ function requisicoesDa(banco: Banco, m: MissaoRegistro): Registro[] {
   return m.requisicaoIds.map((id) => todas.find((r) => r.id === id)).filter((r): r is Registro => !!r)
 }
 
+/** Pedidos da missão (lote ou um só). */
+export function pedidosDa(m: MissaoRegistro): PedidoDaMissao[] {
+  if (m.pedidos?.length) return m.pedidos
+  return [{ id: m.pedidoVendaId, numero: m.pedidoVendaNumero, clienteNome: m.clienteNome, letra: 'A' }]
+}
+
 /** Itens que ainda contam (não cancelados), na ordem do caminho. */
 function itensDa(banco: Banco, m: MissaoRegistro): Registro[] {
   return requisicoesDa(banco, m)
@@ -73,10 +112,67 @@ function itensDa(banco: Banco, m: MissaoRegistro): Registro[] {
     .sort((a, b) => compararEnderecos(a.origemCodigo as string, b.origemCodigo as string) || (Number(a.numero) || 0) - (Number(b.numero) || 0))
 }
 
-const itemCompleto = (r: Registro) => (Number(r.qtdExecutada) || 0) >= (Number(r.quantidade) || 0) && (!r.origemCodigo || !!r.conferidoOrigemEm)
+/** Item resolvido para a missão: tudo bipado, ou marcado em falta, ou já concluído. */
+const itemCompleto = (r: Registro) =>
+  r.status === 'falta' ||
+  r.status === 'concluida' ||
+  ((Number(r.qtdExecutada) || 0) >= (Number(r.quantidade) || 0) - 1e-9 && (!r.origemCodigo || !!r.conferidoOrigemEm))
 
 export function missaoDaRequisicao(banco: Banco, r: Registro): MissaoRegistro | undefined {
   return r.missaoId ? missoes(banco).find((m) => m.id === r.missaoId) : undefined
+}
+
+/**
+ * A separação do pedido terminou na missão, mas ainda não pode liberar o pedido (conferência
+ * pendente ou divergente)? Devolve o aviso em texto ou ''.
+ */
+export function separacaoTravadaNaMissao(banco: Banco, pedidoId: string): string {
+  for (const m of missoes(banco)) {
+    if (m.status !== 'concluida' || !m.conferencia || !CONFERENCIA_ABERTA.includes(m.conferencia.status)) continue
+    if (!pedidosDa(m).some((p) => p.id === pedidoId)) continue
+    return m.conferencia.status === 'divergente'
+      ? `A conferência da missão nº ${m.numero} encontrou divergência: recontar ou o supervisor liberar.`
+      : `O pedido aguarda a conferência da missão nº ${m.numero}.`
+  }
+  return ''
+}
+
+function novaMissao(banco: Banco, reqs: Registro[], agora: Date): MissaoRegistro {
+  const lista = missoes(banco)
+  const primeira = reqs[0]
+  // Ordem antiga já em andamento com alguém: a missão nasce com essa pessoa.
+  const andando = reqs.find((r) => ['em_execucao', 'pausada'].includes(String(r.status)) && r.responsavelId)
+  return {
+    id: novoId(),
+    numero: proximoNumero(banco, 'missoesSeparacao', lista as unknown as Registro[]),
+    status: andando ? (reqs.every((r) => r.status === 'pausada') ? 'pausada' : 'em_execucao') : 'aguardando',
+    pedidoVendaId: (primeira.pedidoVendaId as string) ?? null,
+    pedidoVendaNumero: (primeira.pedidoVendaNumero as number) ?? null,
+    clienteNome: (primeira.clienteNome as string) ?? null,
+    modalidade: (primeira.modalidade as string) ?? null,
+    prioridade: Math.min(...reqs.map((r) => Number(r.prioridade) || 3)),
+    pedidos: [
+      { id: (primeira.pedidoVendaId as string) ?? null, numero: (primeira.pedidoVendaNumero as number) ?? null, clienteNome: (primeira.clienteNome as string) ?? null, letra: 'A' },
+    ],
+    requisicaoIds: reqs.map((r) => String(r.id)),
+    responsavelId: andando ? String(andando.responsavelId) : null,
+    responsavelNome: andando ? String(andando.responsavelNome ?? '') : null,
+    convocadaEm: andando ? String(andando.iniciadoEm ?? andando.createdAt) : null,
+    prazoAceiteEm: null,
+    aceitaEm: andando ? String(andando.iniciadoEm ?? agoraIso(agora)) : null,
+    concluidaEm: null,
+    pausas: [],
+    recusas: [],
+    erros: [],
+    leiturasCertas: 0,
+    leiturasProduto: 0,
+    leiturasDigitadas: 0,
+    faltas: [],
+    reatribuicoes: [],
+    naFilaDesde: agoraIso(agora),
+    createdAt: String(reqs.map((r) => String(r.createdAt ?? '')).sort()[0] || agoraIso(agora)),
+    updatedAt: agoraIso(agora),
+  }
 }
 
 /** Cria a missão de cada pedido com separação ativa que ainda não tem (pedidos novos e antigos). */
@@ -92,32 +188,8 @@ export function garantirMissoes(banco: Banco, agora = new Date()): number {
   }
   const lista = missoes(banco)
   for (const reqs of grupos.values()) {
-    const primeira = reqs[0]
-    // Ordem antiga já em andamento com alguém: a missão nasce com essa pessoa.
-    const andando = reqs.find((r) => ['em_execucao', 'pausada'].includes(String(r.status)) && r.responsavelId)
-    const m: MissaoRegistro = {
-      id: novoId(),
-      numero: proximoNumero(banco, 'missoesSeparacao', lista as unknown as Registro[]),
-      status: andando ? (reqs.every((r) => r.status === 'pausada') ? 'pausada' : 'em_execucao') : 'aguardando',
-      pedidoVendaId: (primeira.pedidoVendaId as string) ?? null,
-      pedidoVendaNumero: (primeira.pedidoVendaNumero as number) ?? null,
-      clienteNome: (primeira.clienteNome as string) ?? null,
-      modalidade: (primeira.modalidade as string) ?? null,
-      prioridade: Math.min(...reqs.map((r) => Number(r.prioridade) || 3)),
-      requisicaoIds: reqs.map((r) => String(r.id)),
-      responsavelId: andando ? String(andando.responsavelId) : null,
-      responsavelNome: andando ? String(andando.responsavelNome ?? '') : null,
-      convocadaEm: andando ? String(andando.iniciadoEm ?? andando.createdAt) : null,
-      prazoAceiteEm: null,
-      aceitaEm: andando ? String(andando.iniciadoEm ?? agoraIso(agora)) : null,
-      concluidaEm: null,
-      pausas: [],
-      recusas: [],
-      erros: [],
-      leiturasCertas: 0,
-      createdAt: String(reqs.map((r) => String(r.createdAt ?? '')).sort()[0] || agoraIso(agora)),
-      updatedAt: agoraIso(agora),
-    }
+    const m = novaMissao(banco, reqs, agora)
+    const andando = !!m.responsavelId
     for (const r of reqs) {
       r.missaoId = m.id
       r.missaoNumero = m.numero
@@ -143,16 +215,22 @@ function sincronizar(banco: Banco, m: MissaoRegistro, agora: Date) {
   }
 }
 
+/** Itens que voltam para a fila com a missão (o já bipado fica guardado). */
+function soltarItens(banco: Banco, m: MissaoRegistro, acao: string, usuario: Registro | null, motivo: string) {
+  for (const r of itensDa(banco, m)) {
+    if (!['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada'].includes(String(r.status))) continue
+    r.responsavelId = null
+    r.responsavelNome = null
+    r.pausadoEm = null
+    eventoRequisicao(r, acao, 'disponivel', usuario, motivo)
+  }
+}
+
 function devolverAFila(banco: Banco, m: MissaoRegistro, motivo: string, automatica: boolean, agora: Date, usuario: Registro | null) {
   if (m.responsavelId) {
     m.recusas.push({ pessoaId: m.responsavelId, pessoaNome: m.responsavelNome ?? '', motivo, em: agoraIso(agora), automatica })
   }
-  for (const r of itensDa(banco, m)) {
-    if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) continue
-    r.responsavelId = null
-    r.responsavelNome = null
-    eventoRequisicao(r, automatica ? 'convocacao_expirada' : 'recusar', 'disponivel', usuario, motivo)
-  }
+  soltarItens(banco, m, automatica ? 'convocacao_expirada' : 'recusar', usuario, motivo)
   m.status = 'aguardando'
   m.responsavelId = null
   m.responsavelNome = null
@@ -170,19 +248,61 @@ function convocar(banco: Banco, m: MissaoRegistro, pessoa: { id: string; nome: s
   m.prazoAceiteEm = new Date(agora.getTime() + metas.prazoAceiteSeg * 1000).toISOString()
   m.updatedAt = m.convocadaEm
   for (const r of itensDa(banco, m)) {
+    if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) continue
     r.responsavelId = pessoa.id
     r.responsavelNome = pessoa.nome
     eventoRequisicao(r, 'convocar', 'atribuida', null, `Missão nº ${m.numero} convocada para ${pessoa.nome} (disponível no coletor).`)
   }
 }
 
+const naFilaDesde = (m: MissaoRegistro) => String(m.naFilaDesde ?? m.createdAt)
+
+/** Missão pequena e sem nada começado: pode entrar num lote. */
+function cabeNoLote(banco: Banco, m: MissaoRegistro, metas: MetasSeparacao): boolean {
+  return (
+    m.status === 'aguardando' &&
+    !m.aceitaEm &&
+    pedidosDa(m).length === 1 &&
+    !(m.faltas ?? []).length &&
+    itensDa(banco, m).length <= metas.loteMaxItens &&
+    itensDa(banco, m).every((r) => !(Number(r.qtdExecutada) > 0) && !r.conferidoOrigemEm)
+  )
+}
+
+/** Junta outras missões pequenas da fila nesta (separação em lote: uma caixa por pedido). */
+function formarLote(banco: Banco, m: MissaoRegistro, fila: MissaoRegistro[], absorvidas: Set<string>, pessoaId: string, metas: MetasSeparacao, agora: Date) {
+  if (metas.loteMaxPedidos <= 1 || !cabeNoLote(banco, m, metas)) return
+  const lista = missoes(banco)
+  m.pedidos = pedidosDa(m).map((p) => ({ ...p }))
+  for (const outra of fila) {
+    if (m.pedidos.length >= Math.min(metas.loteMaxPedidos, LETRAS_LOTE.length)) break
+    if (outra.id === m.id || absorvidas.has(outra.id) || !cabeNoLote(banco, outra, metas)) continue
+    if (outra.recusas.some((r) => r.pessoaId === pessoaId && agora.getTime() - new Date(r.em).getTime() < BLOQUEIO_APOS_RECUSA_MS)) continue
+    const letra = LETRAS_LOTE[m.pedidos.length]
+    const [p] = pedidosDa(outra)
+    m.pedidos.push({ ...p, letra })
+    for (const r of requisicoesDa(banco, outra)) {
+      r.missaoId = m.id
+      r.missaoNumero = m.numero
+      eventoRequisicao(r, 'lote', String(r.status), null, `Separação em lote: missão nº ${m.numero}, caixa ${letra}.`)
+    }
+    m.requisicaoIds.push(...outra.requisicaoIds)
+    m.prioridade = Math.min(m.prioridade, outra.prioridade)
+    absorvidas.add(outra.id)
+    const i = lista.findIndex((x) => x.id === outra.id)
+    if (i >= 0) lista.splice(i, 1)
+  }
+}
+
 /**
- * Convocação ativa: expira as convocações sem aceite e entrega cada missão da fila (por
- * prioridade e chegada) a quem está disponível no coletor, com a função Separação e livre.
- * Quem está parado há mais tempo recebe primeiro. Devolve quantas foram convocadas.
+ * Convocação ativa: expira as convocações sem aceite e entrega cada missão da fila (pela
+ * prioridade efetiva, que sobe com a espera, e pela chegada) a quem está disponível no
+ * coletor, com a função Separação e livre. Quem está parado há mais tempo recebe primeiro.
+ * Devolve quantas foram convocadas.
  */
 export function distribuirMissoes(banco: Banco, agora = new Date()): number {
   garantirMissoes(banco, agora)
+  const metas = metasDe(banco)
   const lista = missoes(banco)
   for (const m of lista) {
     sincronizar(banco, m, agora)
@@ -190,9 +310,10 @@ export function distribuirMissoes(banco: Banco, agora = new Date()): number {
       devolverAFila(banco, m, 'Não aceitou dentro do prazo.', true, agora, null)
     }
   }
+  const efetiva = (m: MissaoRegistro) => prioridadeEfetiva(m.prioridade, naFilaDesde(m), metas.envelhecimentoMin, agora)
   const fila = lista
     .filter((m) => m.status === 'aguardando')
-    .sort((a, b) => a.prioridade - b.prioridade || String(a.createdAt).localeCompare(String(b.createdAt)))
+    .sort((a, b) => efetiva(a) - efetiva(b) || naFilaDesde(a).localeCompare(naFilaDesde(b)))
   if (!fila.length) return 0
   const ocupados = new Set(lista.filter((m) => MISSAO_COM_OPERADOR.includes(m.status)).map((m) => m.responsavelId))
   const ultimaConclusao = (id: string) =>
@@ -204,53 +325,72 @@ export function distribuirMissoes(banco: Banco, agora = new Date()): number {
   const livres = situacaoDosColaboradores(banco, 'separacao')
     .filter((c) => c.noTurno && estaPresente(c.id, agora.getTime()) && !ocupados.has(c.id))
     .sort((a, b) => ultimaConclusao(a.id).localeCompare(ultimaConclusao(b.id)))
+  const absorvidas = new Set<string>()
   let convocadas = 0
   for (const m of fila) {
+    if (absorvidas.has(m.id)) continue
     const i = livres.findIndex(
       (p) => !m.recusas.some((r) => r.pessoaId === p.id && agora.getTime() - new Date(r.em).getTime() < BLOQUEIO_APOS_RECUSA_MS)
     )
     if (i < 0) continue
     const [pessoa] = livres.splice(i, 1)
+    formarLote(banco, m, fila, absorvidas, pessoa.id, metas, agora)
     convocar(banco, m, pessoa, agora)
     convocadas++
   }
   return convocadas
 }
 
-// ─── Visão da missão para o coletor ──────────────────────────────────────────
+// ─── Visão da missão para o coletor e para o painel ──────────────────────────
 
 export function missaoParaTela(banco: Banco, m: MissaoRegistro, agora = new Date()) {
+  const metas = metasDe(banco)
   const itens = itensDa(banco, m)
   const produtos = colecao(banco, 'produtos')
+  const pedidos = pedidosDa(m)
   const linhas = itens.map((r) => {
     const produto = produtos.find((p) => p.id === r.produtoId)
+    const pedido = pedidos.find((p) => p.id === r.pedidoVendaId) ?? pedidos[0]
+    const caixas = ((produto?.embalagensMaster as { codigoBarras?: unknown; quantidade?: unknown }[] | undefined) ?? [])
+      .filter((e) => e?.codigoBarras && Number(e.quantidade) > 0)
+      .map((e) => Number(e.quantidade))
     return {
       requisicaoId: String(r.id),
       numero: Number(r.numero) || 0,
       produtoNome: String(r.produtoNome ?? produto?.nomeVenda ?? 'Produto'),
+      // Separação às cegas: o código de barras não vai para a tela do coletor.
       produtoSku: (r.produtoSku as string) ?? null,
-      produtoCodigoBarras: (produto?.codigoBarras as string) ?? null,
       unidade: String(produto?.unidade ?? 'UN'),
+      caixas,
       endereco: (r.origemCodigo as string) ?? null,
       enderecoConferido: !!r.conferidoOrigemEm,
+      semSaldoNoEndereco: !!r.semSaldoNoEndereco,
       quantidade: Number(r.quantidade) || 0,
       separada: Number(r.qtdExecutada) || 0,
       completo: itemCompleto(r),
+      emFalta: r.status === 'falta',
+      pedidoNumero: pedido?.numero ?? null,
+      letra: pedido?.letra ?? 'A',
     }
   })
-  const unidades = linhas.reduce((s, l) => s + l.quantidade, 0)
-  const metaSeg = metaDaMissaoSeg(metasDe(banco), linhas.length, unidades)
+  const unidades = arredQtd(linhas.reduce((s, l) => s + l.quantidade, 0))
+  const metaSeg = metaDaMissaoSeg(metas, linhas.length, unidades)
   const pausaAberta = m.pausas.find((p) => !p.fim) ?? null
+  const sinal = m.responsavelId ? ultimoSinal(m.responsavelId) : null
   return {
     id: m.id,
     numero: m.numero,
     status: m.status,
     pedidoVendaNumero: m.pedidoVendaNumero,
     clienteNome: m.clienteNome,
+    pedidos,
     modalidade: m.modalidade,
     prioridade: m.prioridade,
+    prioridadeEfetiva: m.status === 'aguardando' ? prioridadeEfetiva(m.prioridade, naFilaDesde(m), metas.envelhecimentoMin, agora) : m.prioridade,
+    naFilaDesde: m.status === 'aguardando' ? naFilaDesde(m) : null,
     responsavelId: m.responsavelId,
     responsavelNome: m.responsavelNome,
+    semSinalSeg: sinal != null && MISSAO_COM_OPERADOR.includes(m.status) ? Math.max(0, Math.round((agora.getTime() - sinal) / 1000)) : null,
     convocadaEm: m.convocadaEm,
     prazoAceiteEm: m.prazoAceiteEm,
     aceitaEm: m.aceitaEm,
@@ -263,10 +403,16 @@ export function missaoParaTela(banco: Banco, m: MissaoRegistro, agora = new Date
     itemAtualId: linhas.find((l) => !l.completo)?.requisicaoId ?? null,
     totalItens: linhas.length,
     itensCompletos: linhas.filter((l) => l.completo).length,
+    itensEmFalta: linhas.filter((l) => l.emFalta).length,
     unidades,
-    unidadesSeparadas: linhas.reduce((s, l) => s + Math.min(l.separada, l.quantidade), 0),
+    unidadesSeparadas: arredQtd(linhas.reduce((s, l) => s + Math.min(l.separada, l.quantidade), 0)),
     erros: m.erros.length,
     leiturasCertas: m.leiturasCertas,
+    faltas: m.faltas ?? [],
+    reatribuicoes: m.reatribuicoes ?? [],
+    volumes: m.volumes ?? null,
+    areaExpedicao: m.areaExpedicao ?? null,
+    conferencia: m.conferencia ? { status: m.conferencia.status, conferenteNome: m.conferencia.conferenteNome, divergencias: m.conferencia.divergencias } : null,
     agora: agoraIso(agora),
   }
 }
@@ -295,6 +441,68 @@ function texto(v: unknown) {
   return String(v ?? '').trim()
 }
 
+function tipoDoErro(mensagem: string): 'endereco' | 'produto' | 'quantidade' | null {
+  if (mensagem.startsWith('ENDEREÇO INCORRETO')) return 'endereco'
+  if (mensagem.startsWith('PRODUTO INCORRETO')) return 'produto'
+  if (mensagem.startsWith('QUANTIDADE A MAIS')) return 'quantidade'
+  return null
+}
+
+/** Uma requisição de cada pedido da missão (para liberar cada pedido). */
+function umaPorPedido(itens: Registro[]): Registro[] {
+  const vistos = new Set<string>()
+  return itens.filter((r) => {
+    const chave = String(r.pedidoVendaId ?? r.id)
+    if (vistos.has(chave)) return false
+    vistos.add(chave)
+    return true
+  })
+}
+
+function avisarFaltaNoPedido(banco: Banco, pedidoId: unknown) {
+  const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId)
+  if (!pedido) return
+  const faltas = colecao(banco, 'requisicoes').filter((r) => r.tipoOperacao === 'separacao' && r.pedidoVendaId === pedidoId && r.status === 'falta')
+  pedido.avisoLogistica = faltas.length
+    ? `Falta na separação: ${faltas.map((r) => `${r.produtoNome} (${arredQtd((Number(r.quantidade) || 0) - (Number(r.qtdExecutada) || 0))})`).join(', ')}. Aguardando o supervisor.`
+    : null
+  pedido.updatedAt = new Date().toISOString()
+}
+
+/** Volumes por pedido: número (um pedido) ou { pedidoId: número } (lote). */
+function lerVolumes(m: MissaoRegistro, valor: unknown): Record<string, number> {
+  const pedidos = pedidosDa(m)
+  const bruto = typeof valor === 'object' && valor ? (valor as Record<string, unknown>) : { [String(pedidos[0].id)]: valor }
+  const r: Record<string, number> = {}
+  for (const p of pedidos) {
+    const v = Number(bruto[String(p.id)])
+    if (!Number.isInteger(v) || v < 1 || v > 999) {
+      throw new ErroLogistica(pedidos.length > 1 ? `Informe os volumes da caixa ${p.letra} (pedido nº ${p.numero}): de 1 a 999.` : 'Informe quantos volumes ficaram (de 1 a 999).')
+    }
+    r[String(p.id)] = v
+  }
+  return r
+}
+
+function lerArea(metas: MetasSeparacao, valor: unknown): string | null {
+  const area = normalizarCodigo(valor).slice(0, 30)
+  if (metas.areasExpedicao.length) {
+    if (!area) throw new ErroLogistica(`Bipe a etiqueta da área de expedição onde deixou a separação (${metas.areasExpedicao.join(', ')}).`)
+    const certa = metas.areasExpedicao.find((a) => normalizarCodigo(a) === area || normalizarCodigo(a).replace(/[^A-Z0-9]/g, '') === area.replace(/[^A-Z0-9]/g, ''))
+    if (!certa) throw new ErroLogistica(`ÁREA INCORRETA: "${area}" não é uma área de expedição. Use: ${metas.areasExpedicao.join(', ')}.`, 409)
+    return certa
+  }
+  return area || null
+}
+
+function novaConferencia(): ConferenciaMissao {
+  return { status: 'pendente', conferenteId: null, conferenteNome: null, iniciadaEm: null, finalizadaEm: null, contado: {}, divergencias: [], liberacao: null }
+}
+
+function liberarPedidos(banco: Banco, m: MissaoRegistro, usuario: Registro) {
+  for (const r of umaPorPedido(itensDa(banco, m))) aoConcluirSeparacao(banco, r, usuario)
+}
+
 function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Record<string, unknown>, usuario: Registro, agora: Date): Resposta {
   const iso = agoraIso(agora)
   switch (acao) {
@@ -305,7 +513,7 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
       m.aceitaEm = iso
       for (const r of itensDa(banco, m)) {
         if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) continue
-        r.iniciadoEm = iso
+        r.iniciadoEm = r.iniciadoEm ?? iso
         eventoRequisicao(r, 'iniciar', 'em_execucao', usuario, `Missão nº ${m.numero} aceita.`)
       }
       break
@@ -356,42 +564,102 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
       const alvo = (pedido && itens.find((r) => r.id === pedido && !itemCompleto(r))) || itens.find((r) => !itemCompleto(r))
       if (!alvo) throw new ErroLogistica('Todos os itens já foram separados. Conclua a missão.', 409)
       try {
-        biparRequisicao(banco, alvo, valor, usuario)
+        const leitura = biparRequisicao(banco, alvo, valor, usuario, corpo.quantidade)
         m.leiturasCertas = (Number(m.leiturasCertas) || 0) + 1
+        if (leitura.tipo === 'produto') {
+          m.leiturasProduto = (Number(m.leiturasProduto) || 0) + 1
+          if (corpo.digitado === true) m.leiturasDigitadas = (Number(m.leiturasDigitadas) || 0) + 1
+        }
+        m.updatedAt = iso
+        return { corpo: { missao: missaoParaTela(banco, m, agora), leitura } }
       } catch (e) {
         if (!(e instanceof ErroLogistica)) throw e
-        const tipo = e.message.startsWith('ENDEREÇO INCORRETO') ? 'endereco' : e.message.startsWith('PRODUTO INCORRETO') ? 'produto' : e.message.includes('já está completa') ? 'quantidade' : null
+        const tipo = tipoDoErro(e.message)
         if (!tipo) throw e
         // O erro de leitura fica gravado (indicador de precisão): responde sem desfazer.
         m.erros.push({ em: iso, tipo, valor, requisicaoId: String(alvo.id) })
         m.updatedAt = iso
         return { corpo: { mensagem: e.message, missao: missaoParaTela(banco, m, agora) }, status: 409 }
       }
+    }
+    case 'falta': {
+      exigirDono(m, usuario)
+      if (m.status !== 'em_execucao') throw new ErroLogistica('Retome a missão para informar a falta.', 409)
+      const motivo = texto(corpo.motivo)
+      if (!motivo) throw new ErroLogistica('Escolha o motivo da falta.')
+      const r = itensDa(banco, m).find((x) => x.id === texto(corpo.requisicaoId))
+      if (!r) throw new ErroLogistica('Item não encontrado nesta missão.', 404)
+      if (itemCompleto(r)) throw new ErroLogistica('Este item já está completo.', 409)
+      const separada = Number(r.qtdExecutada) || 0
+      const pedida = Number(r.quantidade) || 0
+      r.qtdFalta = arredQtd(pedida - separada)
+      eventoRequisicao(r, 'falta', 'falta', usuario, `${motivo} — faltaram ${r.qtdFalta} de ${pedida}.`)
+      let inventarioId: string | null = null
+      if (r.origemCodigo && r.produtoId) {
+        if (enderecoControlado(banco, String(r.produtoId), String(r.origemCodigo))) bloquearAteContagem(banco, String(r.produtoId), String(r.origemCodigo))
+        inventarioId = String(
+          criarInventarioEndereco(banco, String(r.produtoId), String(r.origemCodigo), `Contagem por falta na separação (missão nº ${m.numero}, ${motivo}).`).id
+        )
+      }
+      m.faltas = [
+        ...(m.faltas ?? []),
+        {
+          requisicaoId: String(r.id),
+          produtoNome: String(r.produtoNome ?? ''),
+          endereco: (r.origemCodigo as string) ?? null,
+          pedida,
+          separada,
+          motivo,
+          em: iso,
+          pessoaNome: String(usuario.nome ?? ''),
+          inventarioRequisicaoId: inventarioId,
+          resolucao: null,
+        },
+      ]
+      avisarFaltaNoPedido(banco, r.pedidoVendaId)
       break
     }
     case 'concluir': {
       exigirDono(m, usuario)
       if (m.status !== 'em_execucao') throw new ErroLogistica('Só conclui a missão em execução.', 409)
+      const metas = metasDe(banco)
       const itens = itensDa(banco, m)
       const faltando = itens.filter((r) => !itemCompleto(r))
       if (faltando.length) {
         throw new ErroLogistica(`Faltam ${faltando.length} item(ns) para separar: ${faltando.map((r) => r.produtoNome).join(', ')}.`, 409)
       }
+      const volumes = lerVolumes(m, corpo.volumes)
+      const area = lerArea(metas, corpo.areaExpedicao)
       for (const r of itens) {
-        if (r.status === 'concluida') continue
+        if (r.status === 'concluida' || r.status === 'falta') continue
         r.concluidoEm = iso
         eventoRequisicao(r, 'concluir', 'concluida', usuario, `Missão nº ${m.numero} concluída.`)
       }
-      if (itens.length) aoConcluirSeparacao(banco, itens[itens.length - 1], usuario)
-      const unidades = itens.reduce((s, r) => s + (Number(r.quantidade) || 0), 0)
+      const unidades = arredQtd(itens.reduce((s, r) => s + (Number(r.qtdExecutada) || 0), 0))
       m.status = 'concluida'
       m.concluidaEm = iso
-      m.itens = itens.length
+      m.itens = itens.filter((r) => r.status !== 'falta' || Number(r.qtdExecutada) > 0).length
       m.unidades = unidades
-      m.metaSeg = metaDaMissaoSeg(metasDe(banco), itens.length, unidades)
+      m.metaSeg = metaDaMissaoSeg(metas, m.itens, unidades)
       m.tempoLiquidoSeg = tempoLiquidoSeg(m, agora)
-      m.noPrazo = m.tempoLiquidoSeg != null ? m.tempoLiquidoSeg <= m.metaSeg : null
+      // Missão trocada de mãos não entra no "% no prazo" (a meta é da missão inteira).
+      m.noPrazo = m.tempoLiquidoSeg != null && !(m.reatribuicoes ?? []).length ? m.tempoLiquidoSeg <= m.metaSeg : null
+      m.volumes = Object.values(volumes).reduce((s, v) => s + v, 0)
+      m.areaExpedicao = area
       m.updatedAt = iso
+      for (const p of pedidosDa(m)) {
+        const pedido = colecao(banco, 'pedidosVenda').find((x) => x.id === p.id)
+        if (!pedido) continue
+        pedido.separacao = {
+          ...((pedido.separacao as Record<string, unknown> | undefined) ?? {}),
+          missaoNumero: m.numero,
+          volumes: volumes[String(p.id)],
+          areaExpedicao: area,
+          caixa: pedidosDa(m).length > 1 ? p.letra : null,
+        }
+      }
+      if (metas.exigirConferencia) m.conferencia = novaConferencia()
+      else liberarPedidos(banco, m, usuario)
       const resumo = missaoParaTela(banco, m, agora)
       distribuirMissoes(banco, agora)
       return { corpo: { missao: null, concluida: resumo } }
@@ -403,6 +671,262 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
   return { corpo: { missao: missaoParaTela(banco, m, agora) } }
 }
 
+// ─── Supervisor ──────────────────────────────────────────────────────────────
+
+function operadorDaSeparacao(banco: Banco, pessoaId: string) {
+  return situacaoDosColaboradores(banco, 'separacao').find((c) => c.id === pessoaId)
+}
+
+/** Tira a missão de quem está com ela; o que já foi bipado fica e o tempo dele é guardado. */
+function tirarDoOperador(banco: Banco, m: MissaoRegistro, para: string | null, motivo: string, usuario: Registro, agora: Date) {
+  const iso = agoraIso(agora)
+  const aberta = m.pausas.find((p) => !p.fim)
+  if (aberta) aberta.fim = iso
+  // tempoLiquidoSeg já inclui o tempo anterior: guarda o total até agora.
+  m.tempoAnteriorSeg = tempoLiquidoSeg(m, agora) ?? (Number(m.tempoAnteriorSeg) || 0)
+  m.reatribuicoes = [...(m.reatribuicoes ?? []), { de: m.responsavelNome, para, motivo, por: String(usuario.nome ?? ''), em: iso }]
+  soltarItens(banco, m, 'devolver', usuario, `Supervisor: ${motivo}`)
+  m.status = 'aguardando'
+  m.responsavelId = null
+  m.responsavelNome = null
+  m.convocadaEm = null
+  m.prazoAceiteEm = null
+  m.aceitaEm = null
+  m.pausas = []
+  m.naFilaDesde = iso
+  m.updatedAt = iso
+}
+
+function acaoDoSupervisor(banco: Banco, m: MissaoRegistro, acao: string, corpo: Record<string, unknown>, usuario: Registro, agora: Date): Resposta {
+  const iso = agoraIso(agora)
+  const motivo = texto(corpo.motivo)
+  switch (acao) {
+    case 'devolver': {
+      if (!MISSAO_COM_OPERADOR.includes(m.status)) throw new ErroLogistica('Só devolve à fila a missão que está com alguém.', 409)
+      if (!motivo) throw new ErroLogistica('Informe o motivo (ex.: operador saiu do turno, coletor quebrou).')
+      tirarDoOperador(banco, m, null, motivo, usuario, agora)
+      distribuirMissoes(banco, agora)
+      break
+    }
+    case 'passar': {
+      if (!MISSAO_ATIVA.includes(m.status)) throw new ErroLogistica('Só passa missão aberta.', 409)
+      if (!motivo) throw new ErroLogistica('Informe o motivo da troca.')
+      const pessoa = operadorDaSeparacao(banco, texto(corpo.pessoaId))
+      if (!pessoa) throw new ErroLogistica('Escolha um operador com a função Separação de pedidos e acesso ao sistema.', 404)
+      if (pessoa.id === m.responsavelId) throw new ErroLogistica('A missão já está com essa pessoa.', 409)
+      if (minhaMissao(banco, pessoa.id)) throw new ErroLogistica(`${pessoa.nome} já está com outra missão.`, 409)
+      if (MISSAO_COM_OPERADOR.includes(m.status)) tirarDoOperador(banco, m, pessoa.nome, motivo, usuario, agora)
+      else m.reatribuicoes = [...(m.reatribuicoes ?? []), { de: null, para: pessoa.nome, motivo, por: String(usuario.nome ?? ''), em: iso }]
+      convocar(banco, m, pessoa, agora)
+      break
+    }
+    case 'resolver-falta': {
+      const falta = (m.faltas ?? []).find((f) => f.requisicaoId === texto(corpo.requisicaoId) && !f.resolucao)
+      if (!falta) throw new ErroLogistica('Falta não encontrada ou já resolvida.', 404)
+      const r = colecao(banco, 'requisicoes').find((x) => x.id === falta.requisicaoId)
+      if (!r || r.status !== 'falta') throw new ErroLogistica('Este item não está mais em falta.', 409)
+      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === r.pedidoVendaId)
+      const tipo = texto(corpo.tipo)
+      if (tipo === 'separar_de_novo') {
+        if (!pedido) throw new ErroLogistica('Pedido do item não encontrado.', 404)
+        const restante = arredQtd((Number(r.quantidade) || 0) - (Number(r.qtdExecutada) || 0))
+        const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
+        r.qtdReseparada = restante
+        eventoRequisicao(r, 'resolver_falta', 'concluida', usuario, `Faltante (${restante}) vai numa nova separação.`)
+        criarOrdensDoItem(banco, pedido, { descricao: r.produtoNome, codigo: r.produtoSku }, produto, restante, usuario, `Reseparação da falta da missão nº ${m.numero}.`)
+      } else if (tipo === 'liberar_com_separado') {
+        if (pedido) {
+          // Só libera com menos se a venda foi reduzida (devolução do item que faltou).
+          const precisa = itensQueSaem(banco, pedido)
+            .filter((i) => i.produtoId === r.produtoId || (!!r.produtoSku && i.codigo === r.produtoSku))
+            .reduce((s, i) => s + (Number(i.quantidade) || 0), 0)
+          const coberto = colecao(banco, 'requisicoes')
+            .filter((x) => x.tipoOperacao === 'separacao' && x.pedidoVendaId === pedido.id && x.produtoId === r.produtoId && x.status !== 'cancelada')
+            .reduce((s, x) => s + (REQ_ATIVAS.includes(String(x.status)) ? Number(x.quantidade) || 0 : Number(x.qtdExecutada) || 0), 0)
+          if (coberto + 1e-9 < precisa) {
+            throw new ErroLogistica(
+              `O pedido ainda vende ${arredQtd(precisa)} de ${r.produtoNome} e foram separadas ${arredQtd(coberto)}. Registre a devolução do que faltou (Vendas › Devolução de vendas) ou mande separar de novo.`,
+              409
+            )
+          }
+        }
+        eventoRequisicao(r, 'resolver_falta', 'concluida', usuario, 'Liberado com o que foi separado (venda ajustada).')
+        r.liberadaComFalta = true
+      } else {
+        throw new ErroLogistica('Escolha: separar de novo ou liberar com o separado.')
+      }
+      falta.resolucao = { tipo: tipo as 'separar_de_novo' | 'liberar_com_separado', por: String(usuario.nome ?? ''), em: iso, observacao: texto(corpo.observacao) || null }
+      avisarFaltaNoPedido(banco, r.pedidoVendaId)
+      if (m.status === 'concluida' && (!m.conferencia || !CONFERENCIA_ABERTA.includes(m.conferencia.status))) aoConcluirSeparacao(banco, r, usuario)
+      distribuirMissoes(banco, agora)
+      break
+    }
+    case 'liberar-conferencia': {
+      const c = m.conferencia
+      if (!c || c.status !== 'divergente') throw new ErroLogistica('Só libera conferência com divergência.', 409)
+      if (!motivo) throw new ErroLogistica('Informe o motivo para liberar com divergência.')
+      c.status = 'liberada_com_divergencia'
+      c.liberacao = { por: String(usuario.nome ?? ''), motivo, em: iso }
+      liberarPedidos(banco, m, usuario)
+      break
+    }
+    default:
+      throw new ErroLogistica('Ação de supervisor não suportada.', 400)
+  }
+  m.updatedAt = iso
+  return { corpo: { missao: missaoParaTela(banco, m, agora) } }
+}
+
+// ─── Conferência às cegas ────────────────────────────────────────────────────
+
+/** Produtos da missão e quanto foi separado de cada um (o esperado não vai para o conferente). */
+function separadoPorProduto(banco: Banco, m: MissaoRegistro) {
+  const mapa = new Map<string, { produtoId: string; produtoNome: string; produtoSku: string | null; unidade: string; separado: number }>()
+  const produtos = colecao(banco, 'produtos')
+  for (const r of itensDa(banco, m)) {
+    if (!r.produtoId) continue
+    const id = String(r.produtoId)
+    const p = produtos.find((x) => x.id === id)
+    const atual = mapa.get(id) ?? { produtoId: id, produtoNome: String(r.produtoNome ?? p?.nomeVenda ?? ''), produtoSku: (r.produtoSku as string) ?? null, unidade: String(p?.unidade ?? 'UN'), separado: 0 }
+    atual.separado = arredQtd(atual.separado + (Number(r.qtdExecutada) || 0))
+    mapa.set(id, atual)
+  }
+  return [...mapa.values()].filter((x) => x.separado > 0)
+}
+
+function conferenciaParaTela(banco: Banco, m: MissaoRegistro) {
+  const c = m.conferencia ?? novaConferencia()
+  const revelar = c.status !== 'pendente' && c.status !== 'em_andamento'
+  return {
+    id: m.id,
+    numero: m.numero,
+    pedidos: pedidosDa(m),
+    separadorNome: m.responsavelNome,
+    concluidaEm: m.concluidaEm,
+    volumes: m.volumes ?? null,
+    areaExpedicao: m.areaExpedicao ?? null,
+    status: c.status,
+    conferenteNome: c.conferenteNome,
+    itens: separadoPorProduto(banco, m).map((x) => ({
+      produtoId: x.produtoId,
+      produtoNome: x.produtoNome,
+      produtoSku: x.produtoSku,
+      unidade: x.unidade,
+      contado: c.contado[x.produtoId] ?? 0,
+      // Às cegas: o separado só aparece depois de finalizar (para ver a divergência).
+      separado: revelar ? x.separado : null,
+    })),
+    divergencias: c.divergencias,
+    liberacao: c.liberacao,
+  }
+}
+
+export type ConferenciaTela = ReturnType<typeof conferenciaParaTela>
+
+function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo: Record<string, unknown>, usuario: Registro, agora: Date): Resposta {
+  const iso = agoraIso(agora)
+  const c = m.conferencia
+  if (m.status !== 'concluida' || !c) throw new ErroLogistica('Esta missão não está aguardando conferência.', 409)
+  const souConferente = c.conferenteId === usuario.id
+  switch (acao) {
+    case 'conferencia-iniciar': {
+      if (m.responsavelId === usuario.id) throw new ErroLogistica('Quem separou não confere a própria separação. Chame outra pessoa.', 403)
+      if (c.status === 'em_andamento' && !souConferente) throw new ErroLogistica(`${c.conferenteNome} já está conferindo.`, 409)
+      if (!['pendente', 'em_andamento'].includes(c.status)) throw new ErroLogistica('Use "Recontar" para conferir de novo.', 409)
+      c.status = 'em_andamento'
+      c.conferenteId = String(usuario.id)
+      c.conferenteNome = String(usuario.nome ?? '')
+      c.iniciadaEm = c.iniciadaEm ?? iso
+      break
+    }
+    case 'conferencia-bipar': {
+      if (c.status !== 'em_andamento' || !souConferente) throw new ErroLogistica('Inicie a conferência antes de bipar.', 409)
+      const valor = texto(corpo.valor)
+      if (!valor) throw new ErroLogistica('Bipe ou digite um código.')
+      const produtos = colecao(banco, 'produtos')
+      const candidatos = separadoPorProduto(banco, m)
+      let achado: { produtoId: string; fator: number } | null = null
+      for (const x of candidatos) {
+        const leitura = lerCodigoProduto(valor, produtos.find((p) => p.id === x.produtoId))
+        if (leitura) {
+          achado = { produtoId: x.produtoId, fator: leitura.fator }
+          break
+        }
+      }
+      if (!achado) throw new ErroLogistica(`PRODUTO FORA DA SEPARAÇÃO: o código "${valor}" não é de nenhum item desta missão. Separe à parte e avise o supervisor.`, 409)
+      let vezes = 1
+      if (corpo.quantidade != null && texto(corpo.quantidade) !== '') {
+        vezes = Number(texto(corpo.quantidade).replace(',', '.'))
+        if (!Number.isFinite(vezes) || vezes <= 0) throw new ErroLogistica('Quantidade da leitura inválida.')
+      }
+      c.contado = { ...c.contado, [achado.produtoId]: arredQtd((c.contado[achado.produtoId] ?? 0) + achado.fator * vezes) }
+      break
+    }
+    case 'conferencia-finalizar': {
+      if (c.status !== 'em_andamento' || !souConferente) throw new ErroLogistica('Só quem está conferindo finaliza.', 409)
+      c.divergencias = separadoPorProduto(banco, m)
+        .map((x) => ({ produtoId: x.produtoId, produtoNome: x.produtoNome, separado: x.separado, conferido: c.contado[x.produtoId] ?? 0 }))
+        .filter((d) => Math.abs(d.separado - d.conferido) > 1e-9)
+      c.finalizadaEm = iso
+      if (c.divergencias.length) {
+        c.status = 'divergente'
+      } else {
+        c.status = 'aprovada'
+        liberarPedidos(banco, m, usuario)
+      }
+      break
+    }
+    case 'conferencia-recontar': {
+      if (c.status !== 'divergente' && !(c.status === 'em_andamento' && souConferente)) throw new ErroLogistica('Só reconta conferência divergente ou a sua em andamento.', 409)
+      if (m.responsavelId === usuario.id) throw new ErroLogistica('Quem separou não confere a própria separação.', 403)
+      c.status = 'em_andamento'
+      c.conferenteId = String(usuario.id)
+      c.conferenteNome = String(usuario.nome ?? '')
+      c.contado = {}
+      c.divergencias = []
+      c.finalizadaEm = null
+      break
+    }
+    default:
+      throw new ErroLogistica('Ação de conferência não suportada.', 400)
+  }
+  m.updatedAt = iso
+  return { corpo: { conferencia: conferenciaParaTela(banco, m) } }
+}
+
+// ─── Painel ──────────────────────────────────────────────────────────────────
+
+function alertasDoPainel(banco: Banco, lista: MissaoRegistro[], metas: MetasSeparacao, agora: Date) {
+  const alertas: { tipo: string; texto: string }[] = []
+  const fila = lista.filter((m) => m.status === 'aguardando')
+  const operadores = situacaoDosColaboradores(banco, 'separacao')
+  const disponiveis = operadores.filter((c) => estaPresente(c.id, agora.getTime()))
+  if (fila.length && !disponiveis.length) {
+    alertas.push({ tipo: 'sem_operador', texto: `${fila.length} missão(ões) na fila e ninguém disponível no coletor.` })
+  }
+  for (const m of fila) {
+    const min = (agora.getTime() - new Date(naFilaDesde(m)).getTime()) / 60_000
+    if (min >= metas.esperaMaxMin) {
+      alertas.push({ tipo: 'fila_parada', texto: `Missão nº ${m.numero} (pedido nº ${m.pedidoVendaNumero ?? '—'}) está na fila há ${Math.floor(min)} min.` })
+    }
+  }
+  for (const m of lista.filter((x) => x.status === 'em_execucao' && x.responsavelId)) {
+    const sinal = ultimoSinal(String(m.responsavelId))
+    const min = sinal == null ? null : (agora.getTime() - sinal) / 60_000
+    if (min == null || min >= metas.semSinalMin) {
+      alertas.push({
+        tipo: 'sem_sinal',
+        texto: `${m.responsavelNome}: coletor sem sinal ${min == null ? 'desde que o servidor reiniciou' : `há ${Math.floor(min)} min`} com a missão nº ${m.numero} aberta. Devolva à fila ou passe para outra pessoa se ele saiu.`,
+      })
+    }
+  }
+  const faltas = lista.flatMap((m) => (m.faltas ?? []).filter((f) => !f.resolucao))
+  if (faltas.length) alertas.push({ tipo: 'faltas', texto: `${faltas.length} item(ns) em falta aguardando sua decisão (abaixo).` })
+  const divergentes = lista.filter((m) => m.conferencia?.status === 'divergente')
+  if (divergentes.length) alertas.push({ tipo: 'divergencia', texto: `${divergentes.length} conferência(s) com divergência (abaixo).` })
+  return alertas
+}
+
 // ─── Rotas ───────────────────────────────────────────────────────────────────
 
 function periodo(params: URLSearchParams, hoje: string) {
@@ -410,6 +934,8 @@ function periodo(params: URLSearchParams, hoje: string) {
   const ate = /^\d{4}-\d{2}-\d{2}$/.test(params.get('ate') ?? '') ? String(params.get('ate')) : hoje
   return de <= ate ? { de, ate } : { de: ate, ate: de }
 }
+
+const ACOES_SUPERVISOR = ['devolver', 'passar', 'resolver-falta', 'liberar-conferencia']
 
 export function tratarMissoesSeparacao(
   banco: Banco,
@@ -430,17 +956,20 @@ export function tratarMissoesSeparacao(
   if (metodo === 'GET' && id === 'minha') {
     const operadores = situacaoDosColaboradores(banco, 'separacao')
     const euOperador = operadores.find((c) => c.id === usuarioId)
+    if (euOperador) marcarSinal(usuarioId, agora.getTime())
     if (params.get('disponivel') === '1' && euOperador) marcarPresenca(usuarioId, agora.getTime())
     distribuirMissoes(banco, agora)
     const m = minhaMissao(banco, usuarioId)
+    const lista = missoes(banco)
     return {
       corpo: {
         operador: !!euOperador,
         noTurno: euOperador?.noTurno ?? false,
         disponivel: estaPresente(usuarioId, agora.getTime()),
         missao: m ? missaoParaTela(banco, m, agora) : null,
-        fila: missoes(banco).filter((x) => x.status === 'aguardando').length,
-        meuDia: calcularIndicadores(missoes(banco), { de: hoje, ate: hoje }, usuarioId),
+        fila: lista.filter((x) => x.status === 'aguardando').length,
+        conferenciasPendentes: lista.filter((x) => x.status === 'concluida' && x.conferencia && ['pendente', 'divergente'].includes(x.conferencia.status) && x.responsavelId !== usuarioId).length,
+        meuDia: calcularIndicadores(lista, { de: hoje, ate: hoje }, usuarioId),
         metas: metasDe(banco),
       },
     }
@@ -467,14 +996,26 @@ export function tratarMissoesSeparacao(
     if (metodo === 'GET') return { corpo: { metas: metasDe(banco) } }
     if (metodo !== 'PUT' && metodo !== 'PATCH') throw new ErroLogistica('Ação não suportada.', 405)
     if (!podeSupervisionar) throw new ErroLogistica('Só o supervisor da separação muda as metas.', 403)
-    const r = validarMetas(corpo as Partial<MetasSeparacao>)
+    const r = validarMetas({ ...metasDe(banco), ...(corpo as Partial<MetasSeparacao>) })
     if ('erro' in r) throw new ErroLogistica(r.erro)
     banco.metasSeparacao = r.metas
     return { corpo: { metas: r.metas } }
   }
 
+  if (metodo === 'GET' && id === 'conferencias') {
+    const lista = missoes(banco)
+      .filter((m) => m.status === 'concluida' && m.conferencia && CONFERENCIA_ABERTA.includes(m.conferencia.status))
+      .sort((a, b) => String(a.concluidaEm).localeCompare(String(b.concluidaEm)))
+      .map((m) => {
+        const t = conferenciaParaTela(banco, m)
+        return { ...t, itens: undefined, quantidadeItens: t.itens.length, souSeparador: m.responsavelId === usuarioId }
+      })
+    return { corpo: { conferencias: lista, exigirConferencia: metasDe(banco).exigirConferencia } }
+  }
+
   if (metodo === 'GET' && id === 'indicadores') {
     distribuirMissoes(banco, agora)
+    const metas = metasDe(banco)
     const p = periodo(params, hoje)
     const lista = missoes(banco)
     const pessoas = situacaoDosColaboradores(banco, 'separacao')
@@ -491,11 +1032,14 @@ export function tratarMissoesSeparacao(
           .map(([pid, nome]) => {
             const situacao = pessoas.find((x) => x.id === pid)
             const atual = lista.find((m) => m.responsavelId === pid && comMissao.includes(m.status))
+            const sinal = ultimoSinal(pid)
             return {
               pessoaId: pid,
               nome,
+              ehOperador: !!situacao,
               disponivel: estaPresente(pid, agora.getTime()),
               noTurno: situacao?.noTurno ?? false,
+              ultimoSinalSeg: sinal == null ? null : Math.max(0, Math.round((agora.getTime() - sinal) / 1000)),
               missaoAtual: atual ? { numero: atual.numero, status: atual.status } : null,
               ...calcularIndicadores(lista, p, pid),
             }
@@ -505,16 +1049,43 @@ export function tratarMissoesSeparacao(
         ativas: podeSupervisionar
           ? lista
               .filter((m) => MISSAO_ATIVA.includes(m.status))
-              .sort((a, b) => a.prioridade - b.prioridade || String(a.createdAt).localeCompare(String(b.createdAt)))
               .map((m) => missaoParaTela(banco, m, agora))
+              .sort((a, b) => a.prioridadeEfetiva - b.prioridadeEfetiva || String(a.naFilaDesde ?? '').localeCompare(String(b.naFilaDesde ?? '')))
           : [],
-        metas: metasDe(banco),
+        faltas: podeSupervisionar
+          ? lista.flatMap((m) =>
+              (m.faltas ?? [])
+                .filter((f) => !f.resolucao)
+                .map((f) => {
+                  const inv = f.inventarioRequisicaoId ? colecao(banco, 'requisicoes').find((r) => r.id === f.inventarioRequisicaoId) : null
+                  return { ...f, missaoId: m.id, missaoNumero: m.numero, pedidoNumero: colecao(banco, 'requisicoes').find((r) => r.id === f.requisicaoId)?.pedidoVendaNumero ?? null, inventario: inv ? { numero: inv.numero, status: inv.status } : null }
+                })
+            )
+          : [],
+        conferencias: podeSupervisionar
+          ? lista.filter((m) => m.status === 'concluida' && m.conferencia && CONFERENCIA_ABERTA.includes(m.conferencia.status)).map((m) => conferenciaParaTela(banco, m))
+          : [],
+        alertas: podeSupervisionar ? alertasDoPainel(banco, lista, metas, agora) : [],
+        operadoresDaFuncao: podeSupervisionar ? pessoas.map((x) => ({ id: x.id, nome: x.nome, ocupado: !!lista.find((m) => m.responsavelId === x.id && comMissao.includes(m.status)) })) : [],
+        metas,
       },
     }
   }
 
+  if (metodo === 'GET' && id && acao === 'conferencia') {
+    const m = acharMissao(banco, id)
+    if (!m.conferencia) throw new ErroLogistica('Esta missão não tem conferência.', 404)
+    return { corpo: { conferencia: conferenciaParaTela(banco, m) } }
+  }
+
   if (metodo === 'POST' && id && acao) {
-    return acaoDaMissao(banco, acharMissao(banco, id), acao, corpo, usuario, agora)
+    const m = acharMissao(banco, id)
+    if (ACOES_SUPERVISOR.includes(acao)) {
+      if (!podeSupervisionar) throw new ErroLogistica('Só o supervisor da separação faz isso (tela Indicadores da separação).', 403)
+      return acaoDoSupervisor(banco, m, acao, corpo, usuario, agora)
+    }
+    if (acao.startsWith('conferencia-')) return acaoDaConferencia(banco, m, acao, corpo, usuario, agora)
+    return acaoDaMissao(banco, m, acao, corpo, usuario, agora)
   }
 
   throw new ErroLogistica('Rota de missões não encontrada.', 404)

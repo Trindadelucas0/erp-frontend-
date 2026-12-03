@@ -124,12 +124,13 @@ describe('Missões de separação (convocação ativa)', () => {
     expect(() => acao(b, id, 'bipar', { valor: 'B-01-10' }, mais(50))).toThrow(/pausada/)
     acao(b, id, 'retomar', {}, mais(100))
 
-    expect(() => acao(b, id, 'concluir', {}, mais(105))).toThrow(/Faltam 1 item/)
+    expect(() => acao(b, id, 'concluir', { volumes: 1 }, mais(105))).toThrow(/Faltam 1 item/)
     acao(b, id, 'bipar', { valor: 'B-01-10' }, mais(110))
     acao(b, id, 'bipar', { valor: '789001' }, mais(115))
     acao(b, id, 'bipar', { valor: 'TIN-1' }, mais(120))
 
-    const fim = acao(b, id, 'concluir', {}, mais(130))
+    expect(() => acao(b, id, 'concluir', {}, mais(125))).toThrow(/volumes/)
+    const fim = acao(b, id, 'concluir', { volumes: 2 }, mais(130))
     const resumo = (fim.corpo as { concluida: MissaoTela }).concluida
     const m = missoesDe(b)[0]
     expect(m).toMatchObject({ status: 'concluida', itens: 2, unidades: 3, leiturasCertas: 5, noPrazo: true })
@@ -138,11 +139,15 @@ describe('Missões de separação (convocação ativa)', () => {
     expect(resumo.tempoLiquidoSeg).toBe(60)
     expect((b.requisicoes as Registro[]).every((r) => r.status === 'concluida')).toBe(true)
     expect((b.pedidosVenda as Registro[])[0].status).toBe('separado')
+    expect((b.pedidosVenda as Registro[])[0].separacao).toMatchObject({ missaoNumero: m.numero, volumes: 2 })
 
     const minha = tratarMissoesSeparacao(b, 'GET', ['missoes-separacao', 'minha'], new URLSearchParams('disponivel=1'), {}, ana, acesso, mais(140))
-    const dia = (minha.corpo as { meuDia: { missoes: number; precisaoPct: number } }).meuDia
+    const dia = (minha.corpo as { meuDia: { missoes: number; precisaoPct: number; erros: number; errosEndereco: number } }).meuDia
     expect(dia.missoes).toBe(1)
-    expect(dia.precisaoPct).toBe(71.4) // 5 certas, 2 erradas
+    // Precisão só das leituras de produto: 3 certas e 1 errada; o endereço errado conta à parte.
+    expect(dia.precisaoPct).toBe(75)
+    expect(dia.erros).toBe(1)
+    expect(dia.errosEndereco).toBe(1)
   })
 
   it('ordem de missão não é executada avulsa pela tela antiga', () => {

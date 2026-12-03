@@ -28,6 +28,7 @@ export const paginasPermitidas = [
   { chave: 'contagens', caminho: '/contagens', rotulo: 'Contagens de entrada' },
   { chave: 'estoque', caminho: '/estoque', rotulo: 'Estoque' },
   { chave: 'enderecos-wms', caminho: '/enderecos-wms', rotulo: 'Endereços WMS' },
+  { chave: 'saldos-endereco', caminho: '/saldos-endereco', rotulo: 'Saldo por endereço' },
   { chave: 'requisicoes', caminho: '/requisicoes', rotulo: 'Requisições' },
   { chave: 'guardar-mercadorias', caminho: '/guardar-mercadorias', rotulo: 'Guardar mercadorias' },
   { chave: 'separacao', caminho: '/separacao', rotulo: 'Separação de pedidos' },

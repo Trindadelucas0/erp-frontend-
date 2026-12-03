@@ -47,6 +47,11 @@ const REGRAS: Record<string, RegraRecurso> = {
   estoque: { modulo: 'estoque' },
   'enderecos-wms': { modulo: 'estoque' },
   'estrutura-wms': { modulo: 'estoque' },
+  // Saldo por endereço: ajustar/inventariar é da tela própria; ler serve a quem cuida do estoque.
+  'estoque-enderecos': {
+    telasGravar: ['saldos-endereco'],
+    telasLer: ['saldos-endereco', 'estoque', 'indicadores-separacao'],
+  },
   // Quem separa precisa só da tela; o servidor ainda exige ser o responsável pela ordem.
   requisicoes: { telasGravar: TELAS_REQUISICOES, telasLer: TELAS_REQUISICOES },
   // Missões: o operador vê só as dele; a equipe é de quem tem a tela Indicadores da separação.

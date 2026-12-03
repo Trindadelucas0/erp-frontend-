@@ -50,6 +50,7 @@ import {
 } from '@/components/produtos/lista-embalagens-master'
 import {
   ListaEnderecosEstoque,
+  enderecoEstoqueParaGravar,
   type EnderecoEstoqueForm,
 } from '@/components/produtos/lista-enderecos-estoque'
 import { haEnderecoEstoqueDuplicado } from '@/lib/enderecos-estoque-produto'
@@ -725,8 +726,14 @@ function ConteudoDaPagina() {
       })),
       enderecosEstoque: ((p.enderecosEstoque as Array<{
         endereco: string
+        tipo?: string | null
+        minimo?: number | null
+        capacidade?: number | null
       }>) ?? []).map((e) => ({
         endereco: e.endereco,
+        tipo: e.tipo === 'picking' || e.tipo === 'pulmao' ? e.tipo : '',
+        minimo: e.minimo != null ? String(e.minimo) : '',
+        capacidade: e.capacidade != null ? String(e.capacidade) : '',
       })),
       nomeCompra: (p.nomeCompra as string | null) ?? '',
       precoCusto: p.precoCusto != null ? String(p.precoCusto) : '',
@@ -872,10 +879,7 @@ function ConteudoDaPagina() {
         .filter((e): e is NonNullable<typeof e> => e !== null),
       enderecosEstoque: form.enderecosEstoque
         .filter((e) => e.endereco.trim())
-        .map((e, ordem) => ({
-          endereco: e.endereco.trim(),
-          ordem,
-        })),
+        .map((e, ordem) => enderecoEstoqueParaGravar(e, ordem)),
       nomeCompra: form.nomeCompra.trim() || undefined,
       precoCusto: num(form.precoCusto),
       precoVenda: num(form.precoVenda),
@@ -980,7 +984,7 @@ function ConteudoDaPagina() {
     try {
       const enderecosEstoque = form.enderecosEstoque
         .filter((e) => e.endereco.trim())
-        .map((e, ordem) => ({ endereco: e.endereco.trim(), ordem }))
+        .map((e, ordem) => enderecoEstoqueParaGravar(e, ordem))
       await clienteHttp.put(`/produtos/${idEmEdicao}/enderecos-estoque`, { enderecosEstoque })
       setMensagemEnderecosProduto('Gravado neste produto.')
     } catch (err: unknown) {

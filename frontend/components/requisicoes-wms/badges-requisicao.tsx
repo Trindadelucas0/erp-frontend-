@@ -12,6 +12,7 @@ const CLASSE_STATUS: Record<StatusRequisicao, string> = {
   concluida: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100',
   cancelada: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
   bloqueada: 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-100',
+  falta: 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-100',
 }
 
 const CLASSE_PRIORIDADE: Record<number, string> = {

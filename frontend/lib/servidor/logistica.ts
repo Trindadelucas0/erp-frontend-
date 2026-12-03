@@ -18,6 +18,7 @@
 import {
   confereEndereco,
   confereProduto,
+  lerCodigoProduto,
   entregaLiberadaParaSeparar,
   estaNoTurno,
   etapaDoPedido,
@@ -32,7 +33,16 @@ import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/es
 import { aoGuardarDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { distribuirMissoes, missaoDaRequisicao } from '@/lib/servidor/missoes-separacao'
+import { distribuirMissoes, missaoDaRequisicao, separacaoTravadaNaMissao } from '@/lib/servidor/missoes-separacao'
+import {
+  alocarSeparacao,
+  aoConcluirRequisicaoEndereco,
+  criarDevolucaoAoEndereco,
+  enderecoControlado,
+  moverSaldo,
+  talvezRepor,
+} from '@/lib/servidor/estoque-enderecos'
+import { arredQtd } from '@/lib/missoes-separacao'
 
 export class ErroLogistica extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -91,7 +101,8 @@ function passosDa(r: Registro): Array<'origem' | 'produto' | 'quantidade' | 'des
   const passos: Array<'origem' | 'produto' | 'quantidade' | 'destino'> = []
   if (r.origemCodigo) passos.push('origem')
   if (r.produtoId) passos.push('produto')
-  if (r.quantidade != null) passos.push('quantidade')
+  // Inventário às cegas não traz a quantidade esperada, mas a contagem é obrigatória.
+  if (r.quantidade != null || r.tipoOperacao === 'inventario') passos.push('quantidade')
   if (r.destinoCodigo) passos.push('destino')
   return passos
 }
@@ -99,12 +110,21 @@ function passosDa(r: Registro): Array<'origem' | 'produto' | 'quantidade' | 'des
 /** Formato que as telas de requisição esperam (RequisicaoWms). */
 function paraTela(banco: Banco, r: Registro) {
   const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
-  const embalagens = (produto?.codigosBarrasEmbalagem as unknown[] | undefined) ?? []
+  const embalagens = [
+    ...((produto?.codigosBarrasEmbalagem as unknown[] | undefined) ?? []),
+    ...((produto?.embalagensMaster as { codigoBarras?: unknown }[] | undefined) ?? []).map((e) => e?.codigoBarras ?? ''),
+  ]
   const separacao = r.tipoOperacao === 'separacao'
   const passos = passosDa(r)
   const qtdOk = (Number(r.qtdExecutada) || 0) >= (Number(r.quantidade) || 0) && (Number(r.quantidade) || 0) > 0
   const outrasOk = passos.every((p) =>
-    p === 'origem' ? !!r.conferidoOrigemEm : p === 'destino' ? !!r.conferidoDestinoEm : p === 'produto' ? !!r.conferidoProdutoEm : r.qtdExecutada != null && Number(r.qtdExecutada) > 0
+    p === 'origem'
+      ? !!r.conferidoOrigemEm
+      : p === 'destino'
+        ? !!r.conferidoDestinoEm
+        : p === 'produto'
+          ? !!r.conferidoProdutoEm
+          : !!r.conferidoQuantidadeEm || (r.qtdExecutada != null && Number(r.qtdExecutada) > 0)
   )
   return {
     origemEnderecoId: null,
@@ -212,16 +232,39 @@ export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: 
   const faltas = faltaDeEstoque(banco, itens)
   if (faltas.length) throw new ErroLogistica(`Sem estoque físico para separar: ${faltas.join('; ')}.`, 409)
 
-  const requisicoes = colecao(banco, 'requisicoes')
-  const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
-  const prioridade = prioridadeDaSeparacao(modalidade, (pedido.agendamento as { hora?: string } | undefined)?.hora)
   const numeros: number[] = []
   for (const item of itens) {
     const produto = produtoDoItem(banco, item)
-    const numero = proximoNumero(banco, 'requisicoes', requisicoes)
+    numeros.push(...criarOrdensDoItem(banco, pedido, item, produto, Number(item.quantidade) || 0, usuario).map((r) => Number(r.numero)))
+  }
+  pedido.status = 'em_separacao'
+  pedido.temSeparacao = true
+  pedido.updatedAt = agora()
+  distribuirSeparacoes(banco)
+  return numeros
+}
+
+/**
+ * Ordens de separação de um item do pedido: uma por endereço de onde sai (o saldo por
+ * endereço decide; sem controle por endereço, sai do endereço do cadastro).
+ */
+export function criarOrdensDoItem(
+  banco: Banco,
+  pedido: Registro,
+  item: Record<string, unknown>,
+  produto: Registro | undefined,
+  quantidade: number,
+  usuario: Registro | null,
+  observacaoExtra = ''
+): Registro[] {
+  const requisicoes = colecao(banco, 'requisicoes')
+  const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
+  const prioridade = prioridadeDaSeparacao(modalidade, (pedido.agendamento as { hora?: string } | undefined)?.hora)
+  const criadas: Registro[] = []
+  for (const parte of alocarSeparacao(banco, produto, quantidade)) {
     const req: Registro = {
       id: novoId(),
-      numero,
+      numero: proximoNumero(banco, 'requisicoes', requisicoes),
       tipoOperacao: 'separacao',
       prioridade,
       status: 'pendente',
@@ -229,28 +272,29 @@ export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: 
       pedidoVendaNumero: pedido.numero,
       clienteNome: pedido.clienteNome ?? null,
       modalidade,
-      origemCodigo: enderecoDoProduto(produto),
+      origemCodigo: parte.endereco,
+      semSaldoNoEndereco: parte.semSaldo,
       produtoId: produto?.id ?? null,
       produtoNome: produto?.nomeVenda ?? item.descricao ?? null,
       produtoSku: produto?.sku ?? item.codigo ?? null,
-      quantidade: Number(item.quantidade) || 0,
+      quantidade: parte.quantidade,
       qtdExecutada: 0,
+      baixaEndereco: 0,
       responsavelId: null,
       responsavelNome: null,
-      observacao: `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).`,
+      observacao:
+        `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).` +
+        (parte.semSaldo ? ' Sem saldo nos endereços: procure na área de recebimento.' : '') +
+        (observacaoExtra ? ` ${observacaoExtra}` : ''),
       eventos: [],
       createdAt: agora(),
       updatedAt: agora(),
     }
     evento(req, 'criar', 'disponivel', usuario)
     requisicoes.push(req)
-    numeros.push(numero)
+    criadas.push(req)
   }
-  pedido.status = 'em_separacao'
-  pedido.temSeparacao = true
-  pedido.updatedAt = agora()
-  distribuirSeparacoes(banco)
-  return numeros
+  return criadas
 }
 
 /** Libera a separação das entregas agendadas para hoje (ou atrasadas). */
@@ -297,6 +341,12 @@ export function separacaoPendente(banco: Banco, pedido: Registro): string {
   const lista = separacoesDoPedido(banco, String(pedido.id))
   const abertas = lista.filter((r) => ATIVAS.includes(String(r.status)))
   if (abertas.length) return `A separação do pedido nº ${pedido.numero} ainda não terminou (${abertas.length} item(ns) em aberto).`
+  const faltas = lista.filter((r) => r.status === 'falta')
+  if (faltas.length) {
+    return `O pedido nº ${pedido.numero} tem ${faltas.length} item(ns) em falta na separação, aguardando decisão do supervisor (Separação › Indicadores).`
+  }
+  const travada = separacaoTravadaNaMissao(banco, String(pedido.id))
+  if (travada) return travada
   return ''
 }
 
@@ -326,17 +376,28 @@ export function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro
   const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === r.pedidoVendaId)
   if (!pedido) return
   const lista = separacoesDoPedido(banco, String(pedido.id))
-  if (lista.some((x) => ATIVAS.includes(String(x.status)))) return
+  if (lista.some((x) => ATIVAS.includes(String(x.status)) || x.status === 'falta')) return
+  // Conferência pendente ou divergente: o pedido só fica separado depois de conferido.
+  if (separacaoTravadaNaMissao(banco, String(pedido.id))) return
   if (lista.some((x) => x.status === 'concluida')) {
     pedido.status = 'separado'
-    pedido.separacao = { concluidaEm: agora(), por: String(usuario.nome ?? '') }
+    const anterior = (pedido.separacao as Record<string, unknown> | undefined) ?? {}
+    pedido.separacao = { ...anterior, concluidaEm: agora(), por: String(usuario.nome ?? '') }
+    pedido.avisoLogistica = null
   } else {
     pedido.status = 'aguardando_separacao'
   }
   pedido.updatedAt = agora()
 }
 
-export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuario: Registro) {
+export type LeituraSeparacao = { tipo: 'endereco' } | { tipo: 'produto'; soma: number; embalagem: boolean }
+
+/**
+ * Leitura na separação. 1º o endereço (se a ordem tem); depois o produto: o código da
+ * unidade soma 1 (ou a quantidade informada, para muitas unidades ou fração, ex.: 2,5 m) e o
+ * código da caixa fechada soma a quantidade da caixa. Passar do pedido é recusado.
+ */
+export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuario: Registro, quantidadeInformada?: unknown): LeituraSeparacao {
   exigirResponsavel(r, usuario)
   if (r.status !== 'em_execucao') throw new ErroLogistica('Inicie (ou retome) a separação antes de bipar.', 409)
   const quantidade = Number(r.quantidade) || 0
@@ -349,19 +410,43 @@ export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuari
     r.conferidoOrigemEm = agora()
     r.conferidoOrigemValor = valor
     r.updatedAt = agora()
-    return 'endereco'
+    return { tipo: 'endereco' }
   }
-  // 2º produto: cada bipada soma 1.
+  // 2º produto.
   const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
-  if (!confereProduto(valor, produto)) {
+  const leitura = lerCodigoProduto(valor, produto)
+  if (!leitura) {
     throw new ErroLogistica(`PRODUTO INCORRETO: o código "${valor}" não é de ${r.produtoNome ?? 'o produto desta ordem'}.`, 409)
   }
-  if (feita >= quantidade) throw new ErroLogistica('A quantidade desta ordem já está completa. Conclua a separação.', 409)
-  r.qtdExecutada = feita + 1
+  if (feita >= quantidade - 1e-9) throw new ErroLogistica('QUANTIDADE A MAIS: esta ordem já está completa. Conclua a separação.', 409)
+  let vezes = 1
+  if (quantidadeInformada != null && String(quantidadeInformada).trim() !== '') {
+    vezes = Number(String(quantidadeInformada).replace(',', '.'))
+    if (!Number.isFinite(vezes) || vezes <= 0) throw new ErroLogistica('Quantidade da leitura inválida: informe um número maior que zero.')
+  }
+  const soma = arredQtd(leitura.fator * vezes)
+  const falta = arredQtd(quantidade - feita)
+  if (soma > falta + 1e-9) {
+    throw new ErroLogistica(
+      leitura.embalagem
+        ? `QUANTIDADE A MAIS: a caixa tem ${leitura.fator} e faltam só ${falta}. Abra a caixa e bipe as unidades.`
+        : `QUANTIDADE A MAIS: a leitura soma ${soma} e faltam só ${falta}.`,
+      409
+    )
+  }
+  r.qtdExecutada = arredQtd(feita + soma)
   r.conferidoProdutoEm = agora()
   r.conferidoProdutoValor = valor
   r.updatedAt = agora()
-  return 'produto'
+  // Saldo por endereço: o que foi pego sai do endereço (vai para a expedição).
+  const produtoId = r.produtoId ? String(r.produtoId) : ''
+  const endereco = r.origemCodigo ? String(r.origemCodigo) : ''
+  if (produtoId && endereco && enderecoControlado(banco, produtoId, endereco)) {
+    moverSaldo(banco, produtoId, endereco, -soma, `Separação do pedido nº ${r.pedidoVendaNumero ?? '—'} (ordem nº ${r.numero})`, usuario, String(r.id))
+    r.baixaEndereco = arredQtd((Number(r.baixaEndereco) || 0) + soma)
+    talvezRepor(banco, produtoId, endereco)
+  }
+  return { tipo: 'produto', soma, embalagem: leitura.embalagem }
 }
 
 function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Registro) {
@@ -536,8 +621,8 @@ export function tratarRequisicoes(
       if (r.tipoOperacao !== 'separacao') throw new ErroLogistica('Bipagem é da separação de pedidos.', 400)
       const valor = String(corpo.valor ?? '').trim()
       if (!valor) throw new ErroLogistica('Bipe ou digite um código.')
-      const conferiu = biparRequisicao(banco, r, valor, usuario)
-      return { corpo: { requisicao: paraTela(banco, r), conferiu } }
+      const leitura = biparRequisicao(banco, r, valor, usuario, corpo.quantidade)
+      return { corpo: { requisicao: paraTela(banco, r), conferiu: leitura.tipo, leitura } }
     }
     case 'concluir': {
       exigirResponsavel(r, usuario)
@@ -558,6 +643,7 @@ export function tratarRequisicoes(
       r.concluidoEm = agora()
       evento(r, 'concluir', 'concluida', usuario)
       if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
+      else aoConcluirRequisicaoEndereco(banco, r, usuario)
       if (r.devolucaoId) aoGuardarDevolucao(banco, r, usuario)
       distribuirSeparacoes(banco)
       break
@@ -583,6 +669,7 @@ export function tratarRequisicoes(
         const qtd = Number(valor.replace(',', '.'))
         if (!Number.isFinite(qtd) || qtd < 0) throw new ErroLogistica('Quantidade inválida.')
         r.qtdExecutada = qtd
+        r.conferidoQuantidadeEm = agora()
       } else {
         throw new ErroLogistica('Etapa de conferência desconhecida.')
       }
@@ -619,7 +706,11 @@ export function tratarRequisicoes(
       const motivo = String(corpo.motivo ?? '').trim()
       if (!motivo) throw new ErroLogistica('Informe o motivo do cancelamento.')
       evento(r, 'cancelar', 'cancelada', usuario, motivo)
-      if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
+      if (r.tipoOperacao === 'separacao') {
+        // O que já saiu do endereço precisa voltar para ele.
+        criarDevolucaoAoEndereco(banco, r, `ordem de separação nº ${r.numero} cancelada (${motivo}).`)
+        aoConcluirSeparacao(banco, r, usuario)
+      }
       distribuirSeparacoes(banco)
       break
     }
