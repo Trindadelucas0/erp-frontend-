@@ -1085,7 +1085,6 @@ function ConteudoDaPagina() {
   const flagsBooleanos: { campo: keyof FormProduto; rotulo: string }[] = [
     { campo: 'flagDevolucao', rotulo: 'Aceita devolução' },
     { campo: 'flagComissao', rotulo: 'Sujeito à comissão' },
-    { campo: 'permiteEstoqueNegativo', rotulo: 'Permite estoque negativo' },
     { campo: 'bloqueadoCompra', rotulo: 'Bloqueado para compra' },
     { campo: 'desativarAoZerarEstoque', rotulo: 'Desativar ao zerar o estoque' },
     { campo: 'bloqueadoVenda', rotulo: 'Bloqueado para venda' },
@@ -1570,6 +1569,21 @@ function ConteudoDaPagina() {
 
           {abaAtiva === 'logistica' && (
             <div className="space-y-4">
+              <div className="space-y-1">
+                <label htmlFor="produto-permitir-estoque-negativo" className="flex items-center gap-2 text-sm font-medium">
+                  <Checkbox
+                    id="produto-permitir-estoque-negativo"
+                    name="permitir-estoque-negativo"
+                    checked={form.permiteEstoqueNegativo}
+                    onCheckedChange={(v) => setForm((f) => ({ ...f, permiteEstoqueNegativo: v === true }))}
+                    disabled={camposDesabilitados}
+                  />
+                  Permitir estoque negativo
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Desmarcado: o orçamento só vira pedido se houver estoque disponível deste produto.
+                </p>
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <InputPadrao
                   rotulo="Código de barras unidade"
