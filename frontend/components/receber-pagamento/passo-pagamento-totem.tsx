@@ -10,6 +10,7 @@ import {
   formaConfirmavelNoTotem,
   formaEhCartao,
   formatarMoeda,
+  itensNaForma,
   parcelasOferecidas,
   rotuloCondicaoPagamento,
   totalNaForma,
@@ -197,10 +198,10 @@ export function PassoPagamentoTotem({
 
       {exibirItens ? (
         <ul className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-border p-4 text-base">
-          {orcamento.itens.map((item) => (
-            <li key={item.id} className="flex justify-between gap-2 border-b border-border/60 pb-2 last:border-0">
+          {itensNaForma(orcamento, forma, forma === 'cartao_credito' ? numeroParcelas : null).map((item, i) => (
+            <li key={item.id ?? i} className="flex justify-between gap-2 border-b border-border/60 pb-2 last:border-0">
               <span>
-                {item.descricao || item.codigo} · {item.quantidade} {item.unidade}
+                {item.descricao || item.codigo} · {item.quantidade} {item.unidade} × {formatarMoeda(item.precoUnitario)}
               </span>
               <span className="shrink-0">{formatarMoeda(totalLinhaOrcamento(item))}</span>
             </li>

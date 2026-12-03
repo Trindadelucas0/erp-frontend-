@@ -26,6 +26,8 @@ import {
 import {
   formaPadraoDoOrcamento,
   formatarMoeda,
+  itensNaForma,
+  percentualNaForma,
   rotuloCondicaoPagamento,
   totalLinhaOrcamento,
   totalNaForma,
@@ -122,6 +124,7 @@ function ConteudoDaPagina() {
   const totaisCredito = detalhe?.totaisPagamento?.credito ?? []
   const parcelasDoCredito = forma === 'cartao_credito' && totaisCredito.length ? parcelas ?? 1 : null
   const totalAReceber = detalhe ? totalNaForma(detalhe, forma, parcelasDoCredito) : 0
+  const percentualDaForma = detalhe ? percentualNaForma(detalhe, forma, parcelasDoCredito) : 0
   const recusaForma = detalhe ? recusaFormaNaoAceita(detalhe.formasPagamento, forma) : ''
 
   const troco = useMemo(() => {
@@ -317,15 +320,22 @@ function ConteudoDaPagina() {
                   {detalhe.data} · {nomeDoVendedor(detalhe.vendedorId, vendedores)}
                 </p>
                 <ul className="mt-4 space-y-2 text-sm">
-                  {detalhe.itens.map((item) => (
-                    <li key={item.id} className="flex justify-between gap-2 border-b border-border/60 pb-1">
+                  {itensNaForma(detalhe, forma, parcelasDoCredito).map((item, i) => (
+                    <li key={item.id ?? i} className="flex justify-between gap-2 border-b border-border/60 pb-1">
                       <span>
-                        {item.descricao || item.codigo} · {item.quantidade}
+                        {item.descricao || item.codigo} · {item.quantidade} × {formatarMoeda(item.precoUnitario)}
                       </span>
                       <span>{formatarMoeda(totalLinhaOrcamento(item))}</span>
                     </li>
                   ))}
                 </ul>
+                {percentualDaForma ? (
+                  <p role="status" className="mt-2 text-sm text-muted-foreground">
+                    Preços com {percentualDaForma > 0 ? 'acréscimo' : 'desconto'} de{' '}
+                    {Math.abs(percentualDaForma).toLocaleString('pt-BR')}%{' '}
+                    {forma === 'cartao_credito' && parcelasDoCredito ? `do crédito em ${parcelasDoCredito}x` : 'da condição de pagamento'}.
+                  </p>
+                ) : null}
                 <p className="mt-4 text-lg font-bold text-primary">
                   Total: {formatarMoeda(totalAReceber)}
                 </p>

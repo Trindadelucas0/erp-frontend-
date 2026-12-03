@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { itemNaCondicao, itemOrcamentoVazio, resumirOrcamento } from '@/lib/orcamento-layout'
 import { totalDoOrcamento } from '@/lib/vendas/reabrir-orcamento'
-import { parcelasOferecidas, totalNaForma } from '@/lib/receber-pagamento-orcamento'
+import { itensNaForma, parcelasOferecidas, percentualNaForma, totalNaForma } from '@/lib/receber-pagamento-orcamento'
 import {
   CONDICOES_PADRAO,
   descreverCondicao,
@@ -73,6 +73,17 @@ describe('Condições de pagamento', () => {
     expect(totalNaForma(o, 'cartao_credito', 3)).toBe(104)
     expect(totalNaForma(o, 'cartao_credito', null)).toBe(100)
     expect(totalNaForma({ total: 80, totaisPagamento: null }, 'cartao_credito', 3)).toBe(80)
+    // Itens com o % da forma/parcelas no preço unitário.
+    const comItens = {
+      ...o,
+      acrescimoParcelas: [0, 0, 4],
+      ajusteGeralPercentual: -5,
+      itens: [{ id: 'i', codigo: 'A', descricao: 'A', quantidade: 1, unidade: 'UN', precoUnitario: 100, percentualDesconto: 0 }],
+    }
+    expect(percentualNaForma(comItens, 'cartao_credito', 3)).toBe(4)
+    expect(itensNaForma(comItens, 'cartao_credito', 3)[0].precoUnitario).toBe(104)
+    expect(itensNaForma(comItens, 'pix', null)[0].precoUnitario).toBe(95)
+    expect(itensNaForma({ ...comItens, totaisPagamento: null }, 'pix', null)[0].precoUnitario).toBe(100)
     expect(parcelasOferecidas(o, [{ numeroParcelas: 1 }, { numeroParcelas: 12 }]).map((p) => p.numeroParcelas)).toEqual([1, 2, 3])
   })
 

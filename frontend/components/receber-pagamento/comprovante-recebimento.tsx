@@ -2,6 +2,8 @@
 
 import {
   formatarMoeda,
+  itensNaForma,
+  percentualNaForma,
   rotuloFormaParaComprovante,
   totalLinhaOrcamento,
   totalNaForma,
@@ -27,7 +29,10 @@ export function ComprovanteRecebimento({
 }: Props) {
   // Total da forma/parcelas paga (crédito parcelado leva o acréscimo da condição).
   const total = formaPagamento ? totalNaForma(orcamento, formaPagamento, numeroParcelas) : orcamento.total
-  const ajuste = orcamento.totaisPagamento ? total - (orcamento.totaisPagamento.geral ?? total) : 0
+  // Preços dos itens já com o % da condição/parcelas, como no orçamento.
+  const parcelasCobradas = formaPagamento === 'cartao_credito' ? numeroParcelas : null
+  const itens = itensNaForma(orcamento, formaPagamento, parcelasCobradas)
+  const pct = percentualNaForma(orcamento, formaPagamento, parcelasCobradas)
   const troco =
     formaPagamento === 'dinheiro' && valorRecebido != null
       ? Math.max(0, valorRecebido - total)
@@ -56,8 +61,8 @@ export function ComprovanteRecebimento({
           </tr>
         </thead>
         <tbody>
-          {orcamento.itens.map((item) => (
-            <tr key={item.id} className="border-b border-border/60">
+          {itens.map((item, i) => (
+            <tr key={item.id ?? i} className="border-b border-border/60">
               <td className="py-1 pr-2">{item.descricao || item.codigo}</td>
               <td className="py-1 pr-2 text-right">{item.quantidade}</td>
               <td className="py-1 text-right">{formatarMoeda(totalLinhaOrcamento(item))}</td>
@@ -65,13 +70,19 @@ export function ComprovanteRecebimento({
           ))}
         </tbody>
       </table>
+      {pct ? (
+        <p className="text-muted-foreground">
+          Preços com {pct > 0 ? 'acréscimo' : 'desconto'} de {Math.abs(pct).toLocaleString('pt-BR')}%{' '}
+          {parcelasCobradas ? `do crédito em ${parcelasCobradas}x` : 'da condição de pagamento'}.
+        </p>
+      ) : null}
 
       <div className="space-y-1 border-t border-border pt-2">
         <div className="flex justify-between">
           <span>Subtotal</span>
           <span>
             {formatarMoeda(
-              orcamento.itens.reduce((soma, item) => soma + totalLinhaOrcamento(item), 0)
+              itens.reduce((soma, item) => soma + totalLinhaOrcamento(item), 0)
             )}
           </span>
         </div>
@@ -83,12 +94,6 @@ export function ComprovanteRecebimento({
           <span>Frete</span>
           <span>{formatarMoeda(orcamento.valorFrete)}</span>
         </div>
-        {ajuste > 0.005 ? (
-          <div className="flex justify-between">
-            <span>Acréscimo do crédito em {numeroParcelas}x</span>
-            <span>{formatarMoeda(ajuste)}</span>
-          </div>
-        ) : null}
         <div className="flex justify-between text-base font-bold text-primary">
           <span>Total</span>
           <span>{formatarMoeda(total)}</span>

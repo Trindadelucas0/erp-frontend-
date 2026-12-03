@@ -4,6 +4,7 @@ import {
   type FormaPagamentoUi,
 } from '@/lib/receber-pagamento-desenvolvimento'
 import { OPCOES_CONDICAO_PAGAMENTO } from '@/lib/orcamento-layout'
+import { percentualDoPagamento, precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
 
 export type OrcamentoRecebimento = {
   id: string
@@ -26,6 +27,11 @@ export type OrcamentoRecebimento = {
   parcelasEscolhidas?: number | null
   /** Total nas formas sem parcelas e no crédito por quantidade de parcelas (posição 0 = 1x). */
   totaisPagamento?: { geral: number; credito: number[] } | null
+  /** Crédito: acréscimo % por parcelas (posição 0 = 1x); outras formas: ajuste geral %. */
+  acrescimoParcelas?: number[]
+  ajusteGeralPercentual?: number
+  /** % da condição gravado no orçamento (orçamento antigo usa só este). */
+  ajusteCondicaoPercentual?: number
   descontoTotal: number
   valorFrete: number
   outrasDespesas: number
@@ -86,6 +92,29 @@ export function totalNaForma(
   if (!totais) return orcamento.total
   if (forma === 'cartao_credito') return totais.credito[(parcelas || 1) - 1] ?? totais.geral
   return totais.geral
+}
+
+/** % da condição na forma/parcelas escolhida (mesma regra do total cobrado). */
+export function percentualNaForma(
+  orcamento: Pick<OrcamentoRecebimento, 'totaisPagamento' | 'acrescimoParcelas' | 'ajusteGeralPercentual' | 'ajusteCondicaoPercentual'>,
+  forma: string | null | undefined,
+  parcelas: number | null | undefined
+): number {
+  if (!orcamento.totaisPagamento) return Number(orcamento.ajusteCondicaoPercentual) || 0
+  return forma === 'cartao_credito'
+    ? percentualDoPagamento(orcamento, forma, parcelas || 1)
+    : percentualDoPagamento(orcamento, forma ?? null, null)
+}
+
+/** Itens com o % da condição embutido no preço unitário, como no orçamento. */
+export function itensNaForma(
+  orcamento: Pick<OrcamentoRecebimento, 'itens' | 'totaisPagamento' | 'acrescimoParcelas' | 'ajusteGeralPercentual' | 'ajusteCondicaoPercentual'>,
+  forma: string | null | undefined,
+  parcelas: number | null | undefined
+): OrcamentoRecebimento['itens'] {
+  const pct = percentualNaForma(orcamento, forma, parcelas)
+  if (!pct) return orcamento.itens
+  return orcamento.itens.map((item) => ({ ...item, precoUnitario: precoNaCondicao(item.precoUnitario, pct) }))
 }
 
 /** Parcelas que o crédito oferece: com condição, de 1x ao máximo dela; senão, as do cartão. */
