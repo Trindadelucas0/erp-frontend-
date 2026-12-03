@@ -20,6 +20,7 @@ import {
   descreverCondicao,
   lerPrazos,
   limparCondicao,
+  parcelasSemAcrescimo,
   rotuloFormas,
   validarCondicao,
   type CondicaoPagamento,
@@ -27,9 +28,37 @@ import {
 } from '@/lib/financeiro/condicoes-pagamento'
 
 type TipoAjuste = 'nenhum' | 'acrescimo' | 'desconto'
-type Form = { nome: string; formas: FormaPagamento[]; prazos: string; parcelasMax: string; tipoAjuste: TipoAjuste; ajuste: string; ativa: boolean }
+type Form = {
+  nome: string
+  formas: FormaPagamento[]
+  prazos: string
+  parcelasMax: string
+  /** "Sem acréscimo até" (nº de parcelas). */
+  semAcrescimoAte: string
+  /** Acréscimo de cada parcela, em texto (posição 0 = 1x); guarda as 24 para não perder ao mudar o máximo. */
+  acrescimos: string[]
+  tipoAjuste: TipoAjuste
+  ajuste: string
+  ativa: boolean
+}
 
-const FORM_VAZIO: Form = { nome: '', formas: [], prazos: '', parcelasMax: '', tipoAjuste: 'nenhum', ajuste: '', ativa: true }
+const MAX_PARCELAS = 24
+const FORM_VAZIO: Form = {
+  nome: '',
+  formas: [],
+  prazos: '',
+  parcelasMax: '',
+  semAcrescimoAte: '',
+  acrescimos: Array(MAX_PARCELAS).fill(''),
+  tipoAjuste: 'nenhum',
+  ajuste: '',
+  ativa: true,
+}
+
+const textoPercentual = (v: number) => (v ? String(v).replace('.', ',') : '')
+const lerPercentual = (t: string) => Number(t.trim().replace(',', '.')) || 0
+
+type CartaoCredito = { id: string; nomeExibicao: string; tipo: string; ativo: boolean; taxas: Array<{ numeroParcelas: number; taxaPercentual: number }> }
 
 function paraForm(c: CondicaoPagamento): Form {
   return {
@@ -37,6 +66,8 @@ function paraForm(c: CondicaoPagamento): Form {
     formas: [...c.formas],
     prazos: c.prazos.join('/'),
     parcelasMax: c.parcelasMax ? String(c.parcelasMax) : '',
+    semAcrescimoAte: c.acrescimoParcelas.length ? String(parcelasSemAcrescimo(c.acrescimoParcelas)) : '',
+    acrescimos: Array.from({ length: MAX_PARCELAS }, (_, i) => textoPercentual(c.acrescimoParcelas[i] ?? 0)),
     tipoAjuste: c.ajustePercentual > 0 ? 'acrescimo' : c.ajustePercentual < 0 ? 'desconto' : 'nenhum',
     ajuste: c.ajustePercentual ? String(Math.abs(c.ajustePercentual)).replace('.', ',') : '',
     ativa: c.ativa,
@@ -47,19 +78,27 @@ function paraForm(c: CondicaoPagamento): Form {
 function textoPrazos(c: CondicaoPagamento): string {
   const partes: string[] = []
   if (c.formas.includes('boleto') && c.prazos.length) partes.push(`Boleto ${c.prazos.join('/')} dias`)
-  if (c.formas.includes('cartao_credito') && c.parcelasMax) partes.push(`Crédito até ${c.parcelasMax}x`)
+  if (c.formas.includes('cartao_credito') && c.parcelasMax) {
+    const sem = parcelasSemAcrescimo(c.acrescimoParcelas)
+    partes.push(
+      `Crédito até ${c.parcelasMax}x` +
+        (sem >= c.acrescimoParcelas.length ? ' sem acréscimo' : sem ? ` (sem acréscimo até ${sem}x)` : ' com acréscimo')
+    )
+  }
   return partes.join(' · ') || 'À vista'
 }
 
 function deForm(f: Form, id: string): { condicao: CondicaoPagamento; erroPrazos: boolean } {
   const prazos = lerPrazos(f.prazos)
   const valor = Number(f.ajuste.replace(',', '.')) || 0
+  const semAte = Math.floor(Number(f.semAcrescimoAte)) || 0
   const condicao = limparCondicao(
     {
       nome: f.nome,
       formas: f.formas,
       prazos: prazos ?? [],
       parcelasMax: Number(f.parcelasMax),
+      acrescimoParcelas: f.acrescimos.map((t, i) => (i < semAte ? 0 : lerPercentual(t))),
       ajustePercentual: f.tipoAjuste === 'acrescimo' ? valor : f.tipoAjuste === 'desconto' ? -valor : 0,
       ativa: f.ativa,
     },
@@ -93,6 +132,36 @@ export function PainelCondicoesPagamento() {
     void carregar()
   }, [carregar])
 
+  // Cartões de crédito ativos, para "Copiar taxas do cartão" (repassar ao cliente o que a maquininha cobra).
+  const [cartoes, setCartoes] = useState<CartaoCredito[]>([])
+  const [cartaoCopiar, setCartaoCopiar] = useState('')
+  useEffect(() => {
+    clienteHttp
+      .get<{ cartoes: CartaoCredito[] }>('/cartoes-pagamento')
+      .then(({ data }) => {
+        const credito = (data.cartoes ?? []).filter((c) => c.tipo === 'credito' && c.ativo !== false && c.taxas?.length)
+        setCartoes(credito)
+        setCartaoCopiar((atual) => atual || credito[0]?.id || '')
+      })
+      .catch(() => setCartoes([]))
+  }, [])
+
+  function copiarTaxasDoCartao() {
+    const cartao = cartoes.find((c) => c.id === cartaoCopiar)
+    if (!cartao) return
+    const acrescimos = form.acrescimos.map((atual, i) => {
+      const taxa = cartao.taxas.find((t) => t.numeroParcelas === i + 1)
+      return taxa ? textoPercentual(Math.round(taxa.taxaPercentual * 100) / 100) : atual
+    })
+    const max = Math.max(...cartao.taxas.map((t) => t.numeroParcelas))
+    setForm({
+      ...form,
+      acrescimos,
+      semAcrescimoAte: '',
+      parcelasMax: form.parcelasMax || String(Math.min(MAX_PARCELAS, max)),
+    })
+  }
+
   function abrir(c?: CondicaoPagamento) {
     setAberta(c ?? 'nova')
     setForm(c ? paraForm(c) : FORM_VAZIO)
@@ -102,6 +171,9 @@ export function PainelCondicoesPagamento() {
 
   const editando = aberta && aberta !== 'nova' ? aberta : null
   const previa = deForm(form, editando?.id ?? 'nova')
+  const parcelasMaxForm = Math.min(MAX_PARCELAS, Math.max(0, Math.floor(Number(form.parcelasMax)) || 0))
+  const semAteForm = Math.max(0, Math.floor(Number(form.semAcrescimoAte)) || 0)
+  const soCreditoForm = form.formas.length === 1 && form.formas[0] === 'cartao_credito'
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
@@ -290,8 +362,109 @@ export function PainelCondicoesPagamento() {
               )}
             </div>
           )}
+          {form.formas.includes('cartao_credito') && parcelasMaxForm >= 1 && (
+            <fieldset className="space-y-3 rounded-md border border-border p-3">
+              <legend className="px-1 text-sm font-medium">Acréscimo por parcela no crédito</legend>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="condicao-sem-acrescimo-ate" className="text-sm font-medium">
+                    Sem acréscimo até
+                  </label>
+                  <select
+                    id="condicao-sem-acrescimo-ate"
+                    name="condicao-sem-acrescimo-ate"
+                    className={`${classesCampo} w-44`}
+                    value={String(Math.min(semAteForm, parcelasMaxForm))}
+                    onChange={(e) => setForm({ ...form, semAcrescimoAte: e.target.value })}
+                  >
+                    <option value="0">Todas com acréscimo</option>
+                    {Array.from({ length: parcelasMaxForm }, (_, i) => (
+                      <option key={i + 1} value={String(i + 1)}>
+                        {i + 1}x
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {cartoes.length ? (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-1">
+                      <label htmlFor="condicao-cartao-copiar" className="text-sm font-medium">
+                        Copiar taxas do cartão
+                      </label>
+                      <select
+                        id="condicao-cartao-copiar"
+                        name="condicao-cartao-copiar"
+                        className={`${classesCampo} w-52`}
+                        value={cartaoCopiar}
+                        onChange={(e) => setCartaoCopiar(e.target.value)}
+                      >
+                        {cartoes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.nomeExibicao}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button type="button" variant="outline" name="copiar-taxas-cartao" onClick={copiarTaxasDoCartao}>
+                      Copiar taxas
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="pb-2 text-xs text-muted-foreground">
+                    Para copiar taxas, cadastre um cartão de crédito em Configurações › Financeiro › Cartões de Pagamento.
+                  </p>
+                )}
+              </div>
+              {semAteForm >= parcelasMaxForm ? (
+                <p className="text-sm text-muted-foreground" role="status">
+                  Todas as parcelas (1x a {parcelasMaxForm}x) sem acréscimo.
+                </p>
+              ) : (
+                <>
+                  {semAteForm > 0 && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      {semAteForm === 1 ? '1x' : `1x a ${semAteForm}x`}: sem acréscimo.
+                    </p>
+                  )}
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+                    {Array.from({ length: parcelasMaxForm - semAteForm }, (_, k) => {
+                      const i = semAteForm + k
+                      return (
+                        <div key={i} className="flex items-center gap-2">
+                          <label htmlFor={`condicao-acrescimo-${i + 1}x`} className="w-10 shrink-0 text-right text-sm font-medium">
+                            {i + 1}x
+                          </label>
+                          <input
+                            id={`condicao-acrescimo-${i + 1}x`}
+                            name={`condicao-acrescimo-${i + 1}x`}
+                            inputMode="decimal"
+                            aria-label={`Acréscimo em ${i + 1}x (%)`}
+                            className={`${classesCampo} w-24`}
+                            placeholder="0"
+                            value={form.acrescimos[i]}
+                            onChange={(e) => {
+                              const acrescimos = [...form.acrescimos]
+                              acrescimos[i] = e.target.value
+                              setForm({ ...form, acrescimos })
+                            }}
+                          />
+                          <span className="text-sm text-muted-foreground">%</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+              <p className="text-xs text-muted-foreground">
+                O acréscimo é sobre o valor dos produtos e vale quando o cliente paga no crédito naquela quantidade de parcelas.
+              </p>
+            </fieldset>
+          )}
+          {!soCreditoForm && (
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">Acréscimo ou desconto no total</legend>
+            <legend className="text-sm font-medium">
+              {form.formas.includes('cartao_credito') ? 'Acréscimo ou desconto nas outras formas' : 'Acréscimo ou desconto no total'}
+            </legend>
             <div className="flex flex-wrap gap-4">
               {([
                 ['nenhum', 'Nenhum'],
@@ -323,6 +496,7 @@ export function PainelCondicoesPagamento() {
             )}
             <p className="text-xs text-muted-foreground">Aplicado sobre o valor dos produtos do orçamento (já com os descontos dos itens).</p>
           </fieldset>
+          )}
           <div className="flex items-start gap-2">
             <input id="condicao-ativa" name="condicao-ativa" type="checkbox" className="mt-0.5 size-4" checked={form.ativa} onChange={(e) => setForm({ ...form, ativa: e.target.checked })} />
             <label htmlFor="condicao-ativa" className="text-sm">

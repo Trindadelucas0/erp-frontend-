@@ -32,7 +32,7 @@ import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contra
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
-import { recusaFormaNaoAceita, valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
+import { percentualDoPagamento, recusaFormaNaoAceita, valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -270,6 +270,20 @@ function totalOrcamento(corpo: Record<string, unknown>): number {
 }
 
 /**
+ * Recebimento com condição cadastrada: total nas formas sem parcelas (ajuste geral) e total no
+ * crédito para cada quantidade de parcelas (acréscimo da tabela). null = orçamento antigo.
+ */
+function totaisDoPagamento(o: Registro): { geral: number; credito: number[] } | null {
+  if (!Array.isArray(o.formasPagamento) || !o.formasPagamento.length) return null
+  const base = o as Parameters<typeof percentualDoPagamento>[0]
+  const tabela = Array.isArray(o.acrescimoParcelas) ? (o.acrescimoParcelas as number[]) : []
+  return {
+    geral: totalOrcamento({ ...o, ajusteCondicaoPercentual: percentualDoPagamento(base, null, null) }),
+    credito: tabela.map((_, i) => totalOrcamento({ ...o, ajusteCondicaoPercentual: percentualDoPagamento(base, 'cartao_credito', i + 1) })),
+  }
+}
+
+/**
  * Trava de preço: item vendido abaixo do custo do produto (preço líquido com desconto)
  * só passa se quem fecha é Administrador. Devolve o motivo da recusa ou ''.
  */
@@ -335,6 +349,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     condicaoPagamentoId: orcamento.condicaoPagamentoId ?? null,
     condicaoPagamentoNome: orcamento.condicaoPagamentoNome ?? null,
     formasPagamento: Array.isArray(orcamento.formasPagamento) ? orcamento.formasPagamento : [],
+    parcelasEscolhidas: orcamento.parcelasEscolhidas ?? null,
     ajusteCondicaoPercentual: Number(orcamento.ajusteCondicaoPercentual) || 0,
     prazosBoleto: orcamento.prazosBoleto ?? [],
     parcelasCredito: orcamento.parcelasCredito ?? null,
@@ -854,6 +869,7 @@ async function rotaEspecial(
           clienteNome: o.clienteNome,
           vendedorId: o.vendedorId ?? '',
           condicaoPagamento: o.condicaoPagamento ?? '',
+          condicaoPagamentoNome: o.condicaoPagamentoNome ?? null,
           total: Number(o.total) || 0,
           prazoEntrega: o.prazoEntrega ?? 'no_ato',
           chamadoAtendente: false,
@@ -892,6 +908,7 @@ async function rotaEspecial(
             valorFrete: Number(o.valorFrete) || 0,
             outrasDespesas: Number(o.outrasDespesas) || 0,
             jaRecebido: o.status !== 'em_aberto' && !pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o),
+            totaisPagamento: totaisDoPagamento(o),
           },
         })
       }
@@ -904,17 +921,29 @@ async function rotaEspecial(
           const formasAceitas = Array.isArray(o.formasPagamento) ? (o.formasPagamento as string[]) : []
           const recusa = recusaFormaNaoAceita(formasAceitas, forma)
           if (recusa) return { erro: recusa, status: 400 }
-          const parcelasPedidas = Number(corpo.numeroParcelas ?? corpo.parcelas) || 0
           const parcelasMax = Number(o.parcelasCredito) || 0
-          if (forma === 'cartao_credito' && formasAceitas.length && parcelasMax && parcelasPedidas > parcelasMax) {
+          const parcelasPedidas =
+            forma === 'cartao_credito' ? Number(corpo.numeroParcelas ?? corpo.parcelas) || Number(o.parcelasEscolhidas) || 1 : null
+          if (parcelasPedidas && formasAceitas.length && parcelasMax && parcelasPedidas > parcelasMax) {
             return { erro: `A condição deste orçamento aceita o crédito em até ${parcelasMax}x.`, status: 400 }
           }
-          const valorRecebido = Number(corpo.valorRecebido) || Number(o.total) || 0
-          if (forma === 'dinheiro' && valorRecebido + 0.0001 < (Number(o.total) || 0)) return { erro: 'Valor recebido menor que o total.', status: 400 }
+          // Total desta forma de pagamento: no crédito, com o acréscimo da quantidade de parcelas.
+          const pct = formasAceitas.length ? percentualDoPagamento(o as Parameters<typeof percentualDoPagamento>[0], forma, parcelasPedidas) : null
+          const totalPagamento = pct === null ? Number(o.total) || 0 : totalOrcamento({ ...o, ajusteCondicaoPercentual: pct })
+          const fechadoAntes = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
+          if (fechadoAntes && Math.abs(totalPagamento - (Number(fechadoAntes.total) || 0)) > 0.005) {
+            return {
+              erro: `O pedido nº ${fechadoAntes.numero} foi fechado com o total de R$ ${(Number(fechadoAntes.total) || 0).toFixed(2).replace('.', ',')}. Nesta forma/parcelas o total seria R$ ${totalPagamento.toFixed(2).replace('.', ',')}: receba na forma combinada ou fale com o vendedor.`,
+              status: 409,
+            }
+          }
+          const valorRecebido = Number(corpo.valorRecebido) || totalPagamento
+          if (forma === 'dinheiro' && valorRecebido + 0.0001 < totalPagamento) return { erro: 'Valor recebido menor que o total.', status: 400 }
           const pagamento = {
             forma,
+            numeroParcelas: parcelasPedidas,
             valorRecebido,
-            troco: forma === 'dinheiro' ? Math.max(0, Math.round((valorRecebido - (Number(o.total) || 0)) * 100) / 100) : 0,
+            troco: forma === 'dinheiro' ? Math.max(0, Math.round((valorRecebido - totalPagamento) * 100) / 100) : 0,
             observacao: String(corpo.observacao ?? ''),
             origem: String(corpo.origem ?? 'caixa'),
             recebidoEm: new Date().toISOString(),
@@ -922,7 +951,7 @@ async function rotaEspecial(
           }
 
           // Pedido que o vendedor já fechou: o caixa recebe e a venda segue para a logística.
-          const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
+          const fechado = fechadoAntes
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
@@ -959,6 +988,12 @@ async function rotaEspecial(
           }
           const problemaPreco = vendaAbaixoDoCusto(banco, o, usuario)
           if (problemaPreco) return { erro: problemaPreco, status: 409 }
+          if (pct !== null) {
+            // O orçamento fica com o total da forma/parcelas em que foi pago.
+            o.ajusteCondicaoPercentual = pct
+            o.parcelasEscolhidas = parcelasPedidas
+            o.total = totalPagamento
+          }
           o.status = 'convertido'
           o.pedidoVenda = gerarPedidoVenda(banco, o)
           const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!

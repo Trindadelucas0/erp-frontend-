@@ -28,9 +28,12 @@ import {
   formatarMoeda,
   rotuloCondicaoPagamento,
   totalLinhaOrcamento,
+  totalNaForma,
   type OrcamentoListaReceber,
   type OrcamentoRecebimento,
 } from '@/lib/receber-pagamento-orcamento'
+import { recusaFormaNaoAceita, rotuloFormas } from '@/lib/financeiro/condicoes-pagamento'
+import { classesCampo } from '@/components/ui/classes-campo'
 import { nomeDoVendedor } from '@/lib/orcamento-layout'
 import { useVendedores } from '@/hooks/use-vendedores'
 import { clienteHttp } from '@/services/api'
@@ -114,21 +117,28 @@ function ConteudoDaPagina() {
 
   const selecionado = filtrados.find((item) => item.id === selecionadoId) ?? null
 
+  // Crédito com condição cadastrada: parcelas de 1x ao máximo, cada uma com seu acréscimo.
+  const [parcelas, setParcelas] = useState<number | null>(null)
+  const totaisCredito = detalhe?.totaisPagamento?.credito ?? []
+  const parcelasDoCredito = forma === 'cartao_credito' && totaisCredito.length ? parcelas ?? 1 : null
+  const totalAReceber = detalhe ? totalNaForma(detalhe, forma, parcelasDoCredito) : 0
+  const recusaForma = detalhe ? recusaFormaNaoAceita(detalhe.formasPagamento, forma) : ''
+
   const troco = useMemo(() => {
     if (!detalhe || forma !== 'dinheiro') return 0
     const recebido = Number(valorRecebido.replace(',', '.'))
     if (!Number.isFinite(recebido)) return 0
-    return Math.max(0, recebido - detalhe.total)
-  }, [detalhe, forma, valorRecebido])
+    return Math.max(0, recebido - totalAReceber)
+  }, [detalhe, forma, valorRecebido, totalAReceber])
 
   const podeReceber = useMemo(() => {
-    if (!detalhe || !podeCriar) return false
+    if (!detalhe || !podeCriar || recusaForma) return false
     if (forma === 'dinheiro') {
       const recebido = Number(valorRecebido.replace(',', '.'))
-      return Number.isFinite(recebido) && recebido + 0.0001 >= detalhe.total
+      return Number.isFinite(recebido) && recebido + 0.0001 >= totalAReceber
     }
     return true
-  }, [detalhe, forma, podeCriar, valorRecebido])
+  }, [detalhe, forma, podeCriar, valorRecebido, totalAReceber, recusaForma])
 
   async function carregarDetalhe(id: string, condicao: string) {
     setCarregandoDetalhe(true)
@@ -146,7 +156,8 @@ function ConteudoDaPagina() {
           ? 'dinheiro'
           : formaPadraoDoOrcamento(cond)
       )
-      setValorRecebido(String(data.orcamento.total))
+      setValorRecebido(String(data.orcamento.totaisPagamento?.geral ?? data.orcamento.total))
+      setParcelas(data.orcamento.parcelasEscolhidas ?? null)
       setObservacao('')
       setAlterarForma(false)
     } catch (falha: unknown) {
@@ -167,10 +178,12 @@ function ConteudoDaPagina() {
         origem: 'caixa'
         valorRecebido?: number
         observacao?: string
+        numeroParcelas?: number
       } = {
         formaPagamento: forma,
         origem: 'caixa',
       }
+      if (parcelasDoCredito) corpo.numeroParcelas = parcelasDoCredito
       if (forma === 'dinheiro') {
         corpo.valorRecebido = Number(valorRecebido.replace(',', '.'))
       }
@@ -280,7 +293,7 @@ function ConteudoDaPagina() {
                         {item.chamadoAtendente ? (
                           <BadgeStatus variante="pendente">Chamado</BadgeStatus>
                         ) : (
-                          rotuloCondicaoPagamento(item.condicaoPagamento)
+                          item.condicaoPagamentoNome || rotuloCondicaoPagamento(item.condicaoPagamento)
                         )}
                       </td>
                     </tr>
@@ -314,8 +327,14 @@ function ConteudoDaPagina() {
                   ))}
                 </ul>
                 <p className="mt-4 text-lg font-bold text-primary">
-                  Total: {formatarMoeda(detalhe.total)}
+                  Total: {formatarMoeda(totalAReceber)}
                 </p>
+                {detalhe.formasPagamento?.length ? (
+                  <p className="text-sm text-muted-foreground">
+                    Condição: {detalhe.condicaoPagamentoNome || rotuloFormas(detalhe.formasPagamento)} · Formas aceitas:{' '}
+                    {rotuloFormas(detalhe.formasPagamento)}
+                  </p>
+                ) : null}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <span className="text-sm text-muted-foreground">
@@ -341,7 +360,34 @@ function ConteudoDaPagina() {
                   </div>
                 ) : null}
 
-                <p className="mt-4 text-sm font-medium">Valor a receber: {formatarMoeda(detalhe.total)}</p>
+                {recusaForma ? (
+                  <p className="mt-3 text-sm text-destructive" role="alert">
+                    {recusaForma}
+                  </p>
+                ) : null}
+
+                {forma === 'cartao_credito' && totaisCredito.length ? (
+                  <div className="mt-3 max-w-xs space-y-1">
+                    <label htmlFor="receber-parcelas-credito" className="text-sm font-medium">
+                      Parcelas no crédito
+                    </label>
+                    <select
+                      id="receber-parcelas-credito"
+                      name="receber-parcelas-credito"
+                      className={classesCampo}
+                      value={String(parcelasDoCredito ?? 1)}
+                      onChange={(e) => setParcelas(Number(e.target.value))}
+                    >
+                      {totaisCredito.map((total, i) => (
+                        <option key={i + 1} value={String(i + 1)}>
+                          {i + 1}x de {formatarMoeda(Math.round((total / (i + 1)) * 100) / 100)} (total {formatarMoeda(total)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+
+                <p className="mt-4 text-sm font-medium">Valor a receber: {formatarMoeda(totalAReceber)}</p>
 
                 {forma === 'dinheiro' ? (
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -385,6 +431,7 @@ function ConteudoDaPagina() {
                     empresaNome={empresaNome}
                     orcamento={detalhe}
                     formaPagamento={ultimaFormaPaga}
+                    numeroParcelas={parcelasDoCredito}
                     valorRecebido={
                       ultimaFormaPaga === 'dinheiro'
                         ? Number(valorRecebido.replace(',', '.'))
@@ -399,6 +446,7 @@ function ConteudoDaPagina() {
                     empresaNome={empresaNome}
                     orcamento={detalhe}
                     formaPagamento={forma}
+                    numeroParcelas={parcelasDoCredito}
                     valorRecebido={
                       forma === 'dinheiro' ? Number(valorRecebido.replace(',', '.')) : null
                     }

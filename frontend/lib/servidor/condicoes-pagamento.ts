@@ -8,7 +8,7 @@
  *
  * Quem pode gravar é decidido em lib/autorizacao.ts (Configurações); ler é livre (o orçamento usa).
  */
-import { CONDICOES_PADRAO, limparCondicao, validarCondicao, type CondicaoPagamento } from '@/lib/financeiro/condicoes-pagamento'
+import { CONDICOES_PADRAO, limparCondicao, percentualDoPagamento, validarCondicao, type CondicaoPagamento } from '@/lib/financeiro/condicoes-pagamento'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -30,17 +30,30 @@ export function aplicarCondicaoNoOrcamento(banco: Banco, orcamento: Registro): v
     orcamento.condicaoPagamentoId = null
     orcamento.condicaoPagamentoNome = null
     orcamento.formasPagamento = []
+    orcamento.acrescimoParcelas = []
+    orcamento.ajusteGeralPercentual = 0
+    orcamento.parcelasEscolhidas = null
     orcamento.ajusteCondicaoPercentual = 0
     return
   }
+  const aceitaCredito = condicao.formas.includes('cartao_credito')
   orcamento.condicaoPagamentoNome = condicao.nome
   orcamento.formasPagamento = [...condicao.formas]
   // Forma principal (a primeira aceita): o que as telas antigas leem em "condicaoPagamento".
   orcamento.condicaoPagamento = condicao.formas[0] ?? ''
-  orcamento.ajusteCondicaoPercentual = condicao.ajustePercentual
   orcamento.prazosBoleto = condicao.formas.includes('boleto') ? [...condicao.prazos] : []
-  orcamento.parcelasCredito = condicao.formas.includes('cartao_credito') ? condicao.parcelasMax : null
+  orcamento.parcelasCredito = aceitaCredito ? condicao.parcelasMax : null
+  orcamento.acrescimoParcelas = aceitaCredito ? [...condicao.acrescimoParcelas] : []
+  orcamento.ajusteGeralPercentual = condicao.ajustePercentual
   if (!condicao.formas.includes('boleto')) orcamento.parametroBoletoId = null
+  // Parcelas que o vendedor previu no crédito (entre 1 e o máximo); sem isso vale o ajuste geral.
+  const escolhidas = Math.floor(Number(orcamento.parcelasEscolhidas)) || 0
+  orcamento.parcelasEscolhidas = aceitaCredito && escolhidas >= 1 && escolhidas <= (condicao.parcelasMax ?? 0) ? escolhidas : null
+  orcamento.ajusteCondicaoPercentual = percentualDoPagamento(
+    { acrescimoParcelas: condicao.acrescimoParcelas, ajusteGeralPercentual: condicao.ajustePercentual },
+    orcamento.parcelasEscolhidas ? 'cartao_credito' : null,
+    orcamento.parcelasEscolhidas as number | null
+  )
 }
 
 export async function tratarCondicoesPagamento(metodo: string, segmentos: string[], corpo: Record<string, unknown>): Promise<Resposta | null> {

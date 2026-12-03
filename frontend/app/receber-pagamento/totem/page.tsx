@@ -165,7 +165,7 @@ function ConteudoTotem() {
     setForma(formaInicial)
     setNumeroParcelas(
       formaInicial === 'cartao_credito'
-        ? (opcoesTotem.parcelasCredito[0]?.numeroParcelas ?? null)
+        ? (item.parcelasEscolhidas ?? opcoesTotem.parcelasCredito[0]?.numeroParcelas ?? null)
         : null
     )
     setModoTrocarForma(false)
@@ -317,7 +317,7 @@ function ConteudoTotem() {
   function selecionarForma(nova: FormaTotemTouch) {
     setForma(nova)
     if (nova === 'cartao_credito') {
-      setNumeroParcelas(opcoesTotem.parcelasCredito[0]?.numeroParcelas ?? null)
+      setNumeroParcelas(orcamento?.parcelasEscolhidas ?? opcoesTotem.parcelasCredito[0]?.numeroParcelas ?? null)
     } else {
       setNumeroParcelas(null)
     }

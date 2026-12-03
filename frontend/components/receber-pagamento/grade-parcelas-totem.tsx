@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils'
 
 type Props = {
   total: number
+  /** Total em N parcelas (com acréscimo da condição); sem isso, o mesmo total em todas. */
+  totalEm?: (numeroParcelas: number) => number
   parcelas: Array<{ numeroParcelas: number }>
   selecionada: number | null
   disabled?: boolean
@@ -13,6 +15,7 @@ type Props = {
 
 export function GradeParcelasTotem({
   total,
+  totalEm,
   parcelas,
   selecionada,
   disabled,
@@ -26,7 +29,9 @@ export function GradeParcelasTotem({
       <div className="grid grid-cols-2 gap-3">
         {parcelas.map((item) => {
           const ativo = selecionada === item.numeroParcelas
-          const valorParcela = total / item.numeroParcelas
+          const totalParcelado = totalEm ? totalEm(item.numeroParcelas) : total
+          const valorParcela = totalParcelado / item.numeroParcelas
+          const comAcrescimo = totalParcelado > total + 0.005
           return (
             <button
               key={item.numeroParcelas}
@@ -42,6 +47,11 @@ export function GradeParcelasTotem({
             >
               <span className="text-lg font-bold">{item.numeroParcelas}x</span>
               <span className="text-sm text-muted-foreground">{formatarMoeda(valorParcela)}</span>
+              {totalEm ? (
+                <span className="text-xs text-muted-foreground">
+                  {comAcrescimo ? `Total ${formatarMoeda(totalParcelado)}` : 'Sem acréscimo'}
+                </span>
+              ) : null}
             </button>
           )
         })}

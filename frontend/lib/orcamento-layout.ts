@@ -122,6 +122,12 @@ export type OrcamentoLayout = {
   condicaoPagamentoNome?: string | null
   /** Formas aceitas pela condição (vazio = orçamento antigo, de uma forma só). */
   formasPagamento?: string[]
+  /** Crédito: acréscimo % por quantidade de parcelas (posição 0 = 1x), copiado da condição. */
+  acrescimoParcelas?: number[]
+  /** Ajuste % da condição nas formas sem parcelas. */
+  ajusteGeralPercentual?: number
+  /** Parcelas no crédito previstas pelo vendedor (null = não definido). */
+  parcelasEscolhidas?: number | null
   /** Acréscimo (+) ou desconto (−) da condição, em % sobre os produtos. */
   ajusteCondicaoPercentual?: number
   prazoEntrega: string

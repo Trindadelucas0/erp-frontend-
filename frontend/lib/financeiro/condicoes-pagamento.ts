@@ -26,7 +26,12 @@ export type CondicaoPagamento = {
   prazos: number[]
   /** Cartão de crédito (quando aceito): número máximo de parcelas. */
   parcelasMax: number | null
-  /** Ajuste no total, em %: positivo = acréscimo, negativo = desconto. */
+  /**
+   * Cartão de crédito: acréscimo em % para cada quantidade de parcelas (posição 0 = 1x,
+   * posição 1 = 2x…), uma por parcela até o máximo. 0 = sem acréscimo.
+   */
+  acrescimoParcelas: number[]
+  /** Ajuste no total das outras formas, em %: positivo = acréscimo, negativo = desconto. */
   ajustePercentual: number
   ativa: boolean
 }
@@ -36,11 +41,11 @@ export const rotuloFormas = (formas: readonly string[]) => formas.map(rotuloForm
 
 /** Condições iniciais (sem ajuste): o sistema começa como era antes do cadastro. */
 export const CONDICOES_PADRAO: CondicaoPagamento[] = [
-  { id: 'cond-dinheiro', nome: 'Dinheiro', formas: ['dinheiro'], prazos: [], parcelasMax: null, ajustePercentual: 0, ativa: true },
-  { id: 'cond-pix', nome: 'Pix', formas: ['pix'], prazos: [], parcelasMax: null, ajustePercentual: 0, ativa: true },
-  { id: 'cond-debito', nome: 'Cartão de Débito', formas: ['cartao_debito'], prazos: [], parcelasMax: null, ajustePercentual: 0, ativa: true },
-  { id: 'cond-credito-1x', nome: 'Cartão de Crédito 1x', formas: ['cartao_credito'], prazos: [], parcelasMax: 1, ajustePercentual: 0, ativa: true },
-  { id: 'cond-boleto-30', nome: 'Boleto 30 dias', formas: ['boleto'], prazos: [30], parcelasMax: null, ajustePercentual: 0, ativa: true },
+  { id: 'cond-dinheiro', nome: 'Dinheiro', formas: ['dinheiro'], prazos: [], parcelasMax: null, acrescimoParcelas: [], ajustePercentual: 0, ativa: true },
+  { id: 'cond-pix', nome: 'Pix', formas: ['pix'], prazos: [], parcelasMax: null, acrescimoParcelas: [], ajustePercentual: 0, ativa: true },
+  { id: 'cond-debito', nome: 'Cartão de Débito', formas: ['cartao_debito'], prazos: [], parcelasMax: null, acrescimoParcelas: [], ajustePercentual: 0, ativa: true },
+  { id: 'cond-credito-1x', nome: 'Cartão de Crédito 1x', formas: ['cartao_credito'], prazos: [], parcelasMax: 1, acrescimoParcelas: [0], ajustePercentual: 0, ativa: true },
+  { id: 'cond-boleto-30', nome: 'Boleto 30 dias', formas: ['boleto'], prazos: [30], parcelasMax: null, acrescimoParcelas: [], ajustePercentual: 0, ativa: true },
 ]
 
 /** "30/60/90" → [30, 60, 90]; texto inválido → null. */
@@ -61,15 +66,48 @@ export function limparCondicao(c: CondicaoAntiga, id: string): CondicaoPagamento
   const formas = FORMAS_PAGAMENTO.map((f) => f.valor).filter((f) => pedidas.includes(f)) as FormaPagamento[]
   const aceitaBoleto = formas.includes('boleto')
   const aceitaCredito = formas.includes('cartao_credito')
+  const parcelasMax = aceitaCredito ? Math.floor(Number(c.parcelasMax ?? c.parcelas)) || null : null
+  const tabela = Array.isArray(c.acrescimoParcelas) ? c.acrescimoParcelas : []
+  // Uma posição por parcela (1x até o máximo); o que faltar fica sem acréscimo.
+  const acrescimoParcelas =
+    parcelasMax && parcelasMax >= 1 && parcelasMax <= 24
+      ? Array.from({ length: parcelasMax }, (_, i) => arred2(Number(tabela[i]) || 0))
+      : []
+  // Só crédito: o acréscimo vem da tabela de parcelas; o ajuste geral vale para as outras formas.
+  const soCredito = formas.length === 1 && aceitaCredito
   return {
     id,
     nome: String(c.nome ?? '').trim().slice(0, 60),
     formas,
     prazos: aceitaBoleto && Array.isArray(c.prazos) ? c.prazos.map((p) => Math.floor(Number(p))).slice(0, 24) : [],
-    parcelasMax: aceitaCredito ? Math.floor(Number(c.parcelasMax ?? c.parcelas)) || null : null,
-    ajustePercentual: Math.round((Number(c.ajustePercentual) || 0) * 100) / 100,
+    parcelasMax,
+    acrescimoParcelas,
+    ajustePercentual: soCredito ? 0 : arred2(Number(c.ajustePercentual) || 0),
     ativa: c.ativa !== false,
   }
+}
+
+const arred2 = (v: number) => Math.round(v * 100) / 100
+
+/** Quantas parcelas seguidas, a partir de 1x, não têm acréscimo (o campo "Sem acréscimo até"). */
+export function parcelasSemAcrescimo(acrescimoParcelas: readonly number[]): number {
+  const primeira = acrescimoParcelas.findIndex((p) => p !== 0)
+  return primeira < 0 ? acrescimoParcelas.length : primeira
+}
+
+/**
+ * % que vale para um pagamento: no crédito em N parcelas, o acréscimo da tabela da condição;
+ * nas outras formas (ou sem parcelas definidas), o ajuste geral da condição.
+ */
+export function percentualDoPagamento(
+  o: { acrescimoParcelas?: readonly number[] | null; ajusteGeralPercentual?: number | null; ajusteCondicaoPercentual?: number | null },
+  forma: string | null | undefined,
+  parcelas: number | null | undefined
+): number {
+  const tabela = o.acrescimoParcelas ?? []
+  if (forma === 'cartao_credito' && parcelas && parcelas >= 1 && parcelas <= tabela.length) return Number(tabela[parcelas - 1]) || 0
+  // Orçamento gravado antes da tabela por parcela: o ajuste da condição era um só.
+  return Number(o.ajusteGeralPercentual ?? o.ajusteCondicaoPercentual) || 0
 }
 
 export function validarCondicao(c: CondicaoPagamento, outras: readonly CondicaoPagamento[] = []): string {
@@ -84,17 +122,29 @@ export function validarCondicao(c: CondicaoPagamento, outras: readonly CondicaoP
   if (c.formas.includes('cartao_credito') && !(c.parcelasMax && c.parcelasMax >= 1 && c.parcelasMax <= 24)) {
     return 'Cartão de crédito: o prazo (máximo de parcelas) deve ser de 1 a 24.'
   }
+  const foraDaFaixa = c.acrescimoParcelas.findIndex((p) => !Number.isFinite(p) || p < 0 || p > 100)
+  if (foraDaFaixa >= 0) return `Cartão de crédito: o acréscimo de ${foraDaFaixa + 1}x deve ficar entre 0% e 100%.`
   if (!Number.isFinite(c.ajustePercentual) || c.ajustePercentual < -50 || c.ajustePercentual > 50) return 'Acréscimo/desconto entre −50% e +50%.'
   return ''
 }
 
 /** Resumo da condição, ex.: "Pix, Boleto · boleto 30/60/90 dias · desconto de 3%". */
-export function descreverCondicao(c: Pick<CondicaoPagamento, 'formas' | 'prazos' | 'parcelasMax' | 'ajustePercentual'>): string {
+export function descreverCondicao(
+  c: Pick<CondicaoPagamento, 'formas' | 'prazos' | 'parcelasMax' | 'ajustePercentual'> & { acrescimoParcelas?: readonly number[] }
+): string {
   const partes: string[] = [c.formas.length ? rotuloFormas(c.formas) : 'Nenhuma forma marcada']
   if (c.formas.includes('boleto') && c.prazos.length) partes.push(`boleto ${c.prazos.join('/')} dias`)
-  if (c.formas.includes('cartao_credito') && c.parcelasMax) partes.push(`crédito em até ${c.parcelasMax}x`)
-  if (c.ajustePercentual > 0) partes.push(`acréscimo de ${c.ajustePercentual.toLocaleString('pt-BR')}%`)
-  if (c.ajustePercentual < 0) partes.push(`desconto de ${Math.abs(c.ajustePercentual).toLocaleString('pt-BR')}%`)
+  if (c.formas.includes('cartao_credito') && c.parcelasMax) {
+    const tabela = c.acrescimoParcelas ?? []
+    const semAcrescimo = parcelasSemAcrescimo(tabela)
+    const texto = `crédito em até ${c.parcelasMax}x`
+    if (!tabela.length || semAcrescimo >= tabela.length) partes.push(`${texto} sem acréscimo`)
+    else if (semAcrescimo === 0) partes.push(`${texto} com acréscimo`)
+    else partes.push(`${texto} (sem acréscimo até ${semAcrescimo}x)`)
+  }
+  const fora = c.formas.includes('cartao_credito') ? ' nas outras formas' : ''
+  if (c.ajustePercentual > 0) partes.push(`acréscimo de ${c.ajustePercentual.toLocaleString('pt-BR')}%${fora}`)
+  if (c.ajustePercentual < 0) partes.push(`desconto de ${Math.abs(c.ajustePercentual).toLocaleString('pt-BR')}%${fora}`)
   return partes.join(' · ')
 }
 

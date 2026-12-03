@@ -39,6 +39,7 @@ import {
 import { mascaraCep } from '@/lib/documentos'
 import {
   opcoesCondicaoOrcamento,
+  percentualDoPagamento,
   rotuloFormas,
   valorCondicaoNoSelect,
   type CondicaoPagamento,
@@ -227,6 +228,27 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     orcamento.formasPagamento?.length ? orcamento.formasPagamento.includes(f) : orcamento.condicaoPagamento === f
   const aceitaBoleto = aceitaForma('boleto')
   const aceitaCredito = aceitaForma('cartao_credito')
+  // "Parcelas no crédito": cada opção já mostra a parcela e o total com o acréscimo da condição.
+  const opcoesParcelasCredito = useMemo(() => {
+    const tabela = orcamento.acrescimoParcelas ?? []
+    const formasSemParcela = (orcamento.formasPagamento ?? []).filter((f) => f !== 'cartao_credito')
+    const opcoes = [
+      {
+        value: '0',
+        label: formasSemParcela.length ? `Não definido (${rotuloFormas(formasSemParcela)} ou crédito)` : 'Não definido',
+      },
+    ]
+    tabela.forEach((pct, i) => {
+      const n = i + 1
+      const total = resumirOrcamento({ ...orcamento, valorFrete: semFrete ? 0 : orcamento.valorFrete, ajusteCondicaoPercentual: pct }).total
+      const parcela = Math.round((total / n) * 100) / 100
+      opcoes.push({
+        value: String(n),
+        label: `${n}x de ${formatarMoeda(parcela)}` + (pct ? ` (total ${formatarMoeda(total)}, +${pct.toLocaleString('pt-BR')}%)` : ' sem acréscimo'),
+      })
+    })
+    return opcoes
+  }, [orcamento, semFrete])
   const semEndereco = entregaSemEndereco(orcamento.prazoEntrega)
   const resumo = useMemo(
     () => resumirOrcamento(semFrete ? { ...orcamento, valorFrete: 0 } : orcamento),
@@ -920,6 +942,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 condicaoPagamentoNome: c.nome,
                 formasPagamento: [...c.formas],
                 condicaoPagamento: c.formas[0] ?? '',
+                acrescimoParcelas: [...c.acrescimoParcelas],
+                ajusteGeralPercentual: c.ajustePercentual,
+                parcelasEscolhidas: null,
                 ajusteCondicaoPercentual: c.ajustePercentual,
                 parametroBoletoId: boleto ? atual.parametroBoletoId ?? null : null,
                 prazosBoleto: boleto ? c.prazos : [],
@@ -956,7 +981,20 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               }} />
           </> : null}
           {aceitaCredito && orcamento.condicaoPagamentoId ? (
-            <InputPadrao rotulo="Prazo para Cartão de Crédito" name="parcelas-credito" value={orcamento.parcelasCredito ? `Até ${orcamento.parcelasCredito}x` : ''} readOnly className="bg-muted" />
+            <SelectPadrao
+              rotulo="Parcelas no crédito"
+              valor={String(orcamento.parcelasEscolhidas ?? 0)}
+              aoMudar={(valor) => {
+                const n = Number(valor) || null
+                setOrcamento((atual) => ({
+                  ...atual,
+                  parcelasEscolhidas: n,
+                  ajusteCondicaoPercentual: percentualDoPagamento(atual, n ? 'cartao_credito' : null, n),
+                }))
+              }}
+              opcoes={opcoesParcelasCredito}
+              disabled={bloqueado}
+            />
           ) : null}
           {orcamento.condicaoPagamento === 'cartao_credito' && !orcamento.condicaoPagamentoId ? <SelectPadrao rotulo="Quantidade de parcelas" obrigatorio
             valor={orcamento.parcelasCredito ? String(orcamento.parcelasCredito) : ''}
@@ -1234,7 +1272,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               {resumo.ajusteCondicao ? (
                 <div className="flex justify-between gap-3">
                   <dt>
-                    {resumo.ajusteCondicao > 0 ? 'Acréscimo' : 'Desconto'} da condição (
+                    {resumo.ajusteCondicao > 0 ? 'Acréscimo' : 'Desconto'}{' '}
+                    {orcamento.parcelasEscolhidas ? `do crédito em ${orcamento.parcelasEscolhidas}x` : 'da condição'} (
                     {Math.abs(orcamento.ajusteCondicaoPercentual ?? 0).toLocaleString('pt-BR')}%)
                   </dt>
                   <dd className="tabular-nums">

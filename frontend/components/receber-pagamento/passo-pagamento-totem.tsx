@@ -10,7 +10,9 @@ import {
   formaConfirmavelNoTotem,
   formaEhCartao,
   formatarMoeda,
+  parcelasOferecidas,
   rotuloCondicaoPagamento,
+  totalNaForma,
   totalLinhaOrcamento,
   type OrcamentoRecebimento,
 } from '@/lib/receber-pagamento-orcamento'
@@ -68,11 +70,13 @@ export function PassoPagamentoTotem({
   onVoltar,
 }: Props) {
   const formasAceitas = orcamento.formasPagamento ?? []
-  // Condição com crédito: só até o máximo de parcelas dela.
+  // Condição com crédito: de 1x ao máximo dela, cada uma com o acréscimo da tabela.
   const parcelasMax = formasAceitas.length ? orcamento.parcelasCredito ?? null : null
-  const parcelasPermitidas = parcelasMax
-    ? opcoes.parcelasCredito.filter((p) => p.numeroParcelas <= parcelasMax)
-    : opcoes.parcelasCredito
+  const parcelasPermitidas = parcelasOferecidas(
+    orcamento,
+    parcelasMax ? opcoes.parcelasCredito.filter((p) => p.numeroParcelas <= parcelasMax) : opcoes.parcelasCredito
+  )
+  const totalAPagar = totalNaForma(orcamento, forma, numeroParcelas)
   const creditoDisponivel = parcelasPermitidas.length > 0
   const formaUi = forma as FormaPagamentoUi
   const creditoSemParcela = forma === 'cartao_credito' && !numeroParcelas
@@ -82,7 +86,12 @@ export function PassoPagamentoTotem({
     <div className="flex flex-1 flex-col gap-5 print:hidden">
       <div className="rounded-2xl border border-border bg-card p-5">
         <p className="text-sm text-muted-foreground">Total do pedido</p>
-        <p className="text-4xl font-bold text-primary">{formatarMoeda(orcamento.total)}</p>
+        <p className="text-4xl font-bold text-primary">{formatarMoeda(totalAPagar)}</p>
+        {orcamento.totaisPagamento && Math.abs(totalAPagar - orcamento.totaisPagamento.geral) > 0.005 ? (
+          <p className="text-sm text-muted-foreground">
+            Com acréscimo do crédito em {numeroParcelas}x (sem parcelar: {formatarMoeda(orcamento.totaisPagamento.geral)})
+          </p>
+        ) : null}
         <p className="mt-2 text-base text-foreground">
           {orcamento.clienteNome}
           <span className="text-muted-foreground"> · </span>
@@ -149,7 +158,8 @@ export function PassoPagamentoTotem({
 
       {forma === 'cartao_credito' && !modoTrocarForma && creditoDisponivel ? (
         <GradeParcelasTotem
-          total={orcamento.total}
+          total={orcamento.totaisPagamento?.geral ?? orcamento.total}
+          totalEm={orcamento.totaisPagamento ? (n) => totalNaForma(orcamento, 'cartao_credito', n) : undefined}
           parcelas={parcelasPermitidas}
           selecionada={numeroParcelas}
           disabled={gravando}
@@ -197,7 +207,7 @@ export function PassoPagamentoTotem({
           ))}
           <li className="flex justify-between pt-2 font-semibold text-primary">
             <span>Total</span>
-            <span>{formatarMoeda(orcamento.total)}</span>
+            <span>{formatarMoeda(totalAPagar)}</span>
           </li>
         </ul>
       ) : null}

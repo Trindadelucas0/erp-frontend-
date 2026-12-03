@@ -4,6 +4,7 @@ import {
   formatarMoeda,
   rotuloFormaParaComprovante,
   totalLinhaOrcamento,
+  totalNaForma,
   type OrcamentoRecebimento,
 } from '@/lib/receber-pagamento-orcamento'
 
@@ -24,9 +25,12 @@ export function ComprovanteRecebimento({
   valorRecebido,
   pago = false,
 }: Props) {
+  // Total da forma/parcelas paga (crédito parcelado leva o acréscimo da condição).
+  const total = formaPagamento ? totalNaForma(orcamento, formaPagamento, numeroParcelas) : orcamento.total
+  const ajuste = orcamento.totaisPagamento ? total - (orcamento.totaisPagamento.geral ?? total) : 0
   const troco =
     formaPagamento === 'dinheiro' && valorRecebido != null
-      ? Math.max(0, valorRecebido - orcamento.total)
+      ? Math.max(0, valorRecebido - total)
       : null
 
   return (
@@ -79,9 +83,15 @@ export function ComprovanteRecebimento({
           <span>Frete</span>
           <span>{formatarMoeda(orcamento.valorFrete)}</span>
         </div>
+        {ajuste > 0.005 ? (
+          <div className="flex justify-between">
+            <span>Acréscimo do crédito em {numeroParcelas}x</span>
+            <span>{formatarMoeda(ajuste)}</span>
+          </div>
+        ) : null}
         <div className="flex justify-between text-base font-bold text-primary">
           <span>Total</span>
-          <span>{formatarMoeda(orcamento.total)}</span>
+          <span>{formatarMoeda(total)}</span>
         </div>
       </div>
 

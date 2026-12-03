@@ -22,6 +22,10 @@ export type OrcamentoRecebimento = {
   formasPagamento?: string[]
   /** Com condição cadastrada que aceita crédito: máximo de parcelas. */
   parcelasCredito?: number | null
+  /** Parcelas no crédito previstas no orçamento. */
+  parcelasEscolhidas?: number | null
+  /** Total nas formas sem parcelas e no crédito por quantidade de parcelas (posição 0 = 1x). */
+  totaisPagamento?: { geral: number; credito: number[] } | null
   descontoTotal: number
   valorFrete: number
   outrasDespesas: number
@@ -45,6 +49,7 @@ export type OrcamentoListaReceber = {
   clienteNome: string
   vendedorId: string
   condicaoPagamento: string
+  condicaoPagamentoNome?: string | null
   total: number
   chamadoAtendente: boolean
   vendaChamadoId: string | null
@@ -66,6 +71,31 @@ export function formaConfirmavelNoTotem(condicao: string, formaEscolhida: FormaP
   void condicao
   if (formaEscolhida === 'dinheiro' || formaEscolhida === 'boleto') return false
   return true
+}
+
+/**
+ * Valor a cobrar: com condição cadastrada, o crédito em N parcelas leva o acréscimo da tabela
+ * e as outras formas o ajuste geral; orçamento antigo, o total gravado.
+ */
+export function totalNaForma(
+  orcamento: Pick<OrcamentoRecebimento, 'total' | 'totaisPagamento'>,
+  forma: string,
+  parcelas: number | null | undefined
+): number {
+  const totais = orcamento.totaisPagamento
+  if (!totais) return orcamento.total
+  if (forma === 'cartao_credito') return totais.credito[(parcelas || 1) - 1] ?? totais.geral
+  return totais.geral
+}
+
+/** Parcelas que o crédito oferece: com condição, de 1x ao máximo dela; senão, as do cartão. */
+export function parcelasOferecidas(
+  orcamento: Pick<OrcamentoRecebimento, 'totaisPagamento'>,
+  doCartao: ReadonlyArray<{ numeroParcelas: number }>
+): Array<{ numeroParcelas: number }> {
+  const credito = orcamento.totaisPagamento?.credito ?? []
+  if (credito.length) return credito.map((_, i) => ({ numeroParcelas: i + 1 }))
+  return [...doCartao]
 }
 
 export function formaEhCartao(forma: FormaPagamentoUi) {
