@@ -39,7 +39,18 @@ import { percentualDoPagamento, precoNaCondicao, recusaFormaNaoAceita } from '@/
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
-import { gerarContasDaVenda, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import { ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import {
+  cartaoDoRecebimento,
+  emitirBoletosDaVenda,
+  lancarDinheiroNoTurno,
+  tratarCartoesPagamento,
+  tratarParametrosBoleto,
+  tratarTurnosCaixa,
+  turnoAbertoDe,
+  type BoletoGerado,
+} from '@/lib/servidor/recebimento'
+import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
@@ -115,6 +126,11 @@ const RECURSOS: Record<string, Recurso> = {
     plural: 'recorrencias',
     singular: 'recorrencia',
   },
+  // Recebimento: adquirentes (CRUD genérico); cartões, boletos e turnos têm rotas próprias (lib/servidor/recebimento.ts).
+  adquirentes: { colecao: 'adquirentes', plural: 'adquirentes', singular: 'adquirente' },
+  'cartoes-pagamento': { colecao: 'cartoesPagamento', plural: 'cartoes', singular: 'cartao' },
+  'parametros-boleto': { colecao: 'parametrosBoleto', plural: 'parametros', singular: 'parametro' },
+  'turnos-caixa': { colecao: 'turnosCaixa', plural: 'turnos', singular: 'turno' },
 }
 
 /** Coleções que recebem número sequencial ao criar. */
@@ -965,12 +981,39 @@ async function rotaEspecial(
           }
           const valorRecebido = Number(corpo.valorRecebido) || totalPagamento
           if (forma === 'dinheiro' && valorRecebido + 0.0001 < totalPagamento) return { erro: 'Valor recebido menor que o total.', status: 400 }
+          // Dinheiro entra no turno do caixa de quem recebe: precisa ter turno aberto.
+          const turno = forma === 'dinheiro' ? turnoAbertoDe(banco, String(usuario.id)) : undefined
+          if (forma === 'dinheiro' && !turno) {
+            return { erro: 'Abra o turno do caixa (botão Abrir turno, no alto da tela) antes de receber em dinheiro.', status: 409 }
+          }
+          // Cartão: recebíveis da adquirente com a retenção da configuração do cartão.
+          let recebiveis: RecebiveisCartao | null = null
+          const cartao = forma === 'cartao_credito' || forma === 'cartao_debito' ? cartaoDoRecebimento(banco, forma, corpo.cartaoId) : null
+          if (cartao) {
+            const calculo = calcularRecebiveisCartao(cartao, totalPagamento, parcelasPedidas ?? 1, hojeLocalFinanceiro())
+            if ('erro' in calculo) return { erro: calculo.erro, status: 409 }
+            recebiveis = calculo
+          }
+          let boletos: BoletoGerado[] = []
+          const financeiroDaVenda = (pedidoAlvo: Registro) => {
+            if (cartao && recebiveis) gerarRecebiveisCartao(banco, pedidoAlvo, cartao, recebiveis, forma)
+            if (forma === 'boleto') boletos = emitirBoletosDaVenda(banco, pedidoAlvo)
+            if (turno) lancarDinheiroNoTurno(banco, turno, pedidoAlvo, totalPagamento)
+          }
+          const resumoFinanceiro = () => ({
+            turnoCaixa: turno ? { id: turno.id, numero: turno.numero } : null,
+            cartao: cartao && recebiveis ? { id: cartao.id, nome: rotuloCartao(cartao), ...recebiveis } : null,
+            boletos,
+          })
           const pagamento = {
             forma,
             numeroParcelas: parcelasPedidas,
             valorRecebido,
             troco: forma === 'dinheiro' ? Math.max(0, Math.round((valorRecebido - totalPagamento) * 100) / 100) : 0,
             observacao: String(corpo.observacao ?? ''),
+            cartaoId: cartao?.id ?? null,
+            cartaoNome: cartao ? rotuloCartao(cartao) : null,
+            turnoCaixaId: turno?.id ?? null,
             origem: String(corpo.origem ?? 'caixa'),
             recebidoEm: new Date().toISOString(),
             recebidoPor: String(usuario.nome ?? ''),
@@ -981,7 +1024,8 @@ async function rotaEspecial(
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
-            quitarContasDaVenda(banco, fechado, forma)
+            if (!cartao) quitarContasDaVenda(banco, fechado, forma)
+            financeiroDaVenda(fechado)
             let nota: unknown = null
             let avisoNota: string | null = null
             if (momentoDaNota(fechado.prazoEntrega as string | null) === 'pagamento' && !fechado.notaFiscal) {
@@ -990,7 +1034,7 @@ async function rotaEspecial(
               else avisoNota = r.aviso
             }
             const log = iniciarLogistica(banco, fechado, usuario)
-            return { venda: { id: fechado.id, numero: Number(fechado.numero), separacoes: log.separacoes, nota, avisoNota: [avisoNota, log.aviso].filter(Boolean).join(' ') || null } }
+            return { venda: { id: fechado.id, numero: Number(fechado.numero), separacoes: log.separacoes, nota, avisoNota: [avisoNota, log.aviso].filter(Boolean).join(' ') || null, financeiro: resumoFinanceiro() } }
           }
 
           if ((o.status ?? 'em_aberto') !== 'em_aberto') return { erro: `O orçamento nº ${o.numero} já foi recebido ou fechado.`, status: 409 }
@@ -1025,7 +1069,8 @@ async function rotaEspecial(
           const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!
           pedido.pagamento = pagamento
           // Financeiro: venda recebida no caixa = conta a receber já paga (boleto: parcelas em aberto).
-          gerarContasDaVenda(banco, pedido, { pago: forma !== 'boleto', forma })
+          if (!cartao) gerarContasDaVenda(banco, pedido, { pago: forma !== 'boleto', forma })
+          financeiroDaVenda(pedido)
           let nota: unknown = null
           let avisoNota: string | null = null
           // No ato: a nota sai no pagamento; o estoque físico só sai quando o cliente leva (após a separação).
@@ -1037,7 +1082,11 @@ async function rotaEspecial(
             avisoNota = `A nota fiscal deste pedido sai na saída do estoque (${pedido.prazoEntrega === 'entregar' ? 'entrega' : pedido.prazoEntrega === 'a_retirar' ? 'retirada' : 'encomenda'}).`
           }
           const log = iniciarLogistica(banco, pedido, usuario)
-          return { venda: { id: pedido.id, numero: Number(pedido.numero), separacoes: log.separacoes, nota, avisoNota: [avisoNota, log.aviso].filter(Boolean).join(' ') || null } }
+          return { venda: { id: pedido.id, numero: Number(pedido.numero), separacoes: log.separacoes, nota, avisoNota: [avisoNota, log.aviso].filter(Boolean).join(' ') || null, financeiro: resumoFinanceiro() } }
+        }).catch((falha: unknown) => {
+          // Falha no boleto/cartão depois de começar: nada foi gravado.
+          if (falha instanceof ErroRecebimento) return { erro: falha.message, status: falha.status }
+          throw falha
         })
         if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
         return json(resultado, 201)
@@ -1477,6 +1526,16 @@ async function rotear(
   if (integracao) return json(integracao.corpo, integracao.status)
   const focus = await tratarFocusNfe(req.method, segmentos, corpo)
   if (focus) return json(focus.corpo, focus.status)
+
+  if (segmentos[0] === 'turnos-caixa') {
+    const ehAdmin = montarPerfilPessoa(await lerBanco(), usuario).ehAdmin
+    const turnos = await tratarTurnosCaixa(req.method, segmentos, corpo, usuario, ehAdmin)
+    if (turnos) return json(turnos.corpo, turnos.status)
+  }
+  const cartoes = await tratarCartoesPagamento(req.method, segmentos, req.nextUrl.searchParams, corpo)
+  if (cartoes) return json(cartoes.corpo, cartoes.status)
+  const parametrosBoleto = await tratarParametrosBoleto(req.method, segmentos, req.nextUrl.searchParams, corpo)
+  if (parametrosBoleto) return json(parametrosBoleto.corpo, parametrosBoleto.status)
 
   const baixas = await tratarBaixas(req.method, segmentos, corpo, usuario)
   if (baixas) return json(baixas.corpo, baixas.status)

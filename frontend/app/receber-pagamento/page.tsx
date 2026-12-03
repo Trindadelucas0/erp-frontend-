@@ -39,6 +39,48 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { nomeDoVendedor } from '@/lib/orcamento-layout'
 import { useVendedores } from '@/hooks/use-vendedores'
 import { clienteHttp } from '@/services/api'
+import { TurnoCaixaCard, type TurnoCaixa } from '@/components/receber-pagamento/turno-caixa'
+import {
+  calcularRecebiveisCartao,
+  rotuloCartao,
+  tipoCartaoDaForma,
+  type ConfigCartao,
+  type RecebiveisCartao,
+} from '@/lib/financeiro/recebimento-cartao'
+
+type FinanceiroDaVenda = {
+  turnoCaixa: { numero: number } | null
+  cartao: (RecebiveisCartao & { nome: string }) | null
+  boletos: { codigo: string; vencimento: string; valor: number; linhaDigitavel: string }[]
+}
+
+function dataBr(iso: string) {
+  const [a, m, d] = iso.slice(0, 10).split('-')
+  return `${d}/${m}/${a}`
+}
+
+function hojeIsoLocal() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Texto do que o recebimento gerou no financeiro (turno, recebíveis do cartão, boletos). */
+function fraseFinanceiro(f: FinanceiroDaVenda | undefined): string {
+  if (!f) return ''
+  const partes: string[] = []
+  if (f.turnoCaixa) partes.push(`Dinheiro lançado no turno do caixa nº ${f.turnoCaixa.numero}.`)
+  if (f.cartao) {
+    const datas = f.cartao.parcelas.map((p) => `${dataBr(p.vencimento)} ${formatarMoeda(p.valorLiquido)}`).join('; ')
+    partes.push(
+      `Cartão ${f.cartao.nome}: ${f.cartao.parcelas.length} conta(s) a receber da adquirente, retenção ${formatarMoeda(f.cartao.totalRetido)}, líquido ${formatarMoeda(f.cartao.totalLiquido)} (${datas}).`
+    )
+  }
+  if (f.boletos.length) {
+    const lista = f.boletos.map((b) => `${b.codigo} vence ${dataBr(b.vencimento)} ${formatarMoeda(b.valor)}, linha ${b.linhaDigitavel}`).join('; ')
+    partes.push(`Boleto(s) de teste gerado(s): ${lista}.`)
+  }
+  return partes.join(' ')
+}
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 
 type VendaPaga = {
@@ -73,6 +115,17 @@ function ConteudoDaPagina() {
   const [aviso, setAviso] = useState('')
   const [ultimaFormaPaga, setUltimaFormaPaga] = useState<string | null>(null)
   const [notaEmitida, setNotaEmitida] = useState<NotaFiscal | null>(null)
+  const [turnoAberto, setTurnoAberto] = useState<TurnoCaixa | null>(null)
+  const [versaoTurno, setVersaoTurno] = useState(0)
+  const [cartoes, setCartoes] = useState<ConfigCartao[]>([])
+  const [cartaoId, setCartaoId] = useState('')
+
+  useEffect(() => {
+    clienteHttp
+      .get<{ cartoes: ConfigCartao[] }>('/cartoes-pagamento')
+      .then(({ data }) => setCartoes(data.cartoes ?? []))
+      .catch(() => setCartoes([]))
+  }, [])
 
   const empresaNome = useMemo(() => {
     const empresaId = typeof window !== 'undefined' ? localStorage.getItem('empresaAtivaId') : null
@@ -127,6 +180,23 @@ function ConteudoDaPagina() {
   const percentualDaForma = detalhe ? percentualNaForma(detalhe, forma, parcelasDoCredito) : 0
   const recusaForma = detalhe ? recusaFormaNaoAceita(detalhe.formasPagamento, forma) : ''
 
+  // Cartão: qual configuração (bandeira/adquirente) e quanto fica retido.
+  const tipoCartao = tipoCartaoDaForma(forma)
+  const cartoesDoTipo = useMemo(() => cartoes.filter((c) => c.tipo === tipoCartao && c.ativo !== false), [cartoes, tipoCartao])
+  const cartaoEscolhido = cartoesDoTipo.find((c) => c.id === cartaoId) ?? cartoesDoTipo[0] ?? null
+  const previaCartao =
+    tipoCartao && cartaoEscolhido && totalAReceber > 0
+      ? calcularRecebiveisCartao(cartaoEscolhido, totalAReceber, parcelasDoCredito ?? 1, hojeIsoLocal())
+      : null
+  const recusaCartao = !tipoCartao
+    ? ''
+    : !cartaoEscolhido
+      ? `Nenhum cartão de ${tipoCartao === 'debito' ? 'débito' : 'crédito'} ativo. Cadastre em Configurações › Financeiro › Cartões de pagamento.`
+      : previaCartao && 'erro' in previaCartao
+        ? previaCartao.erro
+        : ''
+  const recusaDinheiro = forma === 'dinheiro' && !turnoAberto ? 'Abra o turno do caixa (no alto da tela) para receber em dinheiro.' : ''
+
   const troco = useMemo(() => {
     if (!detalhe || forma !== 'dinheiro') return 0
     const recebido = Number(valorRecebido.replace(',', '.'))
@@ -135,13 +205,13 @@ function ConteudoDaPagina() {
   }, [detalhe, forma, valorRecebido, totalAReceber])
 
   const podeReceber = useMemo(() => {
-    if (!detalhe || !podeCriar || recusaForma) return false
+    if (!detalhe || !podeCriar || recusaForma || recusaCartao || recusaDinheiro) return false
     if (forma === 'dinheiro') {
       const recebido = Number(valorRecebido.replace(',', '.'))
       return Number.isFinite(recebido) && recebido + 0.0001 >= totalAReceber
     }
     return true
-  }, [detalhe, forma, podeCriar, valorRecebido, totalAReceber, recusaForma])
+  }, [detalhe, forma, podeCriar, valorRecebido, totalAReceber, recusaForma, recusaCartao, recusaDinheiro])
 
   async function carregarDetalhe(id: string, condicao: string) {
     setCarregandoDetalhe(true)
@@ -182,18 +252,20 @@ function ConteudoDaPagina() {
         valorRecebido?: number
         observacao?: string
         numeroParcelas?: number
+        cartaoId?: string
       } = {
         formaPagamento: forma,
         origem: 'caixa',
       }
       if (parcelasDoCredito) corpo.numeroParcelas = parcelasDoCredito
+      if (tipoCartao && cartaoEscolhido) corpo.cartaoId = cartaoEscolhido.id
       if (forma === 'dinheiro') {
         corpo.valorRecebido = Number(valorRecebido.replace(',', '.'))
       }
       if (observacao.trim()) corpo.observacao = observacao.trim()
 
       const { data } = await clienteHttp.post<{
-        venda: { separacoes: number[]; numero?: number; nota?: NotaFiscal | null; avisoNota?: string | null }
+        venda: { separacoes: number[]; numero?: number; nota?: NotaFiscal | null; avisoNota?: string | null; financeiro?: FinanceiroDaVenda }
       }>(`/receber-pagamento/orcamentos/${detalhe.id}`, corpo)
       setUltimaFormaPaga(forma)
       const v = data.venda
@@ -202,12 +274,14 @@ function ConteudoDaPagina() {
         [
           v.numero ? `Pagamento recebido. Pedido de venda nº ${v.numero} criado.` : 'Pagamento recebido.',
           v.nota ? `Nota fiscal nº ${v.nota.numero} emitida.` : v.avisoNota ?? '',
+          fraseFinanceiro(v.financeiro),
           fraseSeparacoes(v.separacoes ?? []),
         ]
           .filter(Boolean)
           .join(' ')
       )
       carregar()
+      if (forma === 'dinheiro') setVersaoTurno((n) => n + 1)
       if (v.nota) {
         setNotaEmitida(v.nota)
         window.setTimeout(() => window.print(), 400)
@@ -235,6 +309,8 @@ function ConteudoDaPagina() {
           {aviso}
         </p>
       ) : null}
+
+      <TurnoCaixaCard podeOperar={podeCriar} aoMudar={setTurnoAberto} versao={versaoTurno} />
 
       <div className="grid gap-6 xl:grid-cols-[1fr_1.1fr]">
         <CardPadrao
@@ -395,6 +471,46 @@ function ConteudoDaPagina() {
                       ))}
                     </select>
                   </div>
+                ) : null}
+
+                {tipoCartao && cartoesDoTipo.length ? (
+                  <div className="mt-3 max-w-md space-y-1">
+                    <label htmlFor="receber-cartao" className="text-sm font-medium">
+                      Cartão (bandeira e adquirente)
+                    </label>
+                    <select
+                      id="receber-cartao"
+                      name="receber-cartao"
+                      className={classesCampo}
+                      value={cartaoEscolhido?.id ?? ''}
+                      onChange={(e) => setCartaoId(e.target.value)}
+                    >
+                      {cartoesDoTipo.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {rotuloCartao(c)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+                {previaCartao && !('erro' in previaCartao) ? (
+                  <p className="mt-2 text-sm text-muted-foreground" role="status">
+                    Retenção do cartão: {previaCartao.taxa.taxaPercentual.toLocaleString('pt-BR')}%
+                    {previaCartao.taxa.valorFixo ? ` + ${formatarMoeda(previaCartao.taxa.valorFixo)}` : ''} ={' '}
+                    {formatarMoeda(previaCartao.totalRetido)}. A adquirente paga {formatarMoeda(previaCartao.totalLiquido)}:{' '}
+                    {previaCartao.parcelas.map((p) => `${dataBr(p.vencimento)} ${formatarMoeda(p.valorLiquido)}`).join('; ')}.
+                  </p>
+                ) : null}
+                {forma === 'boleto' ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Ao receber, o boleto sai pelo parâmetro padrão de Configurações › Integrações › Boleto (só homologação: números de
+                    teste, sem registro no banco).
+                  </p>
+                ) : null}
+                {recusaCartao || recusaDinheiro ? (
+                  <p className="mt-3 text-sm text-destructive" role="alert">
+                    {recusaCartao || recusaDinheiro}
+                  </p>
                 ) : null}
 
                 <p className="mt-4 text-sm font-medium">Valor a receber: {formatarMoeda(totalAReceber)}</p>

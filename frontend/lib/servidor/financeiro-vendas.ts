@@ -8,6 +8,7 @@
  *    sobrar (venda já paga) vira conta a pagar de reembolso ao cliente.
  */
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { rotuloCartao, type ConfigCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 
 const arred = (v: number) => Math.round(v * 100) / 100
 
@@ -89,6 +90,98 @@ function novaConta(base: {
   }
 }
 
+/** Falha do recebimento: lançada dentro da gravação para nada ser gravado. */
+export class ErroRecebimento extends Error {
+  constructor(mensagem: string, public status = 409) {
+    super(mensagem)
+  }
+}
+
+/** Contas do cliente referentes ao pedido (sem os recebíveis da adquirente). */
+function contasDoClienteNoPedido(banco: Banco, pedido: Registro): Registro[] {
+  return colecao(banco, 'contasAReceber').filter((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id && !c.cartao)
+}
+
+/**
+ * Venda paga com cartão: o cliente não deve mais nada (as contas dele no pedido são
+ * canceladas) e a adquirente passa a dever, uma conta por parcela, já com a retenção.
+ */
+export function gerarRecebiveisCartao(
+  banco: Banco,
+  pedido: Registro,
+  cartao: ConfigCartao,
+  recebiveis: RecebiveisCartao,
+  forma: string
+): Registro[] {
+  const contas = colecao(banco, 'contasAReceber')
+  const adquirente = colecao(banco, 'adquirentes').find((a) => a.id === cartao.adquirenteId)
+  const pessoa = {
+    id: (adquirente?.id as string) ?? null,
+    nome: String(adquirente?.nome ?? cartao.adquirente?.nome ?? cartao.nomeExibicao),
+    nomeFantasia: (adquirente?.nomeFantasia as string) ?? null,
+    documento: (adquirente?.cnpj as string) ?? null,
+  }
+  const planoVenda = plano(banco, /venda de mercadoria/i, '1.1')
+  const cliente = pessoaDoCliente(banco, pedido)
+  const n = recebiveis.parcelas.length
+  const rotulo = rotuloCartao(cartao)
+  const taxaTexto = `${String(recebiveis.taxa.taxaPercentual).replace('.', ',')}%${recebiveis.taxa.valorFixo ? ` + R$ ${recebiveis.taxa.valorFixo.toFixed(2).replace('.', ',')}` : ''}`
+  const criadas = recebiveis.parcelas.map((p) => {
+    const conta = novaConta({
+      codigo: proximoCodigo(contas, 'CR'),
+      pessoa,
+      plano: planoVenda,
+      numeroDocumento: n > 1 ? `PV ${pedido.numero} ${p.numero}/${n}` : `PV ${pedido.numero}`,
+      vencimento: p.vencimento,
+      valor: p.valorBruto,
+      pago: false,
+      observacao: `${forma === 'cartao_debito' ? 'Débito' : 'Crédito'} ${rotulo}, parcela ${p.numero}/${n} do pedido nº ${pedido.numero} (cliente ${cliente.nome}). Retenção do cartão ${taxaTexto}: R$ ${p.valorRetido.toFixed(2).replace('.', ',')}.`,
+      origem: 'pedido_venda',
+      origemId: String(pedido.id),
+    })
+    conta.valorDesconto = p.valorRetido
+    conta.valorLiquido = p.valorLiquido
+    conta.saldoDevedor = p.valorLiquido
+    conta.cartao = {
+      cartaoId: cartao.id,
+      nome: cartao.nomeExibicao,
+      adquirenteId: cartao.adquirenteId,
+      adquirenteNome: pessoa.nome,
+      forma,
+      parcela: p.numero,
+      totalParcelas: n,
+      taxaPercentual: recebiveis.taxa.taxaPercentual,
+      valorFixo: recebiveis.taxa.valorFixo,
+      prazoDias: recebiveis.taxa.prazoDias,
+      valorBruto: p.valorBruto,
+      valorRetido: p.valorRetido,
+      clienteId: cliente.id,
+      clienteNome: cliente.nome,
+    }
+    contas.push(conta)
+    return conta
+  })
+  // O cliente pagou: as contas dele neste pedido (pedido fechado antes) deixam de valer.
+  const codigos = criadas.map((c) => c.codigo).join(', ')
+  for (const c of contasDoClienteNoPedido(banco, pedido)) {
+    if (c.status !== 'aberto' && c.status !== 'parcial') continue
+    c.status = 'cancelado'
+    c.saldoDevedor = 0
+    c.observacao = `${c.observacao ?? ''} Pago com cartão no caixa: o valor passa a ser recebido da adquirente (${codigos}).`.trim()
+    c.updatedAt = new Date().toISOString()
+  }
+  pedido.parcelasPagamento = recebiveis.parcelas.map((p) => ({ numero: p.numero, dias: 0, valor: p.valorBruto, vencimento: p.vencimento }))
+  return criadas
+}
+
+/** Boletos que a venda vai ter: as contas do cliente em aberto no pedido. */
+export function contasParaBoleto(banco: Banco, pedido: Registro): Registro[] {
+  return contasDoClienteNoPedido(banco, pedido).filter((c) => (c.status === 'aberto' || c.status === 'parcial') && !c.boleto)
+}
+
+/** Data de hoje (fuso do computador). */
+export { hojeLocal as hojeLocalFinanceiro }
+
 /** Gera as contas a receber de um pedido de venda (uma vez por pedido). */
 export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pago: boolean; forma?: string }): Registro[] {
   const contas = colecao(banco, 'contasAReceber')
@@ -156,7 +249,7 @@ export function quitarContasDaVenda(banco: Banco, pedido: Registro, forma: strin
   const hoje = hojeLocal()
   let quitadas = 0
   for (const conta of colecao(banco, 'contasAReceber')) {
-    if (conta.origem !== 'pedido_venda' || conta.origemId !== pedido.id) continue
+    if (conta.origem !== 'pedido_venda' || conta.origemId !== pedido.id || conta.cartao) continue
     if (conta.status !== 'aberto' && conta.status !== 'parcial') continue
     const saldo = Number(conta.saldoDevedor) || 0
     conta.valorPagoPrincipal = arred((Number(conta.valorPagoPrincipal) || 0) + saldo)
@@ -182,7 +275,7 @@ export function lancarDevolucaoNoFinanceiro(
   let restante = arred(devolucao.total)
   let abatido = 0
   const abertas = colecao(banco, 'contasAReceber')
-    .filter((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id && (c.status === 'aberto' || c.status === 'parcial'))
+    .filter((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id && !c.cartao && (c.status === 'aberto' || c.status === 'parcial'))
     .sort((a, b) => String(b.vencimento).localeCompare(String(a.vencimento)))
   for (const conta of abertas) {
     if (restante <= 0) break

@@ -199,7 +199,7 @@ export async function tratarConsultasFinanceiras(metodo: string, caminho: string
         id: m.id,
         data: m.data,
         contaNome: String(contas.find((c) => c.id === m.contaId)?.nome ?? ''),
-        origem: m.origem === 'contas-a-receber' ? 'receber' : 'pagar',
+        origem: m.origem === 'contas-a-receber' || m.origem === 'turno-caixa' ? 'receber' : 'pagar',
         documento: null,
         descricao: String(m.descricao ?? ''),
         pessoa: null,

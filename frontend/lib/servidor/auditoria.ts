@@ -14,7 +14,7 @@ import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco
 const DIRETORIO_DADOS = path.join(process.cwd(), 'dados')
 const CAMINHO_AUDITORIA = path.join(DIRETORIO_DADOS, 'auditoria.jsonl')
 const TAMANHO_MAXIMO = 20 * 1024 * 1024
-const SENSIVEIS = /senha|password|token|apiToken|senhaHash|segredo/i
+const SENSIVEIS = /senha|password|token|apiToken|senhaHash|segredo|secret|certificadoBase64/i
 
 function limparSensiveis(v: unknown, profundidade = 0): unknown {
   if (profundidade > 4) return '…'

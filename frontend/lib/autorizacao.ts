@@ -56,6 +56,10 @@ const REGRAS: Record<string, RegraRecurso> = {
   'planos-financeiros': { modulo: 'financeiro' },
   cfops: { modulo: 'financeiro' },
   'recorrencias-financeiras': { modulo: 'financeiro' },
+  // Configuração do recebimento: ler é livre (o caixa escolhe o cartão); gravar é do financeiro.
+  adquirentes: { modulo: 'financeiro' },
+  'cartoes-pagamento': { modulo: 'financeiro' },
+  'parametros-boleto': { modulo: 'financeiro' },
   configuracoes: { modulo: 'configuracoes' },
   // Condições de pagamento: ler é livre (o orçamento escolhe); gravar é de configurações.
   'condicoes-pagamento': { modulo: 'configuracoes' },
@@ -121,7 +125,7 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
   // Ações com permissão própria.
   if (metodo !== 'GET') {
-    if (recurso === 'receber-pagamento') {
+    if (recurso === 'receber-pagamento' || recurso === 'turnos-caixa') {
       return perfil.permissoes.includes('vendas:create') ? '' : 'Sem permissão para esta ação (vendas:create).'
     }
     // Gerar o pedido a partir da sugestão é criar pedido de compra.
