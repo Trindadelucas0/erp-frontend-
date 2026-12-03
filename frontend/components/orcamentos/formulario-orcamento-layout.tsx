@@ -40,7 +40,6 @@ import { mascaraCep } from '@/lib/documentos'
 import {
   opcoesCondicaoOrcamento,
   percentualDoPagamento,
-  rotuloFormas,
   valorCondicaoNoSelect,
   type CondicaoPagamento,
 } from '@/lib/financeiro/condicoes-pagamento'
@@ -942,14 +941,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             placeholder="Escolha uma condição"
             disabled={bloqueado}
           />
-          {orcamento.condicaoPagamentoId ? (
-            <p role="status" className="self-end pb-2 text-sm text-muted-foreground">
-              Formas aceitas: {rotuloFormas(orcamento.formasPagamento ?? []) || '—'}
-              {orcamento.ajusteCondicaoPercentual
-                ? ` · ${orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de ${Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% já no preço unitário dos itens`
-                : ''}
-            </p>
-          ) : null}
           {aceitaBoleto ? <>
             <SelectPadrao rotulo="Parâmetro de boleto" obrigatorio valor={orcamento.parametroBoletoId ?? ''}
               aoMudar={(id) => atualizar('parametroBoletoId', id)}
