@@ -229,27 +229,18 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     orcamento.formasPagamento?.length ? orcamento.formasPagamento.includes(f) : orcamento.condicaoPagamento === f
   const aceitaBoleto = aceitaForma('boleto')
   const aceitaCredito = aceitaForma('cartao_credito')
-  // "Parcelas no crédito": cada opção já mostra a parcela e o total com o acréscimo da condição.
+  // "Parcelas no crédito": só a quantidade (1x, 2x, 3x...), sem valores.
   const opcoesParcelasCredito = useMemo(() => {
     const tabela = orcamento.acrescimoParcelas ?? []
     const formasSemParcela = (orcamento.formasPagamento ?? []).filter((f) => f !== 'cartao_credito')
-    const opcoes = [
+    return [
       {
         value: '0',
         label: formasSemParcela.length ? `Não definido (${rotuloFormas(formasSemParcela)} ou crédito)` : 'Não definido',
       },
+      ...tabela.map((_, i) => ({ value: String(i + 1), label: `${i + 1}x` })),
     ]
-    tabela.forEach((pct, i) => {
-      const n = i + 1
-      const total = resumirOrcamento({ ...orcamento, valorFrete: semFrete ? 0 : orcamento.valorFrete, ajusteCondicaoPercentual: pct }).total
-      const parcela = Math.round((total / n) * 100) / 100
-      opcoes.push({
-        value: String(n),
-        label: `${n}x de ${formatarMoeda(parcela)}` + (pct ? ` (total ${formatarMoeda(total)}, +${pct.toLocaleString('pt-BR')}%)` : ' sem acréscimo'),
-      })
-    })
-    return opcoes
-  }, [orcamento, semFrete])
+  }, [orcamento.acrescimoParcelas, orcamento.formasPagamento])
   const semEndereco = entregaSemEndereco(orcamento.prazoEntrega)
   const resumo = useMemo(
     () => resumirOrcamento(semFrete ? { ...orcamento, valorFrete: 0 } : orcamento),
