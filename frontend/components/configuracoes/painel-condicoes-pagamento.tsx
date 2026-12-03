@@ -20,27 +20,35 @@ import {
   descreverCondicao,
   lerPrazos,
   limparCondicao,
-  rotuloForma,
+  rotuloFormas,
   validarCondicao,
   type CondicaoPagamento,
   type FormaPagamento,
 } from '@/lib/financeiro/condicoes-pagamento'
 
 type TipoAjuste = 'nenhum' | 'acrescimo' | 'desconto'
-type Form = { nome: string; forma: FormaPagamento; prazos: string; parcelas: string; tipoAjuste: TipoAjuste; ajuste: string; ativa: boolean }
+type Form = { nome: string; formas: FormaPagamento[]; prazos: string; parcelasMax: string; tipoAjuste: TipoAjuste; ajuste: string; ativa: boolean }
 
-const FORM_VAZIO: Form = { nome: '', forma: 'pix', prazos: '', parcelas: '1', tipoAjuste: 'nenhum', ajuste: '', ativa: true }
+const FORM_VAZIO: Form = { nome: '', formas: [], prazos: '', parcelasMax: '', tipoAjuste: 'nenhum', ajuste: '', ativa: true }
 
 function paraForm(c: CondicaoPagamento): Form {
   return {
     nome: c.nome,
-    forma: c.forma,
+    formas: [...c.formas],
     prazos: c.prazos.join('/'),
-    parcelas: c.parcelas ? String(c.parcelas) : '1',
+    parcelasMax: c.parcelasMax ? String(c.parcelasMax) : '',
     tipoAjuste: c.ajustePercentual > 0 ? 'acrescimo' : c.ajustePercentual < 0 ? 'desconto' : 'nenhum',
     ajuste: c.ajustePercentual ? String(Math.abs(c.ajustePercentual)).replace('.', ',') : '',
     ativa: c.ativa,
   }
+}
+
+/** Coluna "Prazos": boleto em dias e crédito em até N parcelas; sem os dois, à vista. */
+function textoPrazos(c: CondicaoPagamento): string {
+  const partes: string[] = []
+  if (c.formas.includes('boleto') && c.prazos.length) partes.push(`Boleto ${c.prazos.join('/')} dias`)
+  if (c.formas.includes('cartao_credito') && c.parcelasMax) partes.push(`Crédito até ${c.parcelasMax}x`)
+  return partes.join(' · ') || 'À vista'
 }
 
 function deForm(f: Form, id: string): { condicao: CondicaoPagamento; erroPrazos: boolean } {
@@ -49,15 +57,15 @@ function deForm(f: Form, id: string): { condicao: CondicaoPagamento; erroPrazos:
   const condicao = limparCondicao(
     {
       nome: f.nome,
-      forma: f.forma,
+      formas: f.formas,
       prazos: prazos ?? [],
-      parcelas: Number(f.parcelas),
+      parcelasMax: Number(f.parcelasMax),
       ajustePercentual: f.tipoAjuste === 'acrescimo' ? valor : f.tipoAjuste === 'desconto' ? -valor : 0,
       ativa: f.ativa,
     },
     id
   )
-  return { condicao, erroPrazos: f.forma === 'boleto' && prazos === null }
+  return { condicao, erroPrazos: f.formas.includes('boleto') && prazos === null }
 }
 
 export function PainelCondicoesPagamento() {
@@ -153,8 +161,8 @@ export function PainelCondicoesPagamento() {
             <thead>
               <tr className="border-b border-border bg-muted/50">
                 <Th>Condição</Th>
-                <Th>Forma</Th>
-                <Th>Prazos / parcelas</Th>
+                <Th>Formas aceitas</Th>
+                <Th>Prazos</Th>
                 <Th>Acréscimo / desconto</Th>
                 <Th>Situação</Th>
               </tr>
@@ -165,10 +173,8 @@ export function PainelCondicoesPagamento() {
               {lista?.map((c) => (
                 <LinhaTabelaClicavel key={c.id} aoClicar={() => abrir(c)} ariaLabel={`Abrir condição ${c.nome}`} desabilitada={!podeEditar}>
                   <td className="px-2 py-2 font-medium">{c.nome}</td>
-                  <td className="px-2 py-2">{rotuloForma(c.forma)}</td>
-                  <td className="px-2 py-2 text-muted-foreground">
-                    {c.forma === 'boleto' ? `${c.prazos.join('/')} dias` : c.forma === 'cartao_credito' ? `${c.parcelas}x` : 'À vista'}
-                  </td>
+                  <td className="px-2 py-2">{rotuloFormas(c.formas) || '—'}</td>
+                  <td className="px-2 py-2 text-muted-foreground">{textoPrazos(c)}</td>
                   <td className="px-2 py-2 text-muted-foreground">
                     {c.ajustePercentual > 0
                       ? `Acréscimo de ${c.ajustePercentual.toLocaleString('pt-BR')}%`
@@ -225,36 +231,65 @@ export function PainelCondicoesPagamento() {
               onChange={(e) => setForm({ ...form, nome: e.target.value })}
             />
           </div>
-          <div className="grid items-end gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="condicao-forma" className="text-sm font-medium">
-                Forma de pagamento
-              </label>
-              <select id="condicao-forma" name="condicao-forma" className={classesCampo} value={form.forma} onChange={(e) => setForm({ ...form, forma: e.target.value as FormaPagamento })}>
-                {FORMAS_PAGAMENTO.map((f) => (
-                  <option key={f.valor} value={f.valor}>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">
+              Formas de pagamento aceitas<span className="text-destructive"> *</span>
+            </legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {FORMAS_PAGAMENTO.map((f) => (
+                <div key={f.valor} className="flex items-center gap-2">
+                  <input
+                    id={`condicao-forma-${f.valor}`}
+                    name={`condicao-forma-${f.valor}`}
+                    type="checkbox"
+                    className="size-4"
+                    checked={form.formas.includes(f.valor)}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        formas: e.target.checked ? [...form.formas, f.valor] : form.formas.filter((x) => x !== f.valor),
+                      })
+                    }
+                  />
+                  <label htmlFor={`condicao-forma-${f.valor}`} className="text-sm">
                     {f.rotulo}
-                  </option>
-                ))}
-              </select>
+                  </label>
+                </div>
+              ))}
             </div>
-            {form.forma === 'boleto' && (
-              <div className="space-y-1">
-                <label htmlFor="condicao-prazos" className="text-sm font-medium">
-                  Prazos em dias<span className="text-destructive"> *</span>
-                </label>
-                <input id="condicao-prazos" name="condicao-prazos" className={classesCampo} placeholder="Ex.: 30/60/90" value={form.prazos} onChange={(e) => setForm({ ...form, prazos: e.target.value })} />
-              </div>
-            )}
-            {form.forma === 'cartao_credito' && (
-              <div className="space-y-1">
-                <label htmlFor="condicao-parcelas" className="text-sm font-medium">
-                  Número de parcelas<span className="text-destructive"> *</span>
-                </label>
-                <input id="condicao-parcelas" name="condicao-parcelas" type="number" min={1} max={24} className={classesCampo} value={form.parcelas} onChange={(e) => setForm({ ...form, parcelas: e.target.value })} />
-              </div>
-            )}
-          </div>
+            <p className="text-xs text-muted-foreground">Marque uma ou mais. No recebimento, só as formas marcadas são aceitas.</p>
+          </fieldset>
+          {(form.formas.includes('boleto') || form.formas.includes('cartao_credito')) && (
+            <div className="grid items-start gap-3 sm:grid-cols-2">
+              {form.formas.includes('boleto') && (
+                <div className="space-y-1">
+                  <label htmlFor="condicao-prazos" className="text-sm font-medium">
+                    Prazos do boleto em dias<span className="text-destructive"> *</span>
+                  </label>
+                  <input id="condicao-prazos" name="condicao-prazos" className={classesCampo} placeholder="Ex.: 30/60/90" value={form.prazos} onChange={(e) => setForm({ ...form, prazos: e.target.value })} />
+                </div>
+              )}
+              {form.formas.includes('cartao_credito') && (
+                <div className="space-y-1">
+                  <label htmlFor="condicao-parcelas-max" className="text-sm font-medium">
+                    Prazo para Cartão de Crédito<span className="text-destructive"> *</span>
+                  </label>
+                  <input
+                    id="condicao-parcelas-max"
+                    name="condicao-parcelas-max"
+                    type="number"
+                    min={1}
+                    max={24}
+                    className={classesCampo}
+                    placeholder="Ex.: 10"
+                    value={form.parcelasMax}
+                    onChange={(e) => setForm({ ...form, parcelasMax: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">Número máximo de parcelas aceito (de 1 a 24).</p>
+                </div>
+              )}
+            </div>
+          )}
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Acréscimo ou desconto no total</legend>
             <div className="flex flex-wrap gap-4">

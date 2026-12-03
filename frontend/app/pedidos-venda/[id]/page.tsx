@@ -10,6 +10,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
 import { rotuloCondicaoPagamento } from '@/lib/receber-pagamento-orcamento'
+import { rotuloFormas } from '@/lib/financeiro/condicoes-pagamento'
 import { clienteHttp } from '@/services/api'
 import { CardEntregaPedido } from '@/components/pedidos-venda/card-entrega-pedido'
 import { entregaSemEndereco } from '@/lib/orcamento-layout'
@@ -21,6 +22,8 @@ type Pedido = {
   data: string
   clienteNome: string
   condicaoPagamento: string
+  condicaoPagamentoNome?: string | null
+  formasPagamento?: string[]
   parametroBoletoNome?: string | null
   prazosBoleto?: number[]
   parcelasCredito?: number | null
@@ -50,7 +53,7 @@ function Conteudo({ id }: { id: string }) {
     <div className="space-y-4">
       <Button variant="ghost" onClick={() => router.push('/pedidos-venda')}><ArrowLeft className="size-4"/>Voltar</Button>
       <TituloPagina caminho="Vendas > Pedidos de venda" subtitulo={`Origem: orçamento ${pedido.orcamento.numero}`}>Pedido de venda {pedido.numero}</TituloPagina>
-      <CardPadrao compacto titulo="Dados do pedido"><div className="grid gap-3 sm:grid-cols-3"><div><span className="text-xs text-muted-foreground">Cliente</span><p>{pedido.clienteNome}</p></div><div><span className="text-xs text-muted-foreground">Data</span><p>{pedido.data.split('-').reverse().join('/')}</p></div><div><span className="text-xs text-muted-foreground">Condição</span><p>{rotuloCondicaoPagamento(pedido.condicaoPagamento)}{pedido.parcelasCredito ? ` · ${pedido.parcelasCredito}x` : ''}</p>{pedido.parametroBoletoNome ? <p className="text-sm">{pedido.parametroBoletoNome} · {pedido.prazosBoleto?.join('/')} dias</p> : null}</div></div></CardPadrao>
+      <CardPadrao compacto titulo="Dados do pedido"><div className="grid gap-3 sm:grid-cols-3"><div><span className="text-xs text-muted-foreground">Cliente</span><p>{pedido.clienteNome}</p></div><div><span className="text-xs text-muted-foreground">Data</span><p>{pedido.data.split('-').reverse().join('/')}</p></div><div><span className="text-xs text-muted-foreground">Condição</span><p>{pedido.condicaoPagamentoNome ? `${pedido.condicaoPagamentoNome} (${rotuloFormas(pedido.formasPagamento ?? [])})` : rotuloCondicaoPagamento(pedido.condicaoPagamento)}{pedido.parcelasCredito ? ` · ${pedido.condicaoPagamentoNome ? 'crédito até ' : ''}${pedido.parcelasCredito}x` : ''}</p>{pedido.parametroBoletoNome ? <p className="text-sm">{pedido.parametroBoletoNome} · {pedido.prazosBoleto?.join('/')} dias</p> : null}</div></div></CardPadrao>
       <CardNotaPedido pedido={{ ...pedido, id }} aoMudar={carregar} />
       {pedido.endereco && pedido.prazoEntrega && !entregaSemEndereco(pedido.prazoEntrega) ? (
         <CardEntregaPedido endereco={pedido.endereco} calculoFrete={pedido.calculoFrete} valorFrete={pedido.valorFrete} />

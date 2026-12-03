@@ -32,7 +32,7 @@ import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contra
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
-import { valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
+import { recusaFormaNaoAceita, valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -333,6 +333,8 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     orcamento: { numero: orcamento.numero },
     condicaoPagamento: orcamento.condicaoPagamento,
     condicaoPagamentoId: orcamento.condicaoPagamentoId ?? null,
+    condicaoPagamentoNome: orcamento.condicaoPagamentoNome ?? null,
+    formasPagamento: Array.isArray(orcamento.formasPagamento) ? orcamento.formasPagamento : [],
     ajusteCondicaoPercentual: Number(orcamento.ajusteCondicaoPercentual) || 0,
     prazosBoleto: orcamento.prazosBoleto ?? [],
     parcelasCredito: orcamento.parcelasCredito ?? null,
@@ -898,6 +900,15 @@ async function rotaEspecial(
           const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
           if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
           const forma = String(corpo.formaPagamento ?? o.condicaoPagamento ?? '')
+          // Condição cadastrada: só as formas aceitas e, no crédito, até o máximo de parcelas.
+          const formasAceitas = Array.isArray(o.formasPagamento) ? (o.formasPagamento as string[]) : []
+          const recusa = recusaFormaNaoAceita(formasAceitas, forma)
+          if (recusa) return { erro: recusa, status: 400 }
+          const parcelasPedidas = Number(corpo.numeroParcelas ?? corpo.parcelas) || 0
+          const parcelasMax = Number(o.parcelasCredito) || 0
+          if (forma === 'cartao_credito' && formasAceitas.length && parcelasMax && parcelasPedidas > parcelasMax) {
+            return { erro: `A condição deste orçamento aceita o crédito em até ${parcelasMax}x.`, status: 400 }
+          }
           const valorRecebido = Number(corpo.valorRecebido) || Number(o.total) || 0
           if (forma === 'dinheiro' && valorRecebido + 0.0001 < (Number(o.total) || 0)) return { erro: 'Valor recebido menor que o total.', status: 400 }
           const pagamento = {

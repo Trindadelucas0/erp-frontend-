@@ -15,6 +15,7 @@ import {
   type OrcamentoRecebimento,
 } from '@/lib/receber-pagamento-orcamento'
 import type { FormaPagamentoUi } from '@/lib/receber-pagamento-desenvolvimento'
+import { recusaFormaNaoAceita, rotuloFormas } from '@/lib/financeiro/condicoes-pagamento'
 import {
   normalizarFormaTotemTouch,
   type FormaTotemTouch,
@@ -66,9 +67,16 @@ export function PassoPagamentoTotem({
   onChamarAtendente,
   onVoltar,
 }: Props) {
-  const creditoDisponivel = opcoes.parcelasCredito.length > 0
+  const formasAceitas = orcamento.formasPagamento ?? []
+  // Condição com crédito: só até o máximo de parcelas dela.
+  const parcelasMax = formasAceitas.length ? orcamento.parcelasCredito ?? null : null
+  const parcelasPermitidas = parcelasMax
+    ? opcoes.parcelasCredito.filter((p) => p.numeroParcelas <= parcelasMax)
+    : opcoes.parcelasCredito
+  const creditoDisponivel = parcelasPermitidas.length > 0
   const formaUi = forma as FormaPagamentoUi
   const creditoSemParcela = forma === 'cartao_credito' && !numeroParcelas
+  const recusaForma = recusaFormaNaoAceita(formasAceitas, forma)
 
   return (
     <div className="flex flex-1 flex-col gap-5 print:hidden">
@@ -80,7 +88,13 @@ export function PassoPagamentoTotem({
           <span className="text-muted-foreground"> · </span>
           {orcamento.numero}
         </p>
-        {orcamento.condicaoPagamento ? (
+        {formasAceitas.length ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            Condição no orçamento: {orcamento.condicaoPagamentoNome || rotuloFormas(formasAceitas)} · Formas aceitas:{' '}
+            {rotuloFormas(formasAceitas)}
+            {parcelasMax ? ` · crédito em até ${parcelasMax}x` : ''}
+          </p>
+        ) : orcamento.condicaoPagamento ? (
           <p className="mt-2 text-sm text-muted-foreground">
             Condição no orçamento: {rotuloCondicaoPagamento(orcamento.condicaoPagamento)}
           </p>
@@ -136,7 +150,7 @@ export function PassoPagamentoTotem({
       {forma === 'cartao_credito' && !modoTrocarForma && creditoDisponivel ? (
         <GradeParcelasTotem
           total={orcamento.total}
-          parcelas={opcoes.parcelasCredito}
+          parcelas={parcelasPermitidas}
           selecionada={numeroParcelas}
           disabled={gravando}
           onSelecionar={onParcelas}
@@ -146,6 +160,12 @@ export function PassoPagamentoTotem({
       {forma === 'cartao_credito' && !creditoDisponivel && !modoTrocarForma ? (
         <p className="text-center text-sm text-muted-foreground">
           Cadastre cartões de crédito em Configurações → Financeiro → Cartões de Pagamento.
+        </p>
+      ) : null}
+
+      {recusaForma && !modoTrocarForma ? (
+        <p className="text-center text-base text-destructive" role="alert">
+          {recusaForma}
         </p>
       ) : null}
 
@@ -187,7 +207,7 @@ export function PassoPagamentoTotem({
           <BotaoPrimario
             type="button"
             className="min-h-16 w-full text-xl"
-            disabled={gravando || creditoSemParcela}
+            disabled={gravando || creditoSemParcela || !!recusaForma}
             onClick={onConfirmar}
           >
             {rotuloAcaoPagamento(forma, gravando)}

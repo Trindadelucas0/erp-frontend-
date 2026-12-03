@@ -28,13 +28,19 @@ export function aplicarCondicaoNoOrcamento(banco: Banco, orcamento: Registro): v
   const condicao = id ? condicoesPagamento(banco).find((c) => c.id === id) : undefined
   if (!condicao) {
     orcamento.condicaoPagamentoId = null
+    orcamento.condicaoPagamentoNome = null
+    orcamento.formasPagamento = []
     orcamento.ajusteCondicaoPercentual = 0
     return
   }
-  orcamento.condicaoPagamento = condicao.forma
+  orcamento.condicaoPagamentoNome = condicao.nome
+  orcamento.formasPagamento = [...condicao.formas]
+  // Forma principal (a primeira aceita): o que as telas antigas leem em "condicaoPagamento".
+  orcamento.condicaoPagamento = condicao.formas[0] ?? ''
   orcamento.ajusteCondicaoPercentual = condicao.ajustePercentual
-  orcamento.prazosBoleto = condicao.forma === 'boleto' ? [...condicao.prazos] : []
-  orcamento.parcelasCredito = condicao.forma === 'cartao_credito' ? condicao.parcelas : null
+  orcamento.prazosBoleto = condicao.formas.includes('boleto') ? [...condicao.prazos] : []
+  orcamento.parcelasCredito = condicao.formas.includes('cartao_credito') ? condicao.parcelasMax : null
+  if (!condicao.formas.includes('boleto')) orcamento.parametroBoletoId = null
 }
 
 export async function tratarCondicoesPagamento(metodo: string, segmentos: string[], corpo: Record<string, unknown>): Promise<Resposta | null> {

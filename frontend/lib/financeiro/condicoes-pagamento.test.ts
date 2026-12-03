@@ -7,6 +7,7 @@ import {
   lerPrazos,
   limparCondicao,
   opcoesCondicaoOrcamento,
+  recusaFormaNaoAceita,
   validarCondicao,
   valorAjusteCondicao,
   valorCondicaoNoSelect,
@@ -19,25 +20,36 @@ describe('Condições de pagamento', () => {
     expect(lerPrazos('')).toEqual([])
     expect(lerPrazos('30,60')).toBeNull()
     // Pix não guarda prazos nem parcelas.
-    expect(limparCondicao({ nome: ' Pix ', forma: 'pix', prazos: [30], parcelas: 3 }, 'x')).toMatchObject({ nome: 'Pix', prazos: [], parcelas: null })
+    expect(limparCondicao({ nome: ' Pix ', formas: ['pix'], prazos: [30], parcelasMax: 3 }, 'x')).toMatchObject({ nome: 'Pix', prazos: [], parcelasMax: null })
+    // Formato antigo (uma forma, "parcelas") vira a lista; forma repetida/desconhecida some.
+    expect(limparCondicao({ nome: 'C', forma: 'cartao_credito', parcelas: 6 } as never, 'c')).toMatchObject({ formas: ['cartao_credito'], parcelasMax: 6 })
+    expect(limparCondicao({ nome: 'V', formas: ['boleto', 'pix', 'pix', 'cheque'] as never, prazos: [30] }, 'v').formas).toEqual(['pix', 'boleto'])
   })
 
   it('validações', () => {
-    const base = limparCondicao({ nome: 'Boleto 30/60', forma: 'boleto', prazos: [30, 60] }, 'b')
+    const base = limparCondicao({ nome: 'Boleto 30/60', formas: ['boleto'], prazos: [30, 60] }, 'b')
     expect(validarCondicao(base)).toBe('')
+    expect(validarCondicao({ ...base, formas: [] })).toMatch(/pelo menos uma forma/)
     expect(validarCondicao({ ...base, prazos: [] })).toMatch(/prazos/)
     expect(validarCondicao({ ...base, prazos: [60, 30] })).toMatch(/crescentes/)
     expect(validarCondicao({ ...base, nome: '' })).toMatch(/nome/)
     expect(validarCondicao({ ...base, ajustePercentual: 80 })).toMatch(/50%/)
-    expect(validarCondicao(limparCondicao({ nome: 'Crédito', forma: 'cartao_credito', parcelas: 0 }, 'c'))).toMatch(/parcelas/)
+    expect(validarCondicao(limparCondicao({ nome: 'Crédito', formas: ['cartao_credito'], parcelasMax: 0 }, 'c'))).toMatch(/máximo de parcelas/)
     expect(validarCondicao({ ...base, id: 'outra', nome: 'boleto 30/60' }, [base])).toMatch(/Já existe/)
     expect(CONDICOES_PADRAO.every((c) => validarCondicao(c, CONDICOES_PADRAO) === '')).toBe(true)
   })
 
+  it('recebimento só aceita as formas da condição', () => {
+    expect(recusaFormaNaoAceita(['pix', 'boleto'], 'pix')).toBe('')
+    expect(recusaFormaNaoAceita(['pix', 'boleto'], 'dinheiro')).toBe('Dinheiro não é aceito na condição deste orçamento. Formas aceitas: Pix, Boleto.')
+    // Orçamento antigo (sem lista): qualquer forma.
+    expect(recusaFormaNaoAceita([], 'dinheiro')).toBe('')
+  })
+
   it('descrição e ajuste no total', () => {
-    expect(descreverCondicao({ forma: 'boleto', prazos: [30, 60, 90], parcelas: null, ajustePercentual: 0 })).toBe('Boleto · 30/60/90 dias')
-    expect(descreverCondicao({ forma: 'pix', prazos: [], parcelas: null, ajustePercentual: -5 })).toBe('Pix · desconto de 5%')
-    expect(descreverCondicao({ forma: 'cartao_credito', prazos: [], parcelas: 10, ajustePercentual: 3 })).toBe('Cartão de Crédito · 10x · acréscimo de 3%')
+    expect(descreverCondicao({ formas: ['boleto'], prazos: [30, 60, 90], parcelasMax: null, ajustePercentual: 0 })).toBe('Boleto · boleto 30/60/90 dias')
+    expect(descreverCondicao({ formas: ['pix'], prazos: [], parcelasMax: null, ajustePercentual: -5 })).toBe('Pix · desconto de 5%')
+    expect(descreverCondicao({ formas: ['pix', 'cartao_credito'], prazos: [], parcelasMax: 10, ajustePercentual: 3 })).toBe('Pix, Cartão de Crédito · crédito em até 10x · acréscimo de 3%')
     expect(valorAjusteCondicao(1000, -5)).toBe(-50)
     expect(valorAjusteCondicao(647.8, 3)).toBe(19.43)
     expect(valorAjusteCondicao(1000, 0)).toBe(0)

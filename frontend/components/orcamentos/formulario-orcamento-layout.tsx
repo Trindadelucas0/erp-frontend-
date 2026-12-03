@@ -39,6 +39,7 @@ import {
 import { mascaraCep } from '@/lib/documentos'
 import {
   opcoesCondicaoOrcamento,
+  rotuloFormas,
   valorCondicaoNoSelect,
   type CondicaoPagamento,
 } from '@/lib/financeiro/condicoes-pagamento'
@@ -221,6 +222,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([])
   const bloqueado = orcamento.status === 'expirado' || orcamento.status === 'convertido' || orcamento.status === 'perdido'
   const semFrete = entregaSemFrete(orcamento.prazoEntrega)
+  // Condição cadastrada: vale a lista de formas aceitas; orçamento antigo: a forma única.
+  const aceitaForma = (f: string) =>
+    orcamento.formasPagamento?.length ? orcamento.formasPagamento.includes(f) : orcamento.condicaoPagamento === f
+  const aceitaBoleto = aceitaForma('boleto')
+  const aceitaCredito = aceitaForma('cartao_credito')
   const semEndereco = entregaSemEndereco(orcamento.prazoEntrega)
   const resumo = useMemo(
     () => resumirOrcamento(semFrete ? { ...orcamento, valorFrete: 0 } : orcamento),
@@ -907,28 +913,33 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             aoMudar={(valor) => {
               const c = condicoes.find((x) => x.id === valor)
               if (!c) return
+              const boleto = c.formas.includes('boleto')
               setOrcamento((atual) => ({
                 ...atual,
                 condicaoPagamentoId: c.id,
-                condicaoPagamento: c.forma,
+                condicaoPagamentoNome: c.nome,
+                formasPagamento: [...c.formas],
+                condicaoPagamento: c.formas[0] ?? '',
                 ajusteCondicaoPercentual: c.ajustePercentual,
-                parametroBoletoId: c.forma === atual.condicaoPagamento ? atual.parametroBoletoId ?? null : null,
-                prazosBoleto: c.forma === 'boleto' ? c.prazos : [],
-                parcelasCredito: c.forma === 'cartao_credito' ? c.parcelas : null,
+                parametroBoletoId: boleto ? atual.parametroBoletoId ?? null : null,
+                prazosBoleto: boleto ? c.prazos : [],
+                parcelasCredito: c.formas.includes('cartao_credito') ? c.parcelasMax : null,
               }))
-              setPrazosTexto(c.forma === 'boleto' ? c.prazos.join('/') : '')
+              setPrazosTexto(boleto ? c.prazos.join('/') : '')
             }}
             opcoes={opcoesCondicaoOrcamento(condicoes, orcamento)}
             placeholder="Escolha uma condição"
             disabled={bloqueado}
           />
-          {orcamento.ajusteCondicaoPercentual ? (
+          {orcamento.condicaoPagamentoId ? (
             <p role="status" className="self-end pb-2 text-sm text-muted-foreground">
-              {orcamento.ajusteCondicaoPercentual > 0 ? 'Acréscimo' : 'Desconto'} da condição:{' '}
-              {Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% sobre os produtos
+              Formas aceitas: {rotuloFormas(orcamento.formasPagamento ?? []) || '—'}
+              {orcamento.ajusteCondicaoPercentual
+                ? ` · ${orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de ${Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% sobre os produtos`
+                : ''}
             </p>
           ) : null}
-          {orcamento.condicaoPagamento === 'boleto' ? <>
+          {aceitaBoleto ? <>
             <SelectPadrao rotulo="Parâmetro de boleto" obrigatorio valor={orcamento.parametroBoletoId ?? ''}
               aoMudar={(id) => atualizar('parametroBoletoId', id)}
               opcoes={orcamento.parametroBoletoId && !opcoesPagamento.boletos.some((b) => b.id === orcamento.parametroBoletoId)
@@ -944,8 +955,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 atualizar('prazosBoleto', /^\s*\d+(\s*\/\s*\d+)*\s*$/.test(texto) ? texto.split('/').map(Number) : [])
               }} />
           </> : null}
-          {orcamento.condicaoPagamento === 'cartao_credito' && orcamento.condicaoPagamentoId ? (
-            <InputPadrao rotulo="Quantidade de parcelas" name="parcelas-credito" value={orcamento.parcelasCredito ? `${orcamento.parcelasCredito}x` : ''} readOnly className="bg-muted" />
+          {aceitaCredito && orcamento.condicaoPagamentoId ? (
+            <InputPadrao rotulo="Prazo para Cartão de Crédito" name="parcelas-credito" value={orcamento.parcelasCredito ? `Até ${orcamento.parcelasCredito}x` : ''} readOnly className="bg-muted" />
           ) : null}
           {orcamento.condicaoPagamento === 'cartao_credito' && !orcamento.condicaoPagamentoId ? <SelectPadrao rotulo="Quantidade de parcelas" obrigatorio
             valor={orcamento.parcelasCredito ? String(orcamento.parcelasCredito) : ''}
@@ -982,8 +993,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       </CardPadrao>
 
       {erroPagamento ? <p role="alert" className="text-sm text-destructive">{erroPagamento}</p> : null}
-      {!carregandoPagamento && orcamento.condicaoPagamento === 'boleto' && !opcoesPagamento.boletos.length ? <p role="status" className="text-sm text-muted-foreground">Cadastre um parâmetro ativo em Configurações → Integrações → Boleto.</p> : null}
-      {!carregandoPagamento && orcamento.condicaoPagamento === 'cartao_credito' && !opcoesPagamento.parcelasCredito.length ? <p role="status" className="text-sm text-muted-foreground">Configure um cartão de crédito ativo e suas parcelas em Configurações → Financeiro → Cartões de Pagamento.</p> : null}
+      {!carregandoPagamento && aceitaBoleto && !opcoesPagamento.boletos.length ? <p role="status" className="text-sm text-muted-foreground">Cadastre um parâmetro ativo em Configurações → Integrações → Boleto.</p> : null}
+      {!carregandoPagamento && aceitaCredito && !opcoesPagamento.parcelasCredito.length ? <p role="status" className="text-sm text-muted-foreground">Configure um cartão de crédito ativo e suas parcelas em Configurações → Financeiro → Cartões de Pagamento.</p> : null}
       {whatsapp ? <a className="inline-flex min-h-11 items-center underline print:hidden" href={whatsapp} target="_blank" rel="noopener noreferrer">Abrir WhatsApp e anexar PDF baixado</a> : null}
       <CardPadrao compacto permitirOverflow>
         <Abas

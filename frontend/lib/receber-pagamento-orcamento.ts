@@ -17,6 +17,11 @@ export type OrcamentoRecebimento = {
   telefone: string
   email: string
   condicaoPagamento: string
+  /** Condição cadastrada: nome e formas aceitas (vazio = orçamento antigo, aceita qualquer forma). */
+  condicaoPagamentoNome?: string | null
+  formasPagamento?: string[]
+  /** Com condição cadastrada que aceita crédito: máximo de parcelas. */
+  parcelasCredito?: number | null
   descontoTotal: number
   valorFrete: number
   outrasDespesas: number

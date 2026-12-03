@@ -119,6 +119,9 @@ export type OrcamentoLayout = {
   condicaoPagamento: string
   /** Condição cadastrada em Configurações › Financeiro › Condições de Pagamento. */
   condicaoPagamentoId?: string | null
+  condicaoPagamentoNome?: string | null
+  /** Formas aceitas pela condição (vazio = orçamento antigo, de uma forma só). */
+  formasPagamento?: string[]
   /** Acréscimo (+) ou desconto (−) da condição, em % sobre os produtos. */
   ajusteCondicaoPercentual?: number
   prazoEntrega: string

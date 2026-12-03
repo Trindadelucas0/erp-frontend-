@@ -154,7 +154,13 @@ function ConteudoTotem() {
   }, [])
 
   const abrirOrcamento = useCallback((item: OrcamentoRecebimento) => {
-    const formaInicial = normalizarFormaTotemTouch(formaPadraoDoOrcamento(item.condicaoPagamento))
+    // Começa por uma forma aceita na condição que o totem confirma sozinho (Pix/cartão).
+    const aceitaNoTotem = (item.formasPagamento ?? []).find((f) =>
+      formaConfirmavelNoTotem(item.condicaoPagamento, f as FormaPagamentoUi)
+    )
+    const formaInicial = normalizarFormaTotemTouch(
+      (aceitaNoTotem as FormaPagamentoUi | undefined) ?? formaPadraoDoOrcamento(item.condicaoPagamento)
+    )
     setOrcamento(item)
     setForma(formaInicial)
     setNumeroParcelas(
