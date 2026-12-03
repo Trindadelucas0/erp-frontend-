@@ -94,6 +94,14 @@ function formaPagamento(banco: Banco, nota: NotaFiscal): string | null {
   return String((p?.pagamento as { forma?: string } | undefined)?.forma ?? p?.condicaoPagamento ?? '') || null
 }
 
+/** Pagamento dividido no caixa: as partes (forma e valor). */
+function partesPagamento(banco: Banco, nota: NotaFiscal): { forma: string; valor: number }[] | null {
+  if (!nota.pedidoId) return null
+  const p = colecao(banco, 'pedidosVenda').find((x) => x.id === nota.pedidoId)
+  const partes = (p?.pagamento as { partes?: { forma: string; valor: number }[] | null } | undefined)?.partes
+  return Array.isArray(partes) && partes.length > 1 ? partes.map((x) => ({ forma: x.forma, valor: Number(x.valor) || 0 })) : null
+}
+
 type RespostaFocus = { status: number; dados: Record<string, unknown> }
 
 async function chamarFocus(token: string, metodo: 'GET' | 'POST' | 'DELETE', caminho: string, corpo?: unknown): Promise<RespostaFocus> {
@@ -220,6 +228,7 @@ export async function transmitirNota(id: string): Promise<ResultadoTransmissao> 
       homologacao: true,
       emitente,
       formaPagamento: formaPagamento(banco, nota),
+      partesPagamento: partesPagamento(banco, nota),
       chaveReferenciada: chaveReferenciada(banco, nota),
       ncms: parametrosPorNcm(banco),
     }

@@ -23,7 +23,11 @@ export type FormaPagamentoUi = (typeof FORMAS_PAGAMENTO_UI)[number]['valor']
 
 export function rotuloFormaPagamento(forma: string | null | undefined) {
   if (!forma) return '—'
-  return FORMAS_PAGAMENTO_UI.find((item) => item.valor === forma)?.rotulo ?? forma
+  // Pagamento dividido: "dinheiro+cartao_credito" → "Dinheiro + Cartão de crédito".
+  return forma
+    .split('+')
+    .map((f) => FORMAS_PAGAMENTO_UI.find((item) => item.valor === f)?.rotulo ?? f)
+    .join(' + ')
 }
 
 export function fraseSeparacoes(numeros: number[]) {

@@ -39,6 +39,8 @@ export type ContextoNotaFocus = {
   emitente: EmitenteFocus
   /** Forma de pagamento da venda (dinheiro, pix, cartao_credito...). */
   formaPagamento?: string | null
+  /** Pagamento dividido em várias formas: uma linha de pagamento por forma na nota. */
+  partesPagamento?: { forma: string; valor: number }[] | null
   /** Chave da NF-e referenciada (devolução). */
   chaveReferenciada?: string | null
   ncms?: Record<string, ParametrosFiscaisNcm>
@@ -49,6 +51,22 @@ export type ContextoNotaFocus = {
 const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 const centavos = (v: number) => Math.round((Number(v) || 0) * 100)
 const reais = (c: number) => c / 100
+
+/**
+ * Linhas de pagamento da nota (em centavos → reais). Pagamento dividido: uma por forma,
+ * na proporção das partes, somando exatamente o total da nota.
+ */
+export function formasDePagamentoDaNota(ctx: Pick<ContextoNotaFocus, 'formaPagamento' | 'partesPagamento'>, valorTotalCentavos: number) {
+  const partes = (ctx.partesPagamento ?? []).filter((p) => (Number(p.valor) || 0) > 0)
+  if (partes.length < 2) return [{ forma_pagamento: codigoFormaPagamento(ctx.formaPagamento), valor_pagamento: reais(valorTotalCentavos) }]
+  const soma = partes.reduce((s, p) => s + centavos(p.valor), 0)
+  let usado = 0
+  return partes.map((p, i) => {
+    const valor = i === partes.length - 1 ? valorTotalCentavos - usado : Math.round((centavos(p.valor) * valorTotalCentavos) / soma)
+    usado += valor
+    return { forma_pagamento: codigoFormaPagamento(p.forma), valor_pagamento: reais(valor) }
+  })
+}
 
 /** Código tPag da NF-e para a forma de pagamento do sistema. */
 export function codigoFormaPagamento(forma: string | null | undefined): string {
@@ -304,11 +322,10 @@ export function montarNotaFocus(nota: NotaFiscal, ctx: ContextoNotaFocus): Recor
 
     informacoes_adicionais_contribuinte: nota.informacoesComplementares || undefined,
     items,
-    formas_pagamento: [
+    formas_pagamento:
       devolucao || nota.natureza !== 'venda'
-        ? { forma_pagamento: '90', valor_pagamento: 0 }
-        : { forma_pagamento: codigoFormaPagamento(ctx.formaPagamento), valor_pagamento: reais(valorTotal) },
-    ],
+        ? [{ forma_pagamento: '90', valor_pagamento: 0 }]
+        : formasDePagamentoDaNota(ctx, valorTotal),
   }
   if (devolucao && ctx.chaveReferenciada) corpo.notas_referenciadas = [{ chave_nfe: digitos(ctx.chaveReferenciada) }]
   // Tira os campos vazios: a Focus completa o emitente com o cadastro dela.

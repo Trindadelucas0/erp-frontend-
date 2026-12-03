@@ -111,7 +111,8 @@ export function gerarRecebiveisCartao(
   pedido: Registro,
   cartao: ConfigCartao,
   recebiveis: RecebiveisCartao,
-  forma: string
+  forma: string,
+  opcoes: { cancelarContasDoCliente?: boolean } = {}
 ): Registro[] {
   const contas = colecao(banco, 'contasAReceber')
   const adquirente = colecao(banco, 'adquirentes').find((a) => a.id === cartao.adquirenteId)
@@ -163,6 +164,7 @@ export function gerarRecebiveisCartao(
   })
   // O cliente pagou: as contas dele neste pedido (pedido fechado antes) deixam de valer.
   const codigos = criadas.map((c) => c.codigo).join(', ')
+  if (opcoes.cancelarContasDoCliente === false) return criadas
   for (const c of contasDoClienteNoPedido(banco, pedido)) {
     if (c.status !== 'aberto' && c.status !== 'parcial') continue
     c.status = 'cancelado'
@@ -182,11 +184,42 @@ export function contasParaBoleto(banco: Banco, pedido: Registro): Registro[] {
 /** Data de hoje (fuso do computador). */
 export { hojeLocal as hojeLocalFinanceiro }
 
+/**
+ * Pagamento em várias formas num pedido já fechado: as contas do cliente em aberto
+ * deixam de valer (cada parte do pagamento gera as suas).
+ */
+export function cancelarContasAbertasDoCliente(banco: Banco, pedido: Registro, motivo: string): number {
+  let canceladas = 0
+  for (const c of contasDoClienteNoPedido(banco, pedido)) {
+    if (c.status !== 'aberto' && c.status !== 'parcial') continue
+    if ((Number(c.valorPagoPrincipal) || 0) > 0) continue
+    c.status = 'cancelado'
+    c.saldoDevedor = 0
+    c.observacao = `${c.observacao ?? ''} ${motivo}`.trim()
+    c.updatedAt = new Date().toISOString()
+    canceladas++
+  }
+  return canceladas
+}
+
 /** Gera as contas a receber de um pedido de venda (uma vez por pedido). */
 export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pago: boolean; forma?: string }): Registro[] {
   const contas = colecao(banco, 'contasAReceber')
   if (contas.some((c) => c.origem === 'pedido_venda' && c.origemId === pedido.id)) return []
-  const total = arred(Number(pedido.total) || 0)
+  return criarContasDoCliente(banco, pedido, { ...opcoes, valor: Number(pedido.total) || 0 })
+}
+
+/**
+ * Contas do cliente para um valor do pedido: paga (dinheiro, Pix…) ou em aberto nas
+ * datas do boleto. Usada pela venda inteira e por cada parte de um pagamento dividido.
+ */
+export function criarContasDoCliente(
+  banco: Banco,
+  pedido: Registro,
+  opcoes: { pago: boolean; forma?: string; valor: number; rotuloParte?: string }
+): Registro[] {
+  const contas = colecao(banco, 'contasAReceber')
+  const total = arred(opcoes.valor)
   if (total <= 0) return []
   const pessoa = pessoaDoCliente(banco, pedido)
   const planoVenda = plano(banco, /venda de mercadoria/i, '1.1')
@@ -202,7 +235,7 @@ export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pag
       vencimento: hoje,
       valor: total,
       pago: true,
-      observacao: `Venda paga no caixa${opcoes.forma ? ` (${opcoes.forma})` : ''}.`,
+      observacao: `Venda paga no caixa${opcoes.forma ? ` (${opcoes.forma})` : ''}.${opcoes.rotuloParte ? ` ${opcoes.rotuloParte}` : ''}`,
       origem: 'pedido_venda',
       origemId: String(pedido.id),
     })
@@ -224,7 +257,7 @@ export function gerarContasDaVenda(banco: Banco, pedido: Registro, opcoes: { pag
       vencimento,
       valor,
       pago: false,
-      observacao: `Pedido de venda nº ${pedido.numero}.`,
+      observacao: `Pedido de venda nº ${pedido.numero}.${opcoes.rotuloParte ? ` ${opcoes.rotuloParte}` : ''}`,
       origem: 'pedido_venda',
       origemId: String(pedido.id),
     })

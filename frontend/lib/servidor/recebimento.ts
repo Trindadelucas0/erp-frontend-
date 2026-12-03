@@ -17,8 +17,23 @@
  */
 import { colecao, lerBanco, alterarBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { registrarMovimento } from '@/lib/servidor/baixas'
-import { ErroRecebimento, contasParaBoleto, hojeLocalFinanceiro } from '@/lib/servidor/financeiro-vendas'
-import { tipoCartaoDaForma, type ConfigCartao, type TaxaCartao } from '@/lib/financeiro/recebimento-cartao'
+import {
+  ErroRecebimento,
+  cancelarContasAbertasDoCliente,
+  contasParaBoleto,
+  criarContasDoCliente,
+  gerarRecebiveisCartao,
+  hojeLocalFinanceiro,
+} from '@/lib/servidor/financeiro-vendas'
+import {
+  calcularRecebiveisCartao,
+  rotuloCartao,
+  tipoCartaoDaForma,
+  type ConfigCartao,
+  type RecebiveisCartao,
+  type TaxaCartao,
+} from '@/lib/financeiro/recebimento-cartao'
+import { recusaFormaNaoAceita } from '@/lib/financeiro/condicoes-pagamento'
 import { CODIGO_BANCO, montarCodigoBoleto } from '@/lib/financeiro/boleto-codigo'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -84,9 +99,14 @@ export function contaCarteira(banco: Banco, criar = false): Registro | undefined
 }
 
 /** Venda em dinheiro: entra no turno aberto de quem recebeu. */
-export function lancarDinheiroNoTurno(banco: Banco, turno: Registro, pedido: Registro, valor: number) {
+export function lancarDinheiroNoTurno(banco: Banco, turno: Registro, pedido: Registro, valor: number, somenteContas?: string[]) {
   const contas = colecao(banco, 'contasAReceber').filter(
-    (c) => c.origem === 'pedido_venda' && c.origemId === pedido.id && c.status === 'pago' && !c.cartao
+    (c) =>
+      c.origem === 'pedido_venda' &&
+      c.origemId === pedido.id &&
+      c.status === 'pago' &&
+      !c.cartao &&
+      (!somenteContas || somenteContas.includes(String(c.id)))
   )
   for (const c of contas) {
     c.turnoCaixaId = turno.id
@@ -622,4 +642,119 @@ export function emitirBoletosDaVenda(banco: Banco, pedido: Registro): BoletoGera
   }
   banco.contadores = contadores
   return gerados
+}
+
+// ─── Pagamento em várias formas (até 3) ──────────────────────────────────────
+
+export const MAXIMO_FORMAS_PAGAMENTO = 3
+const FORMAS_VALIDAS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'boleto']
+const ROTULO_FORMA: Record<string, string> = {
+  dinheiro: 'dinheiro',
+  pix: 'Pix',
+  cartao_credito: 'cartão de crédito',
+  cartao_debito: 'cartão de débito',
+  boleto: 'boleto',
+}
+
+export type ParteConferida = {
+  forma: string
+  valor: number
+  valorRecebido: number
+  troco: number
+  numeroParcelas: number | null
+  cartao: ConfigCartao | null
+  recebiveis: RecebiveisCartao | null
+}
+
+/**
+ * Confere as partes antes de gravar: 2 a 3 formas, soma igual ao total, formas aceitas
+ * pela condição, dinheiro com turno aberto e cartões com taxa para as parcelas.
+ */
+export function conferirPartes(
+  banco: Banco,
+  corpoPartes: Record<string, unknown>[],
+  contexto: { total: number; formasAceitas: string[]; parcelasMaximas: number; usuarioId: string; hoje: string }
+): { erro: string } | { partes: ParteConferida[]; turno: Registro | undefined } {
+  if (corpoPartes.length > MAXIMO_FORMAS_PAGAMENTO) return { erro: `Receba em no máximo ${MAXIMO_FORMAS_PAGAMENTO} formas de pagamento.` }
+  const partes: ParteConferida[] = []
+  for (const [i, p] of corpoPartes.entries()) {
+    const n = i + 1
+    const forma = String(p.forma ?? '')
+    if (!FORMAS_VALIDAS.includes(forma)) return { erro: `Escolha a forma de pagamento da parte ${n}.` }
+    const valor = arred(num(p.valor))
+    if (!Number.isFinite(valor) || valor <= 0) return { erro: `Informe o valor da parte ${n} (${ROTULO_FORMA[forma]}).` }
+    const recusa = recusaFormaNaoAceita(contexto.formasAceitas, forma)
+    if (recusa) return { erro: recusa }
+    const numeroParcelas = forma === 'cartao_credito' ? Math.max(1, Math.floor(num(p.numeroParcelas) || 1)) : null
+    if (numeroParcelas && contexto.formasAceitas.length && contexto.parcelasMaximas && numeroParcelas > contexto.parcelasMaximas) {
+      return { erro: `A condição deste orçamento aceita o crédito em até ${contexto.parcelasMaximas}x.` }
+    }
+    let cartao: ConfigCartao | null = null
+    let recebiveis: RecebiveisCartao | null = null
+    if (forma === 'cartao_credito' || forma === 'cartao_debito') {
+      cartao = cartaoDoRecebimento(banco, forma, p.cartaoId)
+      const calculo = calcularRecebiveisCartao(cartao, valor, numeroParcelas ?? 1, contexto.hoje)
+      if ('erro' in calculo) return { erro: `Parte ${n}: ${calculo.erro}` }
+      recebiveis = calculo
+    }
+    let valorRecebido = valor
+    if (forma === 'dinheiro') {
+      valorRecebido = p.valorRecebido === undefined || p.valorRecebido === '' ? valor : arred(num(p.valorRecebido))
+      if (!Number.isFinite(valorRecebido) || valorRecebido + 0.0001 < valor) {
+        return { erro: `Parte ${n}: o dinheiro recebido é menor que o valor da parte.` }
+      }
+    }
+    partes.push({ forma, valor, valorRecebido, troco: arred(valorRecebido - valor), numeroParcelas, cartao, recebiveis })
+  }
+  if (partes.filter((p) => p.forma === 'dinheiro').length > 1) return { erro: 'Use o dinheiro em uma parte só.' }
+  if (partes.filter((p) => p.forma === 'boleto').length > 1) return { erro: 'Use o boleto em uma parte só.' }
+  if (partes.filter((p) => p.forma === 'pix').length > 1) return { erro: 'Use o Pix em uma parte só.' }
+  const soma = arred(partes.reduce((s, p) => s + p.valor, 0))
+  const total = arred(contexto.total)
+  if (Math.abs(soma - total) > 0.005) {
+    return {
+      erro:
+        soma < total
+          ? `As formas somam ${moeda(soma)}; faltam ${moeda(arred(total - soma))} para o total de ${moeda(total)}.`
+          : `As formas somam ${moeda(soma)}; passam ${moeda(arred(soma - total))} do total de ${moeda(total)}.`,
+    }
+  }
+  const turno = partes.some((p) => p.forma === 'dinheiro') ? turnoAbertoDe(banco, contexto.usuarioId) : undefined
+  if (partes.some((p) => p.forma === 'dinheiro') && !turno) {
+    return { erro: 'Abra o turno do caixa (botão Abrir turno, no alto da tela) antes de receber em dinheiro.' }
+  }
+  return { partes, turno }
+}
+
+/**
+ * Lança cada parte no financeiro: cartão → contas da adquirente; dinheiro/Pix → conta
+ * paga (dinheiro no turno); boleto → parcelas em aberto com boleto. As contas do cliente
+ * que o pedido já tinha (pedido fechado antes) são canceladas primeiro.
+ */
+export function lancarPartes(banco: Banco, pedido: Registro, partes: ParteConferida[], turno: Registro | undefined): BoletoGerado[] {
+  const descricao = partes.map((p) => `${ROTULO_FORMA[p.forma]} ${moeda(p.valor)}`).join(' + ')
+  cancelarContasAbertasDoCliente(banco, pedido, `Pago no caixa em ${partes.length} formas (${descricao}): substituída pelas contas de cada forma.`)
+  partes.forEach((p, i) => {
+    const rotuloParte = `Parte ${i + 1}/${partes.length} do pagamento (${descricao}).`
+    if (p.cartao && p.recebiveis) {
+      gerarRecebiveisCartao(banco, pedido, p.cartao, p.recebiveis, p.forma, { cancelarContasDoCliente: false })
+      return
+    }
+    const criadas = criarContasDoCliente(banco, pedido, { pago: p.forma !== 'boleto', forma: p.forma, valor: p.valor, rotuloParte })
+    if (p.forma === 'dinheiro' && turno) lancarDinheiroNoTurno(banco, turno, pedido, p.valor, criadas.map((c) => String(c.id)))
+  })
+  return partes.some((p) => p.forma === 'boleto') ? emitirBoletosDaVenda(banco, pedido) : []
+}
+
+/** Como a parte fica registrada no pagamento do pedido. */
+export function partesParaRegistro(partes: ParteConferida[]) {
+  return partes.map((p) => ({
+    forma: p.forma,
+    valor: p.valor,
+    valorRecebido: p.valorRecebido,
+    troco: p.troco,
+    numeroParcelas: p.numeroParcelas,
+    cartaoId: p.cartao?.id ?? null,
+    cartaoNome: p.cartao ? rotuloCartao(p.cartao) : null,
+  }))
 }

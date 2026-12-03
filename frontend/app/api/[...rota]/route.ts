@@ -42,8 +42,12 @@ import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } f
 import { ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
 import {
   cartaoDoRecebimento,
+  conferirPartes,
   emitirBoletosDaVenda,
   lancarDinheiroNoTurno,
+  lancarPartes,
+  partesParaRegistro,
+  type ParteConferida,
   tratarCartoesPagamento,
   tratarParametrosBoleto,
   tratarTurnosCaixa,
@@ -958,10 +962,14 @@ async function rotaEspecial(
         const resultado = await alterarBanco((banco) => {
           const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
           if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
-          const forma = String(corpo.formaPagamento ?? o.condicaoPagamento ?? '')
+          // Pagamento dividido (2 a 3 formas): cada parte é conferida em conferirPartes, sobre o
+          // total geral do orçamento (sem o acréscimo de parcelas do crédito).
+          const corpoPartes = Array.isArray(corpo.pagamentos) ? (corpo.pagamentos as Record<string, unknown>[]) : []
+          const dividido = corpoPartes.length > 1
+          const forma = dividido ? 'dividido' : String(corpoPartes[0]?.forma ?? corpo.formaPagamento ?? o.condicaoPagamento ?? '')
           // Condição cadastrada: só as formas aceitas e, no crédito, até o máximo de parcelas.
           const formasAceitas = Array.isArray(o.formasPagamento) ? (o.formasPagamento as string[]) : []
-          const recusa = recusaFormaNaoAceita(formasAceitas, forma)
+          const recusa = dividido ? '' : recusaFormaNaoAceita(formasAceitas, forma)
           if (recusa) return { erro: recusa, status: 400 }
           const parcelasMax = Number(o.parcelasCredito) || 0
           const parcelasPedidas =
@@ -970,7 +978,10 @@ async function rotaEspecial(
             return { erro: `A condição deste orçamento aceita o crédito em até ${parcelasMax}x.`, status: 400 }
           }
           // Total desta forma de pagamento: no crédito, com o acréscimo da quantidade de parcelas.
-          const pct = formasAceitas.length ? percentualDoPagamento(o as Parameters<typeof percentualDoPagamento>[0], forma, parcelasPedidas) : null
+          // Dividido: o total geral da condição (o mesmo do dinheiro/Pix), sem acréscimo de parcelas.
+          const pct = formasAceitas.length
+            ? percentualDoPagamento(o as Parameters<typeof percentualDoPagamento>[0], dividido ? null : forma, dividido ? null : parcelasPedidas)
+            : null
           const totalPagamento = pct === null ? Number(o.total) || 0 : totalOrcamento({ ...o, ajusteCondicaoPercentual: pct })
           const fechadoAntes = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
           if (fechadoAntes && Math.abs(totalPagamento - (Number(fechadoAntes.total) || 0)) > 0.005) {
@@ -979,10 +990,26 @@ async function rotaEspecial(
               status: 409,
             }
           }
-          const valorRecebido = Number(corpo.valorRecebido) || totalPagamento
+          let partesConferidas: ParteConferida[] | null = null
+          let turnoDasPartes: Registro | undefined
+          if (dividido) {
+            const conferido = conferirPartes(banco, corpoPartes, {
+              total: totalPagamento,
+              formasAceitas,
+              parcelasMaximas: parcelasMax,
+              usuarioId: String(usuario.id),
+              hoje: hojeLocalFinanceiro(),
+            })
+            if ('erro' in conferido) return { erro: conferido.erro, status: 409 }
+            partesConferidas = conferido.partes
+            turnoDasPartes = conferido.turno
+          }
+          const valorRecebido = partesConferidas
+            ? Math.round(partesConferidas.reduce((s, p) => s + p.valorRecebido, 0) * 100) / 100
+            : Number(corpo.valorRecebido) || totalPagamento
           if (forma === 'dinheiro' && valorRecebido + 0.0001 < totalPagamento) return { erro: 'Valor recebido menor que o total.', status: 400 }
           // Dinheiro entra no turno do caixa de quem recebe: precisa ter turno aberto.
-          const turno = forma === 'dinheiro' ? turnoAbertoDe(banco, String(usuario.id)) : undefined
+          const turno = forma === 'dinheiro' ? turnoAbertoDe(banco, String(usuario.id)) : turnoDasPartes
           if (forma === 'dinheiro' && !turno) {
             return { erro: 'Abra o turno do caixa (botão Abrir turno, no alto da tela) antes de receber em dinheiro.', status: 409 }
           }
@@ -996,20 +1023,34 @@ async function rotaEspecial(
           }
           let boletos: BoletoGerado[] = []
           const financeiroDaVenda = (pedidoAlvo: Registro) => {
+            if (partesConferidas) {
+              boletos = lancarPartes(banco, pedidoAlvo, partesConferidas, turno)
+              return
+            }
             if (cartao && recebiveis) gerarRecebiveisCartao(banco, pedidoAlvo, cartao, recebiveis, forma)
             if (forma === 'boleto') boletos = emitirBoletosDaVenda(banco, pedidoAlvo)
             if (turno) lancarDinheiroNoTurno(banco, turno, pedidoAlvo, totalPagamento)
           }
           const resumoFinanceiro = () => ({
             turnoCaixa: turno ? { id: turno.id, numero: turno.numero } : null,
-            cartao: cartao && recebiveis ? { id: cartao.id, nome: rotuloCartao(cartao), ...recebiveis } : null,
+            cartoes: partesConferidas
+              ? partesConferidas.filter((p) => p.cartao && p.recebiveis).map((p) => ({ id: p.cartao!.id, nome: rotuloCartao(p.cartao!), ...p.recebiveis! }))
+              : cartao && recebiveis
+                ? [{ id: cartao.id, nome: rotuloCartao(cartao), ...recebiveis }]
+                : [],
             boletos,
           })
           const pagamento = {
-            forma,
+            // Dividido: as formas juntas com "+" (ex.: dinheiro+cartao_credito) e o detalhe em `partes`.
+            forma: partesConferidas ? partesConferidas.map((p) => p.forma).join('+') : forma,
+            partes: partesConferidas ? partesParaRegistro(partesConferidas) : null,
             numeroParcelas: parcelasPedidas,
             valorRecebido,
-            troco: forma === 'dinheiro' ? Math.max(0, Math.round((valorRecebido - totalPagamento) * 100) / 100) : 0,
+            troco: partesConferidas
+              ? Math.round(partesConferidas.reduce((s, p) => s + p.troco, 0) * 100) / 100
+              : forma === 'dinheiro'
+                ? Math.max(0, Math.round((valorRecebido - totalPagamento) * 100) / 100)
+                : 0,
             observacao: String(corpo.observacao ?? ''),
             cartaoId: cartao?.id ?? null,
             cartaoNome: cartao ? rotuloCartao(cartao) : null,
@@ -1024,7 +1065,7 @@ async function rotaEspecial(
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
-            if (!cartao) quitarContasDaVenda(banco, fechado, forma)
+            if (!cartao && !partesConferidas) quitarContasDaVenda(banco, fechado, forma)
             financeiroDaVenda(fechado)
             let nota: unknown = null
             let avisoNota: string | null = null
@@ -1069,7 +1110,7 @@ async function rotaEspecial(
           const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!
           pedido.pagamento = pagamento
           // Financeiro: venda recebida no caixa = conta a receber já paga (boleto: parcelas em aberto).
-          if (!cartao) gerarContasDaVenda(banco, pedido, { pago: forma !== 'boleto', forma })
+          if (!cartao && !partesConferidas) gerarContasDaVenda(banco, pedido, { pago: forma !== 'boleto', forma })
           financeiroDaVenda(pedido)
           let nota: unknown = null
           let avisoNota: string | null = null

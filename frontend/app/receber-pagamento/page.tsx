@@ -41,6 +41,14 @@ import { useVendedores } from '@/hooks/use-vendedores'
 import { clienteHttp } from '@/services/api'
 import { TurnoCaixaCard, type TurnoCaixa } from '@/components/receber-pagamento/turno-caixa'
 import {
+  PagamentoDividido,
+  cartaoDaParte,
+  conferirPartesNaTela,
+  lerReais,
+  parteVazia,
+  type ParteTela,
+} from '@/components/receber-pagamento/pagamento-dividido'
+import {
   calcularRecebiveisCartao,
   rotuloCartao,
   tipoCartaoDaForma,
@@ -50,7 +58,7 @@ import {
 
 type FinanceiroDaVenda = {
   turnoCaixa: { numero: number } | null
-  cartao: (RecebiveisCartao & { nome: string }) | null
+  cartoes: (RecebiveisCartao & { nome: string })[]
   boletos: { codigo: string; vencimento: string; valor: number; linhaDigitavel: string }[]
 }
 
@@ -69,10 +77,10 @@ function fraseFinanceiro(f: FinanceiroDaVenda | undefined): string {
   if (!f) return ''
   const partes: string[] = []
   if (f.turnoCaixa) partes.push(`Dinheiro lançado no turno do caixa nº ${f.turnoCaixa.numero}.`)
-  if (f.cartao) {
-    const datas = f.cartao.parcelas.map((p) => `${dataBr(p.vencimento)} ${formatarMoeda(p.valorLiquido)}`).join('; ')
+  for (const cartao of f.cartoes ?? []) {
+    const datas = cartao.parcelas.map((p) => `${dataBr(p.vencimento)} ${formatarMoeda(p.valorLiquido)}`).join('; ')
     partes.push(
-      `Cartão ${f.cartao.nome}: ${f.cartao.parcelas.length} conta(s) a receber da adquirente, retenção ${formatarMoeda(f.cartao.totalRetido)}, líquido ${formatarMoeda(f.cartao.totalLiquido)} (${datas}).`
+      `Cartão ${cartao.nome} (${formatarMoeda(cartao.totalBruto)}): ${cartao.parcelas.length} conta(s) a receber da adquirente, retenção ${formatarMoeda(cartao.totalRetido)}, líquido ${formatarMoeda(cartao.totalLiquido)} (${datas}).`
     )
   }
   if (f.boletos.length) {
@@ -119,6 +127,8 @@ function ConteudoDaPagina() {
   const [versaoTurno, setVersaoTurno] = useState(0)
   const [cartoes, setCartoes] = useState<ConfigCartao[]>([])
   const [cartaoId, setCartaoId] = useState('')
+  const [dividir, setDividir] = useState(false)
+  const [partes, setPartes] = useState<ParteTela[]>([])
 
   useEffect(() => {
     clienteHttp
@@ -204,14 +214,30 @@ function ConteudoDaPagina() {
     return Math.max(0, recebido - totalAReceber)
   }, [detalhe, forma, valorRecebido, totalAReceber])
 
+  // Pagamento dividido (até 3 formas) sobre o total geral do orçamento.
+  const totalDividido = detalhe ? detalhe.totaisPagamento?.geral ?? detalhe.total : 0
+  const problemasDividido = useMemo(() => {
+    if (!dividir || !detalhe) return []
+    const recusas = partes.map((p) => recusaFormaNaoAceita(detalhe.formasPagamento, p.forma)).filter(Boolean)
+    const { problemas } = conferirPartesNaTela(partes, totalDividido, cartoes, !!turnoAberto, hojeIsoLocal())
+    return [...new Set([...recusas, ...problemas])]
+  }, [dividir, detalhe, partes, totalDividido, cartoes, turnoAberto])
+
+  function alternarDividir(ligar: boolean) {
+    setDividir(ligar)
+    setErroReceber('')
+    if (ligar) setPartes([{ ...parteVazia(forma), valor: '' }, parteVazia(forma === 'dinheiro' ? 'cartao_credito' : 'dinheiro')])
+  }
+
   const podeReceber = useMemo(() => {
+    if (dividir) return !!detalhe && podeCriar && problemasDividido.length === 0
     if (!detalhe || !podeCriar || recusaForma || recusaCartao || recusaDinheiro) return false
     if (forma === 'dinheiro') {
       const recebido = Number(valorRecebido.replace(',', '.'))
       return Number.isFinite(recebido) && recebido + 0.0001 >= totalAReceber
     }
     return true
-  }, [detalhe, forma, podeCriar, valorRecebido, totalAReceber, recusaForma, recusaCartao, recusaDinheiro])
+  }, [detalhe, forma, podeCriar, valorRecebido, totalAReceber, recusaForma, recusaCartao, recusaDinheiro, dividir, problemasDividido])
 
   async function carregarDetalhe(id: string, condicao: string) {
     setCarregandoDetalhe(true)
@@ -233,6 +259,8 @@ function ConteudoDaPagina() {
       setParcelas(data.orcamento.parcelasEscolhidas ?? null)
       setObservacao('')
       setAlterarForma(false)
+      setDividir(false)
+      setPartes([])
     } catch (falha: unknown) {
       setDetalhe(null)
       setErroReceber(extrairMensagemApi(falha, 'Não foi possível abrir o orçamento.'))
@@ -247,19 +275,36 @@ function ConteudoDaPagina() {
     setErroReceber('')
     try {
       const corpo: {
-        formaPagamento: FormaPagamentoUi
+        formaPagamento?: FormaPagamentoUi
         origem: 'caixa'
         valorRecebido?: number
         observacao?: string
         numeroParcelas?: number
         cartaoId?: string
-      } = {
-        formaPagamento: forma,
-        origem: 'caixa',
-      }
-      if (parcelasDoCredito) corpo.numeroParcelas = parcelasDoCredito
-      if (tipoCartao && cartaoEscolhido) corpo.cartaoId = cartaoEscolhido.id
-      if (forma === 'dinheiro') {
+        pagamentos?: { forma: string; valor: number; cartaoId?: string; numeroParcelas?: number; valorRecebido?: number }[]
+      } = dividir
+        ? {
+            origem: 'caixa',
+            pagamentos: partes.map((p) => {
+              const valor = lerReais(p.valor)
+              const cartao = cartaoDaParte(p, cartoes)
+              return {
+                forma: p.forma,
+                valor,
+                ...(cartao ? { cartaoId: cartao.id } : {}),
+                ...(p.forma === 'cartao_credito' ? { numeroParcelas: p.numeroParcelas } : {}),
+                ...(p.forma === 'dinheiro' && p.valorRecebido.trim() ? { valorRecebido: lerReais(p.valorRecebido) } : {}),
+              }
+            }),
+          }
+        : {
+            formaPagamento: forma,
+            origem: 'caixa',
+          }
+      const formaPaga = dividir ? partes.map((p) => p.forma).join('+') : forma
+      if (!dividir && parcelasDoCredito) corpo.numeroParcelas = parcelasDoCredito
+      if (!dividir && tipoCartao && cartaoEscolhido) corpo.cartaoId = cartaoEscolhido.id
+      if (!dividir && forma === 'dinheiro') {
         corpo.valorRecebido = Number(valorRecebido.replace(',', '.'))
       }
       if (observacao.trim()) corpo.observacao = observacao.trim()
@@ -267,7 +312,7 @@ function ConteudoDaPagina() {
       const { data } = await clienteHttp.post<{
         venda: { separacoes: number[]; numero?: number; nota?: NotaFiscal | null; avisoNota?: string | null; financeiro?: FinanceiroDaVenda }
       }>(`/receber-pagamento/orcamentos/${detalhe.id}`, corpo)
-      setUltimaFormaPaga(forma)
+      setUltimaFormaPaga(formaPaga)
       const v = data.venda
       // Entrega no ato: a nota sai no pagamento e é impressa aqui. Senão, sai na saída do estoque.
       setAviso(
@@ -281,7 +326,7 @@ function ConteudoDaPagina() {
           .join(' ')
       )
       carregar()
-      if (forma === 'dinheiro') setVersaoTurno((n) => n + 1)
+      if (formaPaga.split('+').includes('dinheiro')) setVersaoTurno((n) => n + 1)
       if (v.nota) {
         setNotaEmitida(v.nota)
         window.setTimeout(() => window.print(), 400)
@@ -413,7 +458,7 @@ function ConteudoDaPagina() {
                   </p>
                 ) : null}
                 <p className="mt-4 text-lg font-bold text-primary">
-                  Total: {formatarMoeda(totalAReceber)}
+                  Total: {formatarMoeda(dividir ? totalDividido : totalAReceber)}
                 </p>
                 {detalhe.formasPagamento?.length ? (
                   <p className="text-sm text-muted-foreground">
@@ -422,6 +467,48 @@ function ConteudoDaPagina() {
                   </p>
                 ) : null}
 
+                <div className="mt-4 flex items-center gap-2">
+                  <input
+                    id="receber-dividir"
+                    name="receber-dividir"
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={dividir}
+                    onChange={(e) => alternarDividir(e.target.checked)}
+                  />
+                  <label htmlFor="receber-dividir" className="text-sm font-medium">
+                    Dividir o pagamento em até 3 formas (ex.: dinheiro e cartão, ou dois cartões)
+                  </label>
+                </div>
+
+                {dividir ? (
+                  <>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Pagamento dividido usa o total de {formatarMoeda(totalDividido)}, sem o acréscimo de parcelas do crédito.
+                    </p>
+                    <PagamentoDividido
+                      partes={partes}
+                      aoMudar={setPartes}
+                      total={totalDividido}
+                      cartoes={cartoes}
+                      parcelasMaximas={totaisCredito.length}
+                      hoje={hojeIsoLocal()}
+                    />
+                    {partes.some((p) => p.forma === 'boleto') ? (
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        A parte em boleto sai pelo parâmetro padrão de Configurações › Integrações › Boleto (só homologação).
+                      </p>
+                    ) : null}
+                    {problemasDividido.length ? (
+                      <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-destructive" role="alert">
+                        {problemasDividido.map((t) => (
+                          <li key={t}>{t}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <span className="text-sm text-muted-foreground">
                     Forma: {rotuloFormaPagamento(forma)}
@@ -526,6 +613,8 @@ function ConteudoDaPagina() {
                     <InputPadrao rotulo="Troco" value={formatarMoeda(troco)} readOnly className="bg-muted" />
                   </div>
                 ) : null}
+                  </>
+                )}
 
                 <InputPadrao
                   rotulo="Observações"

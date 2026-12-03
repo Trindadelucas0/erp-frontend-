@@ -5,6 +5,7 @@ import {
   codigoFormaPagamento,
   conferirNotaParaFocus,
   dataHoraComFuso,
+  formasDePagamentoDaNota,
   indicadorIeDestinatario,
   montarNotaFocus,
   ratear,
@@ -141,5 +142,26 @@ describe('Nota no formato da Focus NFe', () => {
     expect(codigoFormaPagamento('cartao_credito')).toBe('03')
     expect(codigoFormaPagamento('algo')).toBe('90')
     expect(dataHoraComFuso(new Date(2026, 0, 2, 3, 4, 5))).toMatch(/^2026-01-02T03:04:05[+-]\d{2}:\d{2}$/)
+  })
+})
+
+describe('Formas de pagamento na nota (pagamento dividido)', () => {
+  it('uma forma só: uma linha com o total', () => {
+    expect(formasDePagamentoDaNota({ formaPagamento: 'pix', partesPagamento: null }, 30000)).toEqual([
+      { forma_pagamento: '17', valor_pagamento: 300 },
+    ])
+  })
+
+  it('várias formas: uma linha por parte, somando o total da nota', () => {
+    const linhas = formasDePagamentoDaNota(
+      { formaPagamento: 'dinheiro+cartao_credito+cartao_credito', partesPagamento: [
+        { forma: 'dinheiro', valor: 100 },
+        { forma: 'cartao_credito', valor: 100 },
+        { forma: 'cartao_credito', valor: 100 },
+      ] },
+      10000
+    )
+    expect(linhas.map((l) => l.forma_pagamento)).toEqual(['01', '03', '03'])
+    expect(linhas.reduce((s, l) => s + Math.round(l.valor_pagamento * 100), 0)).toBe(10000)
   })
 })
