@@ -230,17 +230,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const aceitaBoleto = aceitaForma('boleto')
   const aceitaCredito = aceitaForma('cartao_credito')
   // "Parcelas no crédito": só a quantidade (1x, 2x, 3x...), sem valores.
-  const opcoesParcelasCredito = useMemo(() => {
-    const tabela = orcamento.acrescimoParcelas ?? []
-    const formasSemParcela = (orcamento.formasPagamento ?? []).filter((f) => f !== 'cartao_credito')
-    return [
-      {
-        value: '0',
-        label: formasSemParcela.length ? `Não definido (${rotuloFormas(formasSemParcela)} ou crédito)` : 'Não definido',
-      },
-      ...tabela.map((_, i) => ({ value: String(i + 1), label: `${i + 1}x` })),
-    ]
-  }, [orcamento.acrescimoParcelas, orcamento.formasPagamento])
+  // Sem escolha, fica em "Selecione" (vale para dinheiro, Pix, débito ou crédito).
+  const opcoesParcelasCredito = useMemo(
+    () => (orcamento.acrescimoParcelas ?? []).map((_, i) => ({ value: String(i + 1), label: `${i + 1}x` })),
+    [orcamento.acrescimoParcelas]
+  )
   const semEndereco = entregaSemEndereco(orcamento.prazoEntrega)
   const resumo = useMemo(
     () => resumirOrcamento(semFrete ? { ...orcamento, valorFrete: 0 } : orcamento),
@@ -975,7 +969,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           {aceitaCredito && orcamento.condicaoPagamentoId ? (
             <SelectPadrao
               rotulo="Parcelas no crédito"
-              valor={String(orcamento.parcelasEscolhidas ?? 0)}
+              valor={orcamento.parcelasEscolhidas ? String(orcamento.parcelasEscolhidas) : ''}
               aoMudar={(valor) => {
                 const n = Number(valor) || null
                 setOrcamento((atual) => ({
