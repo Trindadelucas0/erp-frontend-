@@ -58,6 +58,8 @@ export type OrcamentoApi = {
   prazosBoleto?: number[]
   parcelasCredito?: number | null
   condicaoPagamento: string
+  condicaoPagamentoId?: string | null
+  ajusteCondicaoPercentual?: number
   prazoEntrega: string
   frete: string
   mensagem: string
@@ -173,6 +175,8 @@ export function montarCorpoOrcamento(
     parametroBoletoId: orcamento.parametroBoletoId ?? null,
     prazosBoleto: orcamento.prazosBoleto ?? [],
     parcelasCredito: orcamento.parcelasCredito ?? null,
+    condicaoPagamentoId: orcamento.condicaoPagamentoId ?? null,
+    ajusteCondicaoPercentual: orcamento.ajusteCondicaoPercentual ?? 0,
     prazoEntrega: orcamento.prazoEntrega,
     frete: semFrete ? '' : orcamento.frete,
     mensagem: orcamento.mensagem,
@@ -224,6 +228,8 @@ export function deOrcamentoApi(api: OrcamentoApi): {
       parametroBoletoId: api.parametroBoletoId ?? null,
       prazosBoleto: api.prazosBoleto ?? [],
       parcelasCredito: api.parcelasCredito ?? null,
+      condicaoPagamentoId: api.condicaoPagamentoId ?? null,
+      ajusteCondicaoPercentual: Number(api.ajusteCondicaoPercentual) || 0,
       prazoEntrega: api.prazoEntrega,
       frete: api.frete,
       mensagem: api.mensagem,

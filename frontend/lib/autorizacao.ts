@@ -57,6 +57,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   cfops: { modulo: 'financeiro' },
   'recorrencias-financeiras': { modulo: 'financeiro' },
   configuracoes: { modulo: 'configuracoes' },
+  // Condições de pagamento: ler é livre (o orçamento escolhe); gravar é de configurações.
+  'condicoes-pagamento': { modulo: 'configuracoes' },
   'focus-nfe': { modulo: 'configuracoes' },
   // Ler é livre (o cadastro de produto escolhe o NCM); gravar é de configurações.
   ncms: { modulo: 'configuracoes' },

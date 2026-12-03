@@ -31,6 +31,8 @@ import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { tratarVendasGestao } from '@/lib/servidor/vendas-gestao'
+import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
+import { valorAjusteCondicao } from '@/lib/financeiro/condicoes-pagamento'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
@@ -245,15 +247,20 @@ function proximoNumero(itens: Registro[]): number {
 
 function totalOrcamento(corpo: Record<string, unknown>): number {
   const itens = Array.isArray(corpo.itens) ? (corpo.itens as Record<string, unknown>[]) : []
-  const bruto = itens.reduce((soma, item) => {
+  const produtos = itens.reduce((soma, item) => {
     const qtd = Number(item.quantidade) || 0
     const preco = Number(item.precoUnitario) || 0
     const desconto = Number(item.percentualDesconto) || 0
-    return soma + qtd * preco * (1 - desconto / 100) + (Number(item.valorSt) || 0)
+    return soma + qtd * preco * (1 - desconto / 100)
   }, 0)
+  const st = itens.reduce((soma, item) => soma + (Number(item.valorSt) || 0), 0)
+  // Acréscimo/desconto da condição de pagamento, sobre os produtos (Configurações › Financeiro).
+  const ajuste = valorAjusteCondicao(produtos, Number(corpo.ajusteCondicaoPercentual) || 0)
   return (
     Math.round(
-      (bruto -
+      (produtos +
+        st +
+        ajuste -
         (Number(corpo.descontoTotal) || 0) +
         (Number(corpo.valorFrete) || 0) +
         (Number(corpo.outrasDespesas) || 0)) *
@@ -325,6 +332,8 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     vendedorId: orcamento.vendedorId || orcamento.criadoPor || null,
     orcamento: { numero: orcamento.numero },
     condicaoPagamento: orcamento.condicaoPagamento,
+    condicaoPagamentoId: orcamento.condicaoPagamentoId ?? null,
+    ajusteCondicaoPercentual: Number(orcamento.ajusteCondicaoPercentual) || 0,
     prazosBoleto: orcamento.prazosBoleto ?? [],
     parcelasCredito: orcamento.parcelasCredito ?? null,
     parcelasPagamento: null,
@@ -1120,6 +1129,7 @@ async function crud(
         if (recurso.colecao === 'orcamentos') {
           novo.status = novo.status || 'em_aberto'
           novo.data = novo.data ?? hojeIso()
+          aplicarCondicaoNoOrcamento(banco, novo)
           novo.total = totalOrcamento(novo)
         }
         if (recurso.colecao === 'clientes' && !novo.statusAprovacao) novo.statusAprovacao = 'ativo'
@@ -1193,7 +1203,10 @@ async function crud(
     } else {
       Object.assign(item, corpo, { id: item.id })
     }
-    if (recurso.colecao === 'orcamentos' && !acao) item.total = totalOrcamento(item)
+    if (recurso.colecao === 'orcamentos' && !acao) {
+      aplicarCondicaoNoOrcamento(banco, item)
+      item.total = totalOrcamento(item)
+    }
     item.updatedAt = new Date().toISOString()
     if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(item), contasEnviadas)
     return paraTela(banco, item)
@@ -1336,6 +1349,11 @@ async function rotear(
   if (['orcamentos', 'pedidos-venda', 'promocoes', 'relatorios', 'configuracoes', 'metas-vendas', 'comissao-vendas'].includes(segmentos[0])) {
     const vendas = await tratarVendasGestao(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
     if (vendas) return json(vendas.corpo, vendas.status)
+  }
+
+  if (segmentos[0] === 'condicoes-pagamento') {
+    const condicoes = await tratarCondicoesPagamento(req.method, segmentos, corpo)
+    if (condicoes) return json(condicoes.corpo, condicoes.status)
   }
 
   const pontoRep = await tratarPontoRep(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)

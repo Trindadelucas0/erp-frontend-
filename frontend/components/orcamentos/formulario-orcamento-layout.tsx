@@ -37,12 +37,16 @@ import {
   type OrcamentoApi,
 } from '@/lib/orcamento-api'
 import { mascaraCep } from '@/lib/documentos'
+import {
+  opcoesCondicaoOrcamento,
+  valorCondicaoNoSelect,
+  type CondicaoPagamento,
+} from '@/lib/financeiro/condicoes-pagamento'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { filtrarCadastroPessoa } from '@/lib/normalizar-busca'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
 import {
   CLIENTE_ORCAMENTO_VAZIO,
-  OPCOES_CONDICAO_PAGAMENTO,
   OPCOES_FRETE,
   aplicarClienteNoOrcamento,
   avisoProdutoRepetido,
@@ -182,6 +186,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [carregandoPagamento, setCarregandoPagamento] = useState(true)
   const [prazosTexto, setPrazosTexto] = useState((iniciais?.orcamento.prazosBoleto ?? []).join('/'))
   const [whatsapp, setWhatsapp] = useState<string | null>(null)
+  const [condicoes, setCondicoes] = useState<CondicaoPagamento[]>([])
+  useEffect(() => {
+    const controller = new AbortController()
+    clienteHttp.get<{ condicoes: CondicaoPagamento[] }>('/condicoes-pagamento', { signal: controller.signal })
+      .then(({ data }) => setCondicoes(data.condicoes ?? []))
+      .catch(() => { if (!controller.signal.aborted) setErroPagamento('Não foi possível carregar as condições de pagamento. Recarregue a página.') })
+    return () => controller.abort()
+  }, [])
   useEffect(() => {
     const controller = new AbortController()
     clienteHttp.get('/orcamentos/opcoes-pagamento', { signal: controller.signal })
@@ -891,16 +903,31 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           <SelectPadrao
             rotulo="Condição de pagamento"
             obrigatorio
-            valor={orcamento.condicaoPagamento}
+            valor={valorCondicaoNoSelect(orcamento)}
             aoMudar={(valor) => {
-              setOrcamento((atual) => ({ ...atual, condicaoPagamento: valor, parametroBoletoId: null, prazosBoleto: [], parcelasCredito: null }))
-              setPrazosTexto('')
+              const c = condicoes.find((x) => x.id === valor)
+              if (!c) return
+              setOrcamento((atual) => ({
+                ...atual,
+                condicaoPagamentoId: c.id,
+                condicaoPagamento: c.forma,
+                ajusteCondicaoPercentual: c.ajustePercentual,
+                parametroBoletoId: c.forma === atual.condicaoPagamento ? atual.parametroBoletoId ?? null : null,
+                prazosBoleto: c.forma === 'boleto' ? c.prazos : [],
+                parcelasCredito: c.forma === 'cartao_credito' ? c.parcelas : null,
+              }))
+              setPrazosTexto(c.forma === 'boleto' ? c.prazos.join('/') : '')
             }}
-            opcoes={orcamento.condicaoPagamento && !OPCOES_CONDICAO_PAGAMENTO.some((o) => o.value === orcamento.condicaoPagamento)
-              ? [...OPCOES_CONDICAO_PAGAMENTO, { value: orcamento.condicaoPagamento, label: orcamento.condicaoPagamento + ' (legado — escolha uma nova condição)' }]
-              : OPCOES_CONDICAO_PAGAMENTO}
+            opcoes={opcoesCondicaoOrcamento(condicoes, orcamento)}
+            placeholder="Escolha uma condição"
             disabled={bloqueado}
           />
+          {orcamento.ajusteCondicaoPercentual ? (
+            <p role="status" className="self-end pb-2 text-sm text-muted-foreground">
+              {orcamento.ajusteCondicaoPercentual > 0 ? 'Acréscimo' : 'Desconto'} da condição:{' '}
+              {Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}% sobre os produtos
+            </p>
+          ) : null}
           {orcamento.condicaoPagamento === 'boleto' ? <>
             <SelectPadrao rotulo="Parâmetro de boleto" obrigatorio valor={orcamento.parametroBoletoId ?? ''}
               aoMudar={(id) => atualizar('parametroBoletoId', id)}
@@ -909,13 +936,18 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 : opcoesPagamento.boletos.map((b) => ({ value: b.id, label: b.nome }))}
               placeholder={carregandoPagamento ? 'Carregando…' : 'Escolha um parâmetro ativo'} disabled={bloqueado || carregandoPagamento} />
             <InputPadrao rotulo="Prazos em dias" name="prazos-boleto" placeholder="28/56/84" value={prazosTexto}
+              // Com condição cadastrada, os prazos são os dela (o servidor grava os da condição).
+              readOnly={!!orcamento.condicaoPagamentoId} className={orcamento.condicaoPagamentoId ? 'bg-muted' : undefined}
               disabled={bloqueado} onChange={(e) => {
                 const texto = e.target.value
                 setPrazosTexto(texto)
                 atualizar('prazosBoleto', /^\s*\d+(\s*\/\s*\d+)*\s*$/.test(texto) ? texto.split('/').map(Number) : [])
               }} />
           </> : null}
-          {orcamento.condicaoPagamento === 'cartao_credito' ? <SelectPadrao rotulo="Quantidade de parcelas" obrigatorio
+          {orcamento.condicaoPagamento === 'cartao_credito' && orcamento.condicaoPagamentoId ? (
+            <InputPadrao rotulo="Quantidade de parcelas" name="parcelas-credito" value={orcamento.parcelasCredito ? `${orcamento.parcelasCredito}x` : ''} readOnly className="bg-muted" />
+          ) : null}
+          {orcamento.condicaoPagamento === 'cartao_credito' && !orcamento.condicaoPagamentoId ? <SelectPadrao rotulo="Quantidade de parcelas" obrigatorio
             valor={orcamento.parcelasCredito ? String(orcamento.parcelasCredito) : ''}
             aoMudar={(valor) => atualizar('parcelasCredito', Number(valor))}
             opcoes={orcamento.parcelasCredito && !opcoesPagamento.parcelasCredito.includes(orcamento.parcelasCredito)
@@ -1188,6 +1220,18 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <dt>Desconto total</dt>
                 <dd className="tabular-nums">- {formatarMoeda(resumo.descontoTotal)}</dd>
               </div>
+              {resumo.ajusteCondicao ? (
+                <div className="flex justify-between gap-3">
+                  <dt>
+                    {resumo.ajusteCondicao > 0 ? 'Acréscimo' : 'Desconto'} da condição (
+                    {Math.abs(orcamento.ajusteCondicaoPercentual ?? 0).toLocaleString('pt-BR')}%)
+                  </dt>
+                  <dd className="tabular-nums">
+                    {resumo.ajusteCondicao > 0 ? '+ ' : '- '}
+                    {formatarMoeda(Math.abs(resumo.ajusteCondicao))}
+                  </dd>
+                </div>
+              ) : null}
               {semFrete ? null : (
                 <div className="flex justify-between gap-3">
                   <dt>Frete</dt>

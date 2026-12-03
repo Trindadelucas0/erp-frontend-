@@ -28,6 +28,7 @@ import { ConteudoContas } from '@/app/contas/conteudo-contas'
 import { PainelRecorrenciasFinanceiras } from '@/components/recorrencias-financeiras/painel-recorrencias-financeiras'
 import { PainelAdquirentes } from '@/components/adquirentes/painel-adquirentes'
 import { PainelCartoesPagamento } from '@/components/cartoes-pagamento/painel-cartoes-pagamento'
+import { PainelCondicoesPagamento } from '@/components/configuracoes/painel-condicoes-pagamento'
 import { PainelParametrosBoleto } from '@/components/parametros-boleto/painel-parametros-boleto'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
@@ -54,7 +55,7 @@ type AbaConfig = 'geral' | 'vendas' | 'compras' | 'logistica' | 'financeiro' | '
 type SecaoGeral = 'atalhos'
 type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
-type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'contas'
+type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'condicoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
 // A comissão de vendas fica em Pessoas › Salários › aba "Comissão de vendas" (cadastro único).
 type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes'
@@ -90,6 +91,7 @@ const ABAS_FINANCEIRO = [
   { id: 'recorrencia', rotulo: 'Recorrência' },
   { id: 'adquirentes', rotulo: 'Adquirentes' },
   { id: 'cartoes', rotulo: 'Cartões de Pagamento' },
+  { id: 'condicoes', rotulo: 'Condições de Pagamento' },
   { id: 'contas', rotulo: 'Contas' },
 ]
 
@@ -434,7 +436,8 @@ function ConteudoDaPaginaDeConfiguracoes() {
       usuarioTemAbaConfig(perfil, 'financeiro:planos:resultado') ||
       usuarioTemAbaConfig(perfil, 'financeiro:recorrencia') ||
       usuarioTemAbaConfig(perfil, 'financeiro:adquirentes') ||
-      usuarioTemAbaConfig(perfil, 'financeiro:cartoes'))
+      usuarioTemAbaConfig(perfil, 'financeiro:cartoes') ||
+      usuarioTemAbaConfig(perfil, 'financeiro:condicoes'))
   const podeFinanceiroAba = podeFinanceiroConfiguracoes || podeContas
   const podeFiscalCfop =
     temAcessoConfiguracoes &&
@@ -701,6 +704,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
           {secaoFinanceiro === 'recorrencia' && <PainelRecorrenciasFinanceiras />}
           {secaoFinanceiro === 'adquirentes' && <PainelAdquirentes />}
           {secaoFinanceiro === 'cartoes' && <PainelCartoesPagamento />}
+          {secaoFinanceiro === 'condicoes' && <PainelCondicoesPagamento />}
           {secaoFinanceiro === 'contas' && podeContas && <ConteudoContas />}
         </div>
       )}

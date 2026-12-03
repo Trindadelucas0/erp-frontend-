@@ -117,6 +117,10 @@ export type OrcamentoLayout = {
   prazosBoleto?: number[]
   parcelasCredito?: number | null
   condicaoPagamento: string
+  /** Condição cadastrada em Configurações › Financeiro › Condições de Pagamento. */
+  condicaoPagamentoId?: string | null
+  /** Acréscimo (+) ou desconto (−) da condição, em % sobre os produtos. */
+  ajusteCondicaoPercentual?: number
   prazoEntrega: string
   frete: string
   mensagem: string
@@ -142,6 +146,8 @@ export type ResumoOrcamento = {
   descontoTotal: number
   frete: number
   outrasDespesas: number
+  /** Acréscimo (+) ou desconto (−) da condição de pagamento, em R$. */
+  ajusteCondicao: number
   total: number
   totalSt: number
   qtdItens: number
@@ -183,7 +189,7 @@ export function totalLinha(item: ItemOrcamentoLayout): number {
 }
 
 export function resumirOrcamento(
-  orcamento: Pick<OrcamentoLayout, 'itens' | 'descontoTotal' | 'valorFrete' | 'outrasDespesas'>
+  orcamento: Pick<OrcamentoLayout, 'itens' | 'descontoTotal' | 'valorFrete' | 'outrasDespesas' | 'ajusteCondicaoPercentual'>
 ): ResumoOrcamento {
   const preenchidos = orcamento.itens.filter(linhaPreenchida)
   const subtotalCentavos = preenchidos.reduce(
@@ -199,13 +205,18 @@ export function resumirOrcamento(
   const freteCentavos = Math.round(orcamento.valorFrete * 100)
   const outrasCentavos = Math.round(orcamento.outrasDespesas * 100)
   const qtdTotal = preenchidos.reduce((soma, item) => soma + item.quantidade, 0)
+  // Mesma conta do servidor (valorAjusteCondicao): % sobre os produtos já com desconto.
+  const ajusteCentavos = Math.round(
+    (liquidoCentavos * (Number(orcamento.ajusteCondicaoPercentual) || 0)) / 100
+  )
 
   return {
     subtotal: subtotalCentavos / 100,
     descontoTotal: descontoCentavos / 100,
     frete: freteCentavos / 100,
     outrasDespesas: outrasCentavos / 100,
-    total: (liquidoCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
+    ajusteCondicao: ajusteCentavos / 100,
+    total: (liquidoCentavos + ajusteCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
     totalSt: totalStCentavos / 100,
     qtdItens: preenchidos.length,
     qtdTotal,
