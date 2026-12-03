@@ -1,10 +1,12 @@
 /**
- * Notas Fiscais na API local (geradas no sistema, sem transmissão à SEFAZ).
+ * Notas Fiscais na API local (geradas no sistema; envio à SEFAZ em lib/servidor/emissao-focus.ts).
  *
  *   GET    /notas-fiscais                         → lista
  *   POST   /notas-fiscais/de-pedido              → gera a nota de um pedido de venda { pedidoId }
  *   POST   /notas-fiscais/manual                 → nota avulsa { natureza, destinatario, itens, valorFrete?, informacoesComplementares? }
- *   POST   /notas-fiscais/:id/cancelar           → { motivo }
+ *   POST   /notas-fiscais/:id/cancelar           → { motivo } (autorizada: cancela na SEFAZ antes)
+ *   POST   /notas-fiscais/:id/transmitir         → envia à SEFAZ (Focus NFe, homologação)
+ *   POST   /notas-fiscais/:id/consultar          → atualiza a situação na SEFAZ
  *   GET    /notas-fiscais/config | PUT           → alíquota interna de ICMS e série
  *   GET    /notas-fiscais/apuracao?competencia=  → apuração do mês (Lucro Real)
  *   PUT    /notas-fiscais/apuracao/:competencia  → salva os créditos/lucro informados do mês
@@ -28,6 +30,7 @@ import {
 } from '@/lib/notas-fiscais'
 import type { DevolucaoVenda } from '@/lib/devolucoes'
 import { itensQueSaem } from '@/lib/servidor/estoque'
+import { cancelarNaSefaz, consultarNota, estaEmEnvio, focusConfigurada, marcarParaEnvio, transmitirNota } from '@/lib/servidor/emissao-focus'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -54,8 +57,11 @@ function emitenteDoBanco(banco: Banco): ParticipanteNota | null {
     uf: String(e.estado ?? ''),
     cidade: String(e.cidade ?? ''),
     endereco: [e.logradouro, e.numero, e.bairro].filter(Boolean).join(', '),
+    ie: e.inscricaoEstadual ? String(e.inscricaoEstadual) : undefined,
   }
 }
+
+const texto = (v: unknown) => (v === null || v === undefined ? '' : String(v))
 
 function participanteDoCliente(c: Registro): ParticipanteNota {
   return {
@@ -65,12 +71,21 @@ function participanteDoCliente(c: Registro): ParticipanteNota {
     uf: String(c.estado ?? c.uf ?? ''),
     cidade: String(c.cidade ?? ''),
     endereco: [c.logradouro, c.numero, c.bairro].filter(Boolean).join(', '),
+    logradouro: texto(c.logradouro),
+    numero: texto(c.numero),
+    complemento: texto(c.complemento),
+    bairro: texto(c.bairro),
+    cep: texto(c.cep),
+    codigoMunicipio: texto(c.codigoIbge ?? c.codigoMunicipio),
+    indicadorIe: texto(c.indicadorIe),
+    email: texto(c.email),
+    telefone: texto(c.telefone ?? c.celular),
   }
 }
 
 /** Número da nota na série: nunca repete (numeração fiscal), mesmo se uma nota for excluída. */
-function proximoNumeroNota(banco: Banco, serie: string): number {
-  return proximoNumero(banco, `notasFiscais:${serie}`, notas(banco).filter((n) => n.serie === serie) as unknown as Registro[])
+function proximoNumeroNota(banco: Banco, serie: string, reservar = true): number {
+  return proximoNumero(banco, `notasFiscais:${serie}`, notas(banco).filter((n) => n.serie === serie) as unknown as Registro[], reservar)
 }
 
 function criarNota(
@@ -86,6 +101,7 @@ function criarNota(
     pedidoNumero?: string | null
     informacoesComplementares?: string
     geradaPor: string
+    chaveReferenciada?: string | null
   }
 ): NotaFiscal {
   const config = configFiscal(banco)
@@ -111,7 +127,9 @@ function criarNota(
     status: 'gerada',
     geradaPor: dados.geradaPor,
     createdAt: new Date().toISOString(),
+    chaveReferenciada: dados.chaveReferenciada ?? null,
   }
+  marcarParaEnvio(banco, nota)
   notas(banco).push(nota)
   return nota
 }
@@ -232,17 +250,35 @@ export async function tratarNotasFiscais(
   const quem = String(usuario.nome ?? usuario.name ?? '')
 
   if (id === 'config') {
-    if (metodo === 'GET') return { corpo: { config: configFiscal(await lerBanco()) } }
+    if (metodo === 'GET') {
+      const banco = await lerBanco()
+      const config = configFiscal(banco)
+      return { corpo: { config, proximoNumero: proximoNumeroNota(banco, config.serie, false), focusConfigurada: focusConfigurada(banco), ambiente: 'homologacao' } }
+    }
     if (metodo === 'PUT' || metodo === 'PATCH') {
       const aliq = numero(corpo.aliquotaIcmsInterna)
       if (!(aliq > 0 && aliq <= 40)) return falha('Alíquota interna de ICMS deve ficar entre 0 e 40%.')
       const serie = String(corpo.serie ?? '').trim() || '1'
       if (!/^\d{1,3}$/.test(serie)) return falha('Série deve ter de 1 a 3 dígitos.')
+      const pedido = corpo.proximoNumero === undefined || corpo.proximoNumero === '' ? null : Number(corpo.proximoNumero)
+      if (pedido !== null && !(Number.isInteger(pedido) && pedido >= 1 && pedido <= 999999999)) {
+        return falha('Próximo número da nota deve ser um número inteiro de 1 a 999.999.999.')
+      }
       const config: ConfigFiscal = { aliquotaIcmsInterna: aliq, serie }
-      await alterarBanco((b) => {
+      const r = await alterarBanco((b): Resposta => {
+        const atual = proximoNumeroNota(b, serie, false)
+        if (pedido !== null && pedido < atual) {
+          return falha(`O próximo número da série ${serie} já é ${atual}. Número de nota não pode voltar (pode estar usado na SEFAZ).`)
+        }
         b.configFiscal = config
+        if (pedido !== null && pedido > atual) {
+          const contadores = (b.contadores as Record<string, number> | undefined) ?? {}
+          contadores[`notasFiscais:${serie}`] = pedido - 1
+          b.contadores = contadores
+        }
+        return { corpo: { config, proximoNumero: pedido ?? atual } }
       })
-      return { corpo: { config } }
+      return r
     }
     return falha('Método não suportado.', 405)
   }
@@ -286,12 +322,13 @@ export async function tratarNotasFiscais(
 
   if (metodo === 'POST' && id === 'de-pedido') {
     const pedidoId = String(corpo.pedidoId ?? '')
-    return alterarBanco((banco): Resposta => {
+    const gerada = await alterarBanco((banco): Resposta => {
       const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId)
       if (!pedido) return falha('Pedido de venda não encontrado.', 404)
       const r = gerarNotaDoPedido(banco, pedido, quem)
       return 'nota' in r ? { corpo: { nota: r.nota }, status: 201 } : falha(r.aviso, r.status ?? 400)
     })
+    return comTransmissao(gerada)
   }
 
   if (metodo === 'POST' && id === 'manual') {
@@ -303,8 +340,20 @@ export async function tratarNotasFiscais(
       ie: d.ie ? String(d.ie) : undefined,
       uf: String(d.uf ?? '').toUpperCase(),
       cidade: String(d.cidade ?? ''),
-      endereco: String(d.endereco ?? ''),
+      logradouro: String(d.logradouro ?? ''),
+      numero: String(d.numero ?? ''),
+      complemento: String(d.complemento ?? ''),
+      bairro: String(d.bairro ?? ''),
+      cep: String(d.cep ?? ''),
+      codigoMunicipio: String(d.codigoMunicipio ?? '').replace(/\D/g, ''),
+      indicadorIe: ['1', '2', '9'].includes(String(d.indicadorIe ?? '')) ? String(d.indicadorIe) : '',
+      email: String(d.email ?? ''),
+      telefone: String(d.telefone ?? ''),
+      endereco:
+        String(d.endereco ?? '').trim() || [d.logradouro, d.numero, d.bairro].map((v) => String(v ?? '').trim()).filter(Boolean).join(', '),
     }
+    const chaveReferenciada = String(corpo.chaveReferenciada ?? '').replace(/\D/g, '')
+    if (chaveReferenciada && chaveReferenciada.length !== 44) return falha('A chave da nota referenciada deve ter 44 dígitos.')
     const itens: ItemEntradaNota[] = (Array.isArray(corpo.itens) ? (corpo.itens as Partial<ItemEntradaNota>[]) : []).map((i) => ({
       produtoId: i.produtoId ?? null,
       codigo: String(i.codigo ?? ''),
@@ -317,7 +366,7 @@ export async function tratarNotasFiscais(
     }))
     const erros = validarNota({ natureza, destinatario, itens, ncmsCadastrados: ncmsAtivos(await lerBanco()) })
     if (erros.length) return falha(erros[0])
-    return alterarBanco((banco): Resposta => {
+    const gerada = await alterarBanco((banco): Resposta => {
       const emitente = emitenteDoBanco(banco)
       if (!emitente) return falha('Cadastre a empresa emitente em Cadastros › Empresas.')
       const nota = criarNota(banco, {
@@ -329,19 +378,43 @@ export async function tratarNotasFiscais(
         origem: 'manual',
         informacoesComplementares: String(corpo.informacoesComplementares ?? ''),
         geradaPor: quem,
+        chaveReferenciada: chaveReferenciada || null,
       })
       return { corpo: { nota }, status: 201 }
     })
+    return comTransmissao(gerada)
+  }
+
+  if (metodo === 'POST' && id && acao === 'transmitir') {
+    const r = await transmitirNota(id)
+    if (!r.nota) return falha(r.mensagem, 404)
+    return { corpo: { nota: r.nota, transmissao: { ok: r.ok, mensagem: r.mensagem } } }
+  }
+
+  if (metodo === 'POST' && id && acao === 'consultar') {
+    const r = await consultarNota(id)
+    if (!r.nota) return falha(r.mensagem, 404)
+    return { corpo: { nota: r.nota, transmissao: { ok: r.ok, mensagem: r.mensagem } } }
   }
 
   if (metodo === 'POST' && id && acao === 'cancelar') {
     const motivo = String(corpo.motivo ?? '')
     const problema = validarMotivoCancelamento(motivo)
     if (problema) return falha(problema)
+    const antes = notas(await lerBanco()).find((n) => n.id === id)
+    if (!antes) return falha('Nota não encontrada.', 404)
+    if (antes.status === 'cancelada') return falha(`A nota nº ${antes.numero} já está cancelada.`)
+    if (estaEmEnvio(id)) return falha(`A nota nº ${antes.numero} está sendo enviada à SEFAZ agora. Aguarde e tente de novo.`, 409)
+    // Autorizada na SEFAZ: cancela lá primeiro; só cancela aqui se a SEFAZ aceitar.
+    const naSefaz = await cancelarNaSefaz(id, motivo)
+    if (!naSefaz.ok) return falha(naSefaz.mensagem, 409)
     return alterarBanco((banco): Resposta => {
       const nota = notas(banco).find((n) => n.id === id)
       if (!nota) return falha('Nota não encontrada.', 404)
       if (nota.status === 'cancelada') return falha(`A nota nº ${nota.numero} já está cancelada.`)
+      if (naSefaz.sefaz) nota.sefaz = naSefaz.sefaz
+      // Cancelada antes de ir à SEFAZ: não fica "aguardando envio".
+      else if (nota.sefaz?.status === 'pendente') nota.sefaz = null
       nota.status = 'cancelada'
       nota.motivoCancelamento = motivo.trim()
       nota.canceladaEm = new Date().toISOString()
@@ -354,4 +427,12 @@ export async function tratarNotasFiscais(
   }
 
   return falha('Nota gerada não pode ser alterada nem excluída; cancele e gere outra.', 405)
+}
+
+/** Depois de gerar pela tela: envia já à SEFAZ (homologação) e devolve a nota com o resultado. */
+async function comTransmissao(gerada: Resposta): Promise<Resposta> {
+  const nota = (gerada.corpo as { nota?: NotaFiscal } | null)?.nota
+  if (!nota || nota.sefaz?.status !== 'pendente') return gerada
+  const r = await transmitirNota(nota.id)
+  return { corpo: { nota: r.nota ?? nota, transmissao: { ok: r.ok, mensagem: r.mensagem } }, status: gerada.status }
 }

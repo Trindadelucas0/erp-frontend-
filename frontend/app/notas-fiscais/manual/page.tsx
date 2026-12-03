@@ -45,13 +45,33 @@ type Pessoa = {
   cidade?: string
   logradouro?: string
   numero?: string
+  complemento?: string
   bairro?: string
+  cep?: string
+  codigoIbge?: string
+  indicadorIe?: string
+  email?: string
 }
 type Produto = { id: string; sku?: string; nomeVenda?: string; ncm?: string; codigoOrigem?: string; unidade?: string; precoVenda?: number; precoCusto?: number }
 type Empresa = { id: string; name: string; cnpj: string; estado?: string; cidade?: string; active?: boolean }
 type LinhaItem = { chave: string; produtoId: string | null; codigo: string; descricao: string; ncm: string; origem: string; unidade: string; quantidade: string; valorUnitario: string }
 
-const DESTINATARIO_VAZIO: ParticipanteNota = { nome: '', documento: '', ie: '', uf: '', cidade: '', endereco: '' }
+const DESTINATARIO_VAZIO: ParticipanteNota = {
+  nome: '',
+  documento: '',
+  ie: '',
+  indicadorIe: '',
+  uf: '',
+  cidade: '',
+  endereco: '',
+  logradouro: '',
+  numero: '',
+  complemento: '',
+  bairro: '',
+  cep: '',
+  codigoMunicipio: '',
+  email: '',
+}
 const normalizar = (t: unknown) =>
   String(t ?? '')
     .normalize('NFD')
@@ -76,6 +96,7 @@ function ConteudoNotaManual() {
   const [itens, setItens] = useState<LinhaItem[]>([])
   const [frete, setFrete] = useState('')
   const [info, setInfo] = useState('')
+  const [chaveReferenciada, setChaveReferenciada] = useState('')
   const [tentou, setTentou] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
@@ -130,9 +151,17 @@ function ConteudoNotaManual() {
       nome: String(p.nome ?? p.razaoSocial ?? ''),
       documento: String(p.cnpj ?? p.cpf ?? ''),
       ie: p.ie ?? '',
+      indicadorIe: String(p.indicadorIe ?? ''),
       uf: String(p.estado ?? ''),
       cidade: String(p.cidade ?? ''),
       endereco: [p.logradouro, p.numero, p.bairro].filter(Boolean).join(', '),
+      logradouro: String(p.logradouro ?? ''),
+      numero: String(p.numero ?? ''),
+      complemento: String(p.complemento ?? ''),
+      bairro: String(p.bairro ?? ''),
+      cep: String(p.cep ?? ''),
+      codigoMunicipio: String(p.codigoIbge ?? ''),
+      email: String(p.email ?? ''),
     })
     setBuscaPessoa('')
   }
@@ -193,17 +222,21 @@ function ConteudoNotaManual() {
     setSalvando(true)
     setErro('')
     try {
-      const { data } = await clienteHttp.post<{ nota: NotaFiscal }>('/notas-fiscais/manual', {
+      const { data } = await clienteHttp.post<{ nota: NotaFiscal; transmissao?: { ok: boolean; mensagem: string } }>('/notas-fiscais/manual', {
         natureza,
         destinatario,
         itens: itensNota,
         valorFrete: num(frete),
         informacoesComplementares: info,
+        chaveReferenciada: natureza === 'devolucao-compra' ? chaveReferenciada : undefined,
       })
-      setMensagem(`Nota nº ${data.nota.numero} gerada (${data.nota.naturezaRotulo}, CFOP ${data.nota.cfop}): ${formatarMoeda(data.nota.totais.valorNota)}.`)
+      const gerada = `Nota nº ${data.nota.numero} gerada (${data.nota.naturezaRotulo}, CFOP ${data.nota.cfop}): ${formatarMoeda(data.nota.totais.valorNota)}.`
+      setMensagem(data.transmissao?.ok ? ` SEFAZ: ${data.transmissao.mensagem}` : gerada)
+      if (data.transmissao && !data.transmissao.ok) setErro(`SEFAZ: ${data.transmissao.mensagem}`)
       setItens([])
       setFrete('')
       setInfo('')
+      setChaveReferenciada('')
       setDestinatario(DESTINATARIO_VAZIO)
       setTentou(false)
       await notas.recarregar()
@@ -290,9 +323,45 @@ function ConteudoNotaManual() {
                 value={destinatario.uf}
                 onChange={(e) => setDestinatario((d) => ({ ...d, uf: e.target.value.toUpperCase() }))}
               />
+              <SelectNativo
+                rotulo="Contribuinte de ICMS"
+                name="destinatario-indicador-ie"
+                valor={destinatario.indicadorIe ?? ''}
+                aoMudar={(v) => setDestinatario((d) => ({ ...d, indicadorIe: v }))}
+                opcoes={[
+                  { valor: '', rotulo: 'Deduzir pela inscrição estadual' },
+                  { valor: '1', rotulo: 'Contribuinte (tem IE)' },
+                  { valor: '2', rotulo: 'Contribuinte isento de IE' },
+                  { valor: '9', rotulo: 'Não contribuinte' },
+                ]}
+              />
+              <InputPadrao rotulo="CEP" name="destinatario-cep" inputMode="numeric" value={destinatario.cep ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, cep: e.target.value }))} />
+              <InputPadrao rotulo="Logradouro" name="destinatario-logradouro" value={destinatario.logradouro ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, logradouro: e.target.value }))} />
+              <InputPadrao rotulo="Número" name="destinatario-numero" value={destinatario.numero ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, numero: e.target.value }))} />
+              <InputPadrao rotulo="Complemento" name="destinatario-complemento" value={destinatario.complemento ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, complemento: e.target.value }))} />
+              <InputPadrao rotulo="Bairro" name="destinatario-bairro" value={destinatario.bairro ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, bairro: e.target.value }))} />
               <InputPadrao rotulo="Cidade" name="destinatario-cidade" value={destinatario.cidade ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, cidade: e.target.value }))} />
-              <InputPadrao rotulo="Endereço" name="destinatario-endereco" value={destinatario.endereco ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, endereco: e.target.value }))} />
+              <InputPadrao
+                rotulo="Código IBGE do município"
+                name="destinatario-codigo-municipio"
+                inputMode="numeric"
+                maxLength={7}
+                value={destinatario.codigoMunicipio ?? ''}
+                onChange={(e) => setDestinatario((d) => ({ ...d, codigoMunicipio: e.target.value.replace(/\D/g, '') }))}
+              />
+              <InputPadrao rotulo="E-mail (recebe a nota)" name="destinatario-email" type="email" value={destinatario.email ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, email: e.target.value }))} />
             </div>
+            <p className="text-xs text-muted-foreground">Para transmitir à SEFAZ, o endereço precisa de CEP, logradouro, bairro, cidade e UF.</p>
+            {natureza === 'devolucao-compra' && (
+              <InputPadrao
+                rotulo="Chave da nota do fornecedor (44 dígitos)"
+                name="chave-nota-referenciada"
+                inputMode="numeric"
+                maxLength={44}
+                value={chaveReferenciada}
+                onChange={(e) => setChaveReferenciada(e.target.value.replace(/\D/g, ''))}
+              />
+            )}
           </div>
         </CardPadrao>
 
@@ -479,8 +548,14 @@ function ConteudoNotaManual() {
           notas={manuais}
           carregando={notas.carregando}
           vazio="Nenhuma nota manual gerada ainda."
-          aoMudar={(m) => {
-            setMensagem(m)
+          aoMudar={(m, ok) => {
+            if (ok === false) {
+              setErro(m)
+              setMensagem('')
+            } else {
+              setErro('')
+              setMensagem(m)
+            }
             void notas.recarregar()
           }}
         />

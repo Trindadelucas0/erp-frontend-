@@ -109,7 +109,7 @@ export function PainelConfiguracaoFocusNfe() {
   const [config, setConfig] = useState<ConfigFocus | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [apiToken, setApiToken] = useState('')
-  const [homologacao, setHomologacao] = useState(true)
+  const [homologacao] = useState(true)
   const [mostrarToken, setMostrarToken] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [testando, setTestando] = useState(false)
@@ -143,7 +143,6 @@ export function PainelConfiguracaoFocusNfe() {
     try {
       const { data } = await clienteHttp.get<{ config: ConfigFocus }>('/focus-nfe/config')
       setConfig(data.config)
-      setHomologacao(data.config.homologacao)
       const regras = normalizarRegras(data.config.regrasFiscaisJson)
       setFiscalAtivo(regras.ativo)
       setFiscalChecks(regras.checks)
@@ -184,7 +183,7 @@ export function PainelConfiguracaoFocusNfe() {
     setMensagemSalvo('')
     setResultadoTeste(null)
     try {
-      await clienteHttp.post('/focus-nfe/config', { apiToken, homologacao })
+      await clienteHttp.post('/focus-nfe/config', { apiToken, homologacao: true })
       setMensagemSalvo(
         'Configuração salva para esta empresa. Clique em “Testar conexão” para validar token + CNPJ.'
       )
@@ -304,7 +303,7 @@ export function PainelConfiguracaoFocusNfe() {
             {cotaFocus.emissao?.habilitada ? (
               <p className="text-xs text-muted-foreground">
                 Emissão: reserva {cotaFocus.emissao.cota} no mês {cotaFocus.emissao.mesReferencia}{' '}
-                (ainda sem uso — módulo de emissão não ativo).
+                (emissão em homologação).
               </p>
             ) : null}
             {cotaFocus.circuitBreaker?.aberto && cotaFocus.circuitBreaker.mensagem ? (
@@ -357,7 +356,7 @@ export function PainelConfiguracaoFocusNfe() {
             {cotaFocus.emissao?.habilitada ? (
               <p className="text-xs text-muted-foreground">
                 Emissão: reserva {cotaFocus.emissao.cota} no mês {cotaFocus.emissao.mesReferencia}{' '}
-                (ainda sem uso — módulo de emissão não ativo).
+                (emissão em homologação).
               </p>
             ) : null}
             {cotaFocus.circuitBreaker?.aberto && cotaFocus.circuitBreaker.mensagem ? (
@@ -378,7 +377,7 @@ export function PainelConfiguracaoFocusNfe() {
 
       <CardPadrao
         titulo="Credenciais Focus NFe"
-        descricao="Preferível salvar por empresa (banco). Homologação marcada → token_homologacao; desmarcada → token_producao. Alinhe com o painel Focus."
+        descricao="Preferível salvar por empresa (banco). Por enquanto só homologação: cole o token de homologação (token_homologacao) do painel da Focus."
       >
         <div className="space-y-4">
           <div className="space-y-2">
@@ -388,6 +387,7 @@ export function PainelConfiguracaoFocusNfe() {
             <div className="flex gap-2">
               <input
                 id="focus-token"
+                name="focus-token"
                 type={mostrarToken ? 'text' : 'password'}
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
@@ -411,14 +411,15 @@ export function PainelConfiguracaoFocusNfe() {
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={homologacao}
-              onChange={(e) => setHomologacao(e.target.checked)}
-            />
-            Ambiente de homologação (desmarque para produção)
-          </label>
+          <div className="space-y-1">
+            <label htmlFor="focus-homologacao" className="flex items-center gap-2 text-sm">
+              <input id="focus-homologacao" name="focus-homologacao" type="checkbox" checked={homologacao} disabled readOnly />
+              Ambiente de homologação (teste, sem valor fiscal)
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Produção bloqueada: nenhuma nota real é emitida por enquanto. Use o token de homologação da Focus.
+            </p>
+          </div>
 
           {config && (
             <p className="text-xs text-muted-foreground">

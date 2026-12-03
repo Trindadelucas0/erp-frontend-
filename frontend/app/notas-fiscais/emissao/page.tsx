@@ -3,7 +3,7 @@
 /**
  * Notas Fiscais › Emissão de nota fiscal — gera a nota de saída de um pedido de venda
  * (itens, CFOP, ICMS, PIS e COFINS calculados pelo Lucro Real). A nota fica guardada no
- * sistema; a transmissão à SEFAZ (Focus NFe) entra numa próxima etapa.
+ * sistema e é transmitida à SEFAZ pela Focus NFe — por enquanto só em homologação (teste).
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -48,16 +48,22 @@ function ConteudoEmissao() {
   const [config, setConfig] = useState<ConfigFiscal>(CONFIG_FISCAL_PADRAO)
   const [aliquota, setAliquota] = useState('18')
   const [serie, setSerie] = useState('1')
+  const [proximoNumero, setProximoNumero] = useState('')
+  const [proximoNumeroAtual, setProximoNumeroAtual] = useState<number | null>(null)
+  const [focusConfigurada, setFocusConfigurada] = useState<boolean | null>(null)
   const [erroConfig, setErroConfig] = useState('')
   const [msgConfig, setMsgConfig] = useState('')
 
   useEffect(() => {
     clienteHttp
-      .get<{ config: ConfigFiscal }>('/notas-fiscais/config')
+      .get<{ config: ConfigFiscal; proximoNumero: number; focusConfigurada: boolean }>('/notas-fiscais/config')
       .then(({ data }) => {
         setConfig(data.config)
         setAliquota(String(data.config.aliquotaIcmsInterna))
         setSerie(data.config.serie)
+        setProximoNumero(String(data.proximoNumero))
+        setProximoNumeroAtual(data.proximoNumero)
+        setFocusConfigurada(data.focusConfigurada)
       })
       .catch(() => undefined)
   }, [])
@@ -82,10 +88,14 @@ function ConteudoEmissao() {
     setErro('')
     setMensagem('')
     try {
-      const { data } = await clienteHttp.post<{ nota: NotaFiscal }>('/notas-fiscais/de-pedido', { pedidoId: p.id })
-      setMensagem(
-        `Nota nº ${data.nota.numero} gerada para o pedido nº ${p.numero}: ${formatarMoeda(data.nota.totais.valorNota)} (ICMS ${formatarMoeda(data.nota.totais.valorIcms)}).`
-      )
+      const { data } = await clienteHttp.post<{ nota: NotaFiscal; transmissao?: { ok: boolean; mensagem: string } }>('/notas-fiscais/de-pedido', { pedidoId: p.id })
+      const gerada = `Nota nº ${data.nota.numero} gerada para o pedido nº ${p.numero}: ${formatarMoeda(data.nota.totais.valorNota)} (ICMS ${formatarMoeda(data.nota.totais.valorIcms)}).`
+      if (data.transmissao && !data.transmissao.ok) {
+        setErro(`SEFAZ: ${data.transmissao.mensagem}`)
+        setMensagem(gerada)
+      } else {
+        setMensagem(data.transmissao ? `${gerada} SEFAZ: ${data.transmissao.mensagem}` : gerada)
+      }
       await notas.recarregar()
     } catch (e) {
       setErro(mensagemDeErroApi(e, 'Não foi possível gerar a nota.'))
@@ -99,11 +109,14 @@ function ConteudoEmissao() {
     setErroConfig('')
     setMsgConfig('')
     try {
-      const { data } = await clienteHttp.put<{ config: ConfigFiscal }>('/notas-fiscais/config', {
+      const { data } = await clienteHttp.put<{ config: ConfigFiscal; proximoNumero: number }>('/notas-fiscais/config', {
         aliquotaIcmsInterna: aliquota,
         serie,
+        proximoNumero: serie === config.serie && proximoNumero !== String(proximoNumeroAtual) ? proximoNumero : undefined,
       })
       setConfig(data.config)
+      setProximoNumero(String(data.proximoNumero))
+      setProximoNumeroAtual(data.proximoNumero)
       setMsgConfig('Parâmetros fiscais salvos. Valem para as próximas notas.')
     } catch (err) {
       setErroConfig(mensagemDeErroApi(err, 'Não foi possível salvar.'))
@@ -123,7 +136,13 @@ function ConteudoEmissao() {
         <p className="mt-1">Use esta tela para conferir, imprimir, cancelar ou emitir à mão quando a automática não saiu.</p>
       </Aviso>
       <Aviso tipo="alerta">
-        A transmissão à SEFAZ pela Focus NFe ainda não está ligada: as notas são numeradas e calculadas no sistema, mas ainda não têm valor fiscal.
+        <p className="font-medium">Ambiente de homologação (teste): as notas vão à SEFAZ pela Focus NFe, mas sem valor fiscal.</p>
+        <p>Nenhuma nota real é emitida. A produção só será liberada depois dos testes.</p>
+        {focusConfigurada === false && (
+          <p className="mt-1">
+            O token da Focus NFe ainda não foi salvo: as notas ficam só no sistema. Salve em Configurações › Focus NFe.
+          </p>
+        )}
       </Aviso>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
@@ -222,8 +241,14 @@ function ConteudoEmissao() {
           notas={notasFiltradas}
           carregando={notas.carregando}
           vazio="Nenhuma nota gerada ainda."
-          aoMudar={(m) => {
-            setMensagem(m)
+          aoMudar={(m, ok) => {
+            if (ok === false) {
+              setErro(m)
+              setMensagem('')
+            } else {
+              setErro('')
+              setMensagem(m)
+            }
             void notas.recarregar()
           }}
         />
@@ -243,7 +268,20 @@ function ConteudoEmissao() {
               onChange={(e) => setAliquota(e.target.value)}
             />
             <InputPadrao rotulo="Série da nota" name="serie-nota" inputMode="numeric" value={serie} onChange={(e) => setSerie(e.target.value)} />
+            <InputPadrao
+              rotulo="Próximo número da nota"
+              name="proximo-numero-nota"
+              type="number"
+              min={proximoNumeroAtual ?? 1}
+              step={1}
+              disabled={serie !== config.serie}
+              value={proximoNumero}
+              onChange={(e) => setProximoNumero(e.target.value)}
+            />
           </div>
+          <p className="text-xs text-muted-foreground">
+            O próximo número só pode avançar (use para pular números já usados na SEFAZ). Para mudar a série, salve a série primeiro.
+          </p>
           {erroConfig && <Aviso tipo="erro">{erroConfig}</Aviso>}
           {msgConfig && <Aviso tipo="sucesso">{msgConfig}</Aviso>}
           <p className="text-xs text-muted-foreground">

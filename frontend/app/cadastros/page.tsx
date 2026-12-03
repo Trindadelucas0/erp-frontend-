@@ -63,6 +63,9 @@ type Empresa = {
   bairro?: string | null
   cidade?: string | null
   estado?: string | null
+  inscricaoEstadual?: string | null
+  regimeTributario?: string | null
+  codigoMunicipio?: string | null
   recursosEntradaNotasJson?: Partial<{
     verNota: boolean | null
     baixarXml: boolean | null
@@ -84,6 +87,9 @@ type FormularioEmpresa = {
   bairro: string
   cidade: string
   estado: string
+  inscricaoEstadual: string
+  regimeTributario: string
+  codigoMunicipio: string
   recursos: RecursosEntradaNotasForm
 }
 
@@ -108,6 +114,9 @@ const formularioVazio: FormularioEmpresa = {
   bairro: '',
   cidade: '',
   estado: '',
+  inscricaoEstadual: '',
+  regimeTributario: '3',
+  codigoMunicipio: '',
   recursos: { ...recursosPadraoForm },
 }
 
@@ -157,6 +166,9 @@ function empresaParaFormulario(empresa: Empresa): FormularioEmpresa {
     bairro: empresa.bairro || '',
     cidade: empresa.cidade || '',
     estado: empresa.estado || '',
+    inscricaoEstadual: empresa.inscricaoEstadual || '',
+    regimeTributario: empresa.regimeTributario || '3',
+    codigoMunicipio: empresa.codigoMunicipio || '',
     recursos: recursosDaEmpresa(empresa),
   }
 }
@@ -285,6 +297,7 @@ function ConteudoDaPaginaDeCadastros() {
           bairro: dados.bairro ? paraCaixaAlta(dados.bairro) : f.bairro,
           cidade: dados.localidade ? paraCaixaAlta(dados.localidade) : f.cidade,
           estado: dados.uf || f.estado,
+          codigoMunicipio: dados.ibge || f.codigoMunicipio,
         }))
       }
     } catch {
@@ -309,6 +322,9 @@ function ConteudoDaPaginaDeCadastros() {
       bairro: form.bairro || undefined,
       cidade: form.cidade || undefined,
       estado: form.estado || undefined,
+      inscricaoEstadual: form.inscricaoEstadual.trim() || null,
+      regimeTributario: form.regimeTributario || '3',
+      codigoMunicipio: form.codigoMunicipio.replace(/\D/g, '') || null,
       ...(modoEdicao
         ? {
             recursosEntradaNotasJson: form.recursos.usarEnv
@@ -601,6 +617,52 @@ function ConteudoDaPaginaDeCadastros() {
                 opcoes={ESTADOS_BR.map((uf) => ({ value: uf, label: uf }))}
               />
             </div>
+          </div>
+
+          <Separator />
+
+          {/* Dados fiscais: usados na emissão da NF-e (Focus NFe) */}
+          <div className="space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Dados fiscais (nota fiscal)
+            </p>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <InputPadrao
+                rotulo="Inscrição estadual"
+                name="empresa-inscricao-estadual"
+                value={form.inscricaoEstadual}
+                onChange={(e) => atualizarCampo('inscricaoEstadual', e.target.value)}
+                placeholder="Somente números"
+              />
+              <div className="space-y-1.5">
+                <label htmlFor="empresa-regime-tributario" className="text-sm font-semibold leading-none">
+                  Regime tributário (CRT)
+                </label>
+                <select
+                  id="empresa-regime-tributario"
+                  name="empresa-regime-tributario"
+                  className={classesCampo}
+                  value={form.regimeTributario}
+                  onChange={(e) => atualizarCampo('regimeTributario', e.target.value)}
+                >
+                  <option value="3">3 — Regime Normal (Lucro Real/Presumido)</option>
+                  <option value="1">1 — Simples Nacional</option>
+                  <option value="2">2 — Simples Nacional, excesso de sublimite</option>
+                </select>
+              </div>
+              <InputPadrao
+                rotulo="Código IBGE do município"
+                name="empresa-codigo-municipio"
+                inputMode="numeric"
+                maxLength={7}
+                value={form.codigoMunicipio}
+                onChange={(e) => atualizarCampo('codigoMunicipio', e.target.value.replace(/\D/g, ''))}
+                placeholder="Preenchido pelo CEP"
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Necessários para transmitir a nota à SEFAZ. A emissão pelo sistema calcula os impostos do Regime Normal (Lucro Real).
+            </p>
           </div>
 
           {(modoEdicao || modoVisualizacao) && (

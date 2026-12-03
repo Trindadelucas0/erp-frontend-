@@ -7,8 +7,11 @@
  *   GET  /focus-nfe/cota            → uso do mês (sem cota contratada aqui)
  *   POST /focus-nfe/testar-conexao  → consulta a Focus com o token salvo
  *
- * O token fica no banco local (dados/db.json, fora do Git). A transmissão das notas
- * emitidas no sistema ainda não usa a Focus: falta ligar o envio e o retorno da SEFAZ.
+ * O token fica no banco local (dados/db.json, fora do Git). A emissão das notas (envio,
+ * consulta e cancelamento) está em lib/servidor/emissao-focus.ts.
+ *
+ * AMBIENTE: só homologação por enquanto (notas de teste, sem valor fiscal). Pedido de
+ * produção é recusado aqui e a emissão usa sempre o endereço de homologação.
  */
 import { alterarBanco, colecao, lerBanco, type Banco } from '@/lib/servidor/banco-json'
 
@@ -42,10 +45,11 @@ function configParaTela(banco: Banco) {
   const cnpj = String(e?.cnpj ?? '')
   return {
     configurado: !!c?.apiToken,
-    homologacao: c?.homologacao ?? true,
+    homologacao: true,
+    somenteHomologacao: true,
     apiTokenMascarado: c?.apiToken ? mascarar(c.apiToken) : null,
     ultimaVersaoNfeRecebida: c?.ultimaVersaoNfeRecebida ?? 0,
-    fonte: 'empresa',
+    fonte: 'banco',
     cnpjEmpresa: cnpj || null,
     cnpjMascarado: cnpj ? mascararCnpj(cnpj) : null,
     nomeEmpresa: (e?.name as string) ?? null,
@@ -67,7 +71,10 @@ export async function tratarFocusNfe(metodo: string, segmentos: string[], corpo:
   if (acao === 'config' && metodo === 'POST') {
     const token = String(corpo.apiToken ?? '').trim()
     if (token.length < 10) return falha('Informe o token da Focus NFe (copie do painel da Focus).')
-    const homologacao = corpo.homologacao !== false
+    if (corpo.homologacao === false) {
+      return falha('Produção ainda está bloqueada: as notas ficam em homologação (teste, sem valor fiscal) até a liberação.')
+    }
+    const homologacao = true
     const config = await alterarBanco((banco) => {
       banco.focusNfe = { ...(salva(banco) ?? {}), apiToken: token, homologacao }
       return configParaTela(banco)
@@ -98,8 +105,8 @@ export async function tratarFocusNfe(metodo: string, segmentos: string[], corpo:
     if (!c?.apiToken) return { corpo: { sucesso: false, mensagem: 'Salve o token da Focus NFe antes de testar.' } }
     const cnpj = String(empresa(banco)?.cnpj ?? '').replace(/\D/g, '')
     if (cnpj.length !== 14) return { corpo: { sucesso: false, mensagem: 'Cadastre o CNPJ da empresa em Cadastros › Empresas.' } }
-    const base = c.homologacao ? 'https://homologacao.focusnfe.com.br' : 'https://api.focusnfe.com.br'
-    const ambiente = c.homologacao ? 'homologação' : 'produção'
+    const base = 'https://homologacao.focusnfe.com.br'
+    const ambiente = 'homologação'
     try {
       const r = await fetch(`${base}/v2/nfes_recebidas?cnpj=${cnpj}`, {
         headers: { Authorization: `Basic ${Buffer.from(`${c.apiToken}:`).toString('base64')}` },
@@ -114,7 +121,7 @@ export async function tratarFocusNfe(metodo: string, segmentos: string[], corpo:
           sucesso: true,
           mensagem: `Conectado à Focus NFe (${ambiente}). Token aceito para o CNPJ ${mascararCnpj(cnpj)}.`,
           ambiente,
-          fonte: 'empresa',
+          fonte: 'banco',
           cnpjMascarado: mascararCnpj(cnpj),
         },
       }

@@ -1,5 +1,5 @@
 /**
- * Notas fiscais geradas no sistema (sem transmissão à SEFAZ por enquanto) e
+ * Notas fiscais geradas no sistema (transmitidas pela Focus NFe, em homologação) e
  * apuração mensal de impostos no Lucro Real.
  *
  * Impostos por item:
@@ -95,6 +95,45 @@ export type ParticipanteNota = {
   uf: string
   cidade?: string
   endereco?: string
+  /** Endereço em partes (a NF-e transmitida exige cada campo). Notas antigas não têm. */
+  logradouro?: string
+  numero?: string
+  complemento?: string
+  bairro?: string
+  cep?: string
+  /** Código IBGE do município (7 dígitos). */
+  codigoMunicipio?: string
+  /** 1 contribuinte de ICMS, 2 isento, 9 não contribuinte. */
+  indicadorIe?: string
+  email?: string
+  telefone?: string
+}
+
+/** Situação da nota na SEFAZ (transmitida pela Focus NFe). */
+export type StatusSefaz = 'pendente' | 'processando' | 'autorizada' | 'rejeitada' | 'cancelada' | 'erro_envio'
+
+export type SituacaoSefaz = {
+  ambiente: 'homologacao' | 'producao'
+  status: StatusSefaz
+  /** Referência da nota na Focus (muda a cada nova tentativa depois de rejeição). */
+  ref?: string
+  tentativas?: number
+  mensagem: string
+  codigoSefaz?: string | null
+  chave?: string | null
+  danfeUrl?: string | null
+  xmlUrl?: string | null
+  xmlCancelamentoUrl?: string | null
+  atualizadaEm: string
+}
+
+export const ROTULO_STATUS_SEFAZ: Record<StatusSefaz, string> = {
+  pendente: 'Aguardando envio',
+  processando: 'Em processamento na SEFAZ',
+  autorizada: 'Autorizada',
+  rejeitada: 'Rejeitada pela SEFAZ',
+  cancelada: 'Cancelada na SEFAZ',
+  erro_envio: 'Não enviada (erro)',
 }
 
 export type ItemEntradaNota = {
@@ -161,6 +200,10 @@ export type NotaFiscal = {
   canceladaEm?: string | null
   geradaPor?: string
   createdAt?: string
+  /** Chave (44 dígitos) da NF-e que esta nota devolve/referencia — devolução de compra. */
+  chaveReferenciada?: string | null
+  /** Transmissão à SEFAZ pela Focus NFe; ausente = nunca transmitida. */
+  sefaz?: SituacaoSefaz | null
 }
 
 const arred = (v: number) => Math.round(v * 100) / 100

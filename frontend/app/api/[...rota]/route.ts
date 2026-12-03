@@ -46,6 +46,7 @@ import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
 import { tratarZapsign } from '@/lib/servidor/zapsign'
 import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
+import { transmitirPendentes } from '@/lib/servidor/emissao-focus'
 import { validarCnpj, validarCpf } from '@/lib/documentos'
 import { consultarAuditoria, estadoAnterior, migrarAuditoriaDoBanco, registrarAuditoria } from '@/lib/servidor/auditoria'
 import {
@@ -1325,7 +1326,10 @@ async function garantirMigracoes() {
 
 async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) {
   try {
-    return await comLeituraUnica(() => tratarRequisicao(req, contexto))
+    const resposta = await comLeituraUnica(() => tratarRequisicao(req, contexto))
+    // Notas geradas sozinhas (caixa, saída do estoque, devolução) vão à SEFAZ em segundo plano.
+    if (req.method !== 'GET') transmitirPendentes()
+    return resposta
   } catch (falha) {
     if (falha instanceof ErroBancoIndisponivel) return erro(falha.message, 503)
     throw falha
