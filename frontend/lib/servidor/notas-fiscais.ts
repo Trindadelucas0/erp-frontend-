@@ -177,7 +177,9 @@ export function gerarNotaDoPedido(
     origem: 'pedido',
     pedidoId: String(pedido.id),
     pedidoNumero: String(pedido.numero),
-    informacoesComplementares: `Pedido de venda nº ${pedido.numero}.`,
+    informacoesComplementares: [`Pedido de venda nº ${pedido.numero}.`, String(pedido.informacaoComplementarNf ?? '').trim()]
+      .filter(Boolean)
+      .join(' '),
     geradaPor,
   })
   pedido.notaFiscal = { id: nota.id, numero: nota.numero }

@@ -58,6 +58,8 @@ import {
   enderecoEntregaDoCliente,
   entregaSemFrete,
   entregaSemEndereco,
+  exigeObservacaoInterna,
+  faltaObservacaoInterna,
   opcoesTipoEntregaOrcamento,
   opcoesVendedorOrcamento,
   formatarEstoque,
@@ -109,7 +111,6 @@ type AbaOrcamento =
   | 'itens'
   | 'endereco'
   | 'complementares'
-  | 'observacoes'
   | 'anexos'
   | 'historico'
 
@@ -201,6 +202,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   )
   const [complementares, setComplementares] = useState(iniciais?.complementares ?? '')
   const [observacoes, setObservacoes] = useState(iniciais?.observacoes ?? '')
+  const [mostrarErroObservacao, setMostrarErroObservacao] = useState(false)
   const [mensagemCep, setMensagemCep] = useState('')
   const [modoCliente, setModoCliente] = useState<ModoClienteOrcamento>(() =>
     modoClienteDoOrcamento((iniciais?.orcamento ?? orcamentoEmBranco()).clienteCodigo)
@@ -298,7 +300,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
     base.push(
       { id: 'complementares', rotulo: 'Informações complementares' },
-      { id: 'observacoes', rotulo: 'Observações' },
       { id: 'anexos', rotulo: 'Anexos' },
       { id: 'historico', rotulo: 'Histórico' }
     )
@@ -685,6 +686,13 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     if (repetido) {
       mostrarAviso(repetido, true)
       throw new ErroValidacaoOrcamento(repetido)
+    }
+    const semObservacao = faltaObservacaoInterna(orcamento.prazoEntrega, observacoes)
+    if (semObservacao) {
+      setAbaAtiva('complementares')
+      setMostrarErroObservacao(true)
+      mostrarAviso(semObservacao, true)
+      throw new ErroValidacaoOrcamento(semObservacao)
     }
     const itemForaDoMultiplo = orcamento.itens.find((item) => avisoQuantidadeForaDoMultiplo(item))
     if (itemForaDoMultiplo) {
@@ -1400,30 +1408,32 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         ) : null}
 
         {abaAtiva === 'complementares' ? (
-          <div className="grid gap-3 print:hidden sm:grid-cols-2">
-            <InputPadrao rotulo="CNPJ/CPF" name="cliente-documento-complementar" value={orcamento.cnpj} onChange={(e) => atualizar('cnpj', e.target.value)} />
-            <InputPadrao rotulo="Telefone" name="cliente-telefone-complementar" value={orcamento.telefone} onChange={(e) => atualizar('telefone', e.target.value)} />
-            <InputPadrao rotulo="E-mail" name="cliente-email-complementar" value={orcamento.email} onChange={(e) => atualizar('email', e.target.value)} />
-            <InputPadrao rotulo="Contato" name="cliente-contato-complementar" value={orcamento.contato} onChange={(e) => atualizar('contato', e.target.value)} />
-            <div className="sm:col-span-2">
-            <TextareaPadrao
-              rotulo="Informações complementares"
-              name="informacoes-complementares"
-              value={complementares}
-              onChange={(evento) => setComplementares(evento.target.value)}
-            />
+          <div className="grid gap-3 print:hidden">
+            <div className="space-y-1">
+              <TextareaPadrao
+                id="observacao-interna"
+                rotulo={exigeObservacaoInterna(orcamento.prazoEntrega) ? 'Observação interna (obrigatória)' : 'Observação interna'}
+                name="observacao-interna"
+                value={observacoes}
+                disabled={bloqueado}
+                mensagemDeErro={mostrarErroObservacao ? faltaObservacaoInterna(orcamento.prazoEntrega, observacoes) ?? undefined : undefined}
+                onChange={(evento) => setObservacoes(evento.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Só para a equipe; não vai para o cliente nem para a nota. Obrigatória quando o tipo de entrega é Entregar ou Por encomenda.
+              </p>
             </div>
-          </div>
-        ) : null}
-
-        {abaAtiva === 'observacoes' ? (
-          <div className="print:hidden">
-            <TextareaPadrao
-              rotulo="Observações"
-              name="observacoes-orcamento"
-              value={observacoes}
-              onChange={(evento) => setObservacoes(evento.target.value)}
-            />
+            <div className="space-y-1">
+              <TextareaPadrao
+                id="informacao-complementar-nf"
+                rotulo="Informação complementar NF"
+                name="informacao-complementar-nf"
+                value={complementares}
+                disabled={bloqueado}
+                onChange={(evento) => setComplementares(evento.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">Sai nas informações complementares da nota fiscal do pedido.</p>
+            </div>
           </div>
         ) : null}
 

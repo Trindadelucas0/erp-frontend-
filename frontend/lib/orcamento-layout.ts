@@ -66,6 +66,17 @@ export function entregaSemEndereco(prazoEntrega: string): boolean {
   return prazoEntrega === 'no_ato' || prazoEntrega === 'a_retirar'
 }
 
+/** Entregar e por encomenda exigem a observação interna (para a logística/compras). */
+export function exigeObservacaoInterna(prazoEntrega: unknown): boolean {
+  return prazoEntrega === 'entregar' || prazoEntrega === 'encomenda'
+}
+
+/** Mensagem de erro quando falta a observação interna obrigatória; null = ok. */
+export function faltaObservacaoInterna(prazoEntrega: unknown, observacao: unknown): string | null {
+  if (!exigeObservacaoInterna(prazoEntrega) || String(observacao ?? '').trim()) return null
+  return `Preencha a observação interna: ela é obrigatória para ${prazoEntrega === 'entregar' ? 'entregar' : 'encomenda'}.`
+}
+
 export function entregaSemFrete(prazoEntrega: string): boolean {
   return prazoEntrega === 'no_ato' || prazoEntrega === 'a_retirar'
 }

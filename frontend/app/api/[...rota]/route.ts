@@ -28,6 +28,7 @@ import {
   type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+import { faltaObservacaoInterna } from '@/lib/orcamento-layout'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
@@ -410,6 +411,8 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     calculoFrete: orcamento.calculoFrete ?? null,
     valorFrete: Number(orcamento.valorFrete) || 0,
     observacoes: orcamento.observacoes ?? '',
+    // Vai para as informações complementares da nota do pedido.
+    informacaoComplementarNf: String(orcamento.complementares ?? '').trim(),
     quantidadeItens: itens.length,
     itens,
     createdAt: new Date().toISOString(),
@@ -1081,6 +1084,8 @@ async function rotaEspecial(
           }
 
           if ((o.status ?? 'em_aberto') !== 'em_aberto') return { erro: `O orçamento nº ${o.numero} já foi recebido ou fechado.`, status: 409 }
+          const semObservacao = faltaObservacaoInterna(o.prazoEntrega, o.observacoes)
+          if (semObservacao) return { erro: `Orçamento nº ${o.numero}: ${semObservacao}`, status: 400 }
           const noAto = momentoDaNota(o.prazoEntrega as string | null) === 'pagamento'
           // Vender reserva o disponível (físico − reservado por outros pedidos); encomenda não precisa de saldo.
           if (o.prazoEntrega !== 'encomenda') {
@@ -1202,6 +1207,8 @@ async function rotaEspecial(
       if (acao === 'finalizar' && !orcamento.pedidoVenda) {
         const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
         if ('erro' in conferido) return { falhaDesconto: conferido }
+        const semObservacao = faltaObservacaoInterna(orcamento.prazoEntrega, orcamento.observacoes)
+        if (semObservacao) return { erro: semObservacao, status: 400 }
         const problemaPreco = vendaAbaixoDoCusto(banco, orcamento, usuario)
         if (problemaPreco) return { erro: problemaPreco, status: 409 }
         // Fechar o pedido reserva o estoque disponível (encomenda não precisa de saldo).

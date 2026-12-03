@@ -12,6 +12,7 @@ import {
   entregaNoAto,
   entregaSemFrete,
   entregaSemEndereco,
+  faltaObservacaoInterna,
   modoClienteDoOrcamento,
   opcoesVendedorOrcamento,
   resumirOrcamento,
@@ -219,6 +220,19 @@ describe('entregaSemEndereco', () => {
     expect(entregaSemEndereco('a_retirar')).toBe(true)
     expect(entregaSemEndereco('entregar')).toBe(false)
     expect(entregaSemEndereco('por_encomenda')).toBe(false)
+  })
+})
+
+describe('faltaObservacaoInterna', () => {
+  it('exige a observação interna para entregar e por encomenda', () => {
+    expect(faltaObservacaoInterna('entregar', '')).toMatch(/obrigatória para entregar/)
+    expect(faltaObservacaoInterna('encomenda', '   ')).toMatch(/obrigatória para encomenda/)
+    expect(faltaObservacaoInterna('entregar', 'Portão azul, ligar antes')).toBeNull()
+  })
+
+  it('não exige no ato nem a retirar', () => {
+    expect(faltaObservacaoInterna('no_ato', '')).toBeNull()
+    expect(faltaObservacaoInterna('a_retirar', undefined)).toBeNull()
   })
 })
 
