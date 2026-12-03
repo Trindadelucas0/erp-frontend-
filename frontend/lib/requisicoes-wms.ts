@@ -125,6 +125,9 @@ export type RequisicaoWms = {
   /** Separação de pedido de venda: de qual pedido/cliente é. */
   pedidoVendaId?: string | null
   pedidoVendaNumero?: string | null
+  /** Separação de pedido: missão (convocação ativa) a que esta ordem pertence. */
+  missaoId?: string | null
+  missaoNumero?: number | null
   clienteNome?: string | null
   /** Guardar de devolução: de qual devolução, quem não pode guardar e a conferência de qualidade. */
   devolucaoId?: string | null

@@ -4,7 +4,7 @@
  * Pessoas › Desempenho — painel por cargo: cada funcionário contra as metas das
  * métricas do cargo. Métricas do ponto são automáticas; as manuais são lançadas aqui.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { BadgeStatus } from '@/components/ui/badge-status'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -23,7 +23,14 @@ import {
   useColecao,
 } from '@/components/pessoas/comum'
 import { useFeriados } from '@/components/pessoas/use-feriados'
-import { avaliarFuncionario, faixaDeNota, type Cargo, type LancamentoDesempenho, type MetricaCargo } from '@/lib/rh/desempenho'
+import {
+  avaliarFuncionario,
+  faixaDeNota,
+  type Cargo,
+  type LancamentoDesempenho,
+  type MetricaCargo,
+  type RealizadoSeparacao,
+} from '@/lib/rh/desempenho'
 import { apurarMes, type RegistroPonto } from '@/lib/rh/ponto'
 import type { Jornada } from '@/lib/rh/jornadas'
 import type { Funcionario } from '@/lib/funcionarios'
@@ -127,6 +134,35 @@ function ConteudoDesempenho() {
   const lancamentos = useColecao<LancamentoDesempenho>(`/desempenho-lancamentos?competencia=${competencia}`, 'lancamentos')
   const hoje = hojeIsoLocal()
   const { folgaNoMes } = useFeriados(competencia)
+  // Métricas do WMS (missões de separação) do mês, por funcionário.
+  const [separacao, setSeparacao] = useState<Record<string, RealizadoSeparacao>>({})
+  useEffect(() => {
+    let vivo = true
+    const [ano, mes] = competencia.split('-').map(Number)
+    const ultimo = new Date(ano, mes, 0).getDate()
+    clienteHttp
+      .get<{ operadores: { pessoaId: string; missoes: number; itensPorHora: number | null; noPrazoPct: number | null; precisaoPct: number | null }[] }>(
+        '/missoes-separacao/indicadores',
+        { params: { de: `${competencia}-01`, ate: `${competencia}-${String(ultimo).padStart(2, '0')}` } }
+      )
+      .then(({ data }) => {
+        if (!vivo) return
+        const mapa: Record<string, RealizadoSeparacao> = {}
+        for (const o of data.operadores ?? []) {
+          mapa[o.pessoaId] = {
+            separacao_missoes: o.missoes,
+            separacao_itens_hora: o.itensPorHora,
+            separacao_no_prazo: o.noPrazoPct,
+            separacao_precisao: o.precisaoPct,
+          }
+        }
+        setSeparacao(mapa)
+      })
+      .catch(() => vivo && setSeparacao({}))
+    return () => {
+      vivo = false
+    }
+  }, [competencia])
 
   const avaliacoes = useMemo(() => {
     return funcionarios.itens
@@ -144,9 +180,15 @@ function ConteudoDesempenho() {
             })
           : null
         const doFuncionario = lancamentos.itens.filter((l) => l.funcionarioId === f.id)
-        return { f, cargo, ...avaliarFuncionario(cargo, apuracao, doFuncionario), lancamentos: doFuncionario, semJornada: !jornada }
+        return {
+          f,
+          cargo,
+          ...avaliarFuncionario(cargo, apuracao, doFuncionario, separacao[f.id] ?? {}),
+          lancamentos: doFuncionario,
+          semJornada: !jornada,
+        }
       })
-  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, lancamentos.itens, competencia, cargoFiltro, hoje, folgaNoMes])
+  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, lancamentos.itens, competencia, cargoFiltro, hoje, folgaNoMes, separacao])
 
   const comNota = avaliacoes.filter((a) => a.nota != null)
   const media = comNota.length ? Math.round((comNota.reduce((s, a) => s + (a.nota ?? 0), 0) / comNota.length) * 10) / 10 : null

@@ -32,6 +32,7 @@ import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/es
 import { aoGuardarDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { distribuirMissoes, missaoDaRequisicao } from '@/lib/servidor/missoes-separacao'
 
 export class ErroLogistica extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -47,6 +48,10 @@ const OCUPANDO = ['atribuida', 'em_execucao', 'pausada']
 const agora = () => new Date().toISOString()
 const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
 
+
+export function eventoRequisicao(req: Registro, acao: string, para: string, usuario: Registro | null, motivo: string | null = null) {
+  evento(req, acao, para, usuario, motivo)
+}
 
 function evento(req: Registro, acao: string, para: string, usuario: Registro | null, motivo: string | null = null) {
   const eventos = (req.eventos as Registro[] | undefined) ?? []
@@ -179,35 +184,11 @@ export function situacaoDosColaboradores(banco: Banco, funcao: FuncaoLogistica) 
 }
 
 /**
- * Entrega as separações sem responsável para quem está livre (uma ordem de pedido inteira
- * por pessoa, por prioridade e ordem de chegada). Quem termina recebe a próxima.
+ * Convocação ativa: cada pedido vira uma missão, entregue a quem está disponível no coletor
+ * (tela Minha missão), com a função Separação e livre. Ver lib/servidor/missoes-separacao.ts.
  */
 export function distribuirSeparacoes(banco: Banco): number {
-  const requisicoes = colecao(banco, 'requisicoes')
-  const semDono = requisicoes
-    .filter((r) => r.tipoOperacao === 'separacao' && !r.responsavelId && ['pendente', 'disponivel'].includes(String(r.status)))
-    .sort((a, b) => (Number(a.prioridade) || 3) - (Number(b.prioridade) || 3) || String(a.createdAt).localeCompare(String(b.createdAt)))
-  if (!semDono.length) return 0
-  const grupos: Registro[][] = []
-  for (const r of semDono) {
-    const chave = String(r.pedidoVendaId ?? r.id)
-    const grupo = grupos.find((g) => String(g[0].pedidoVendaId ?? g[0].id) === chave)
-    if (grupo) grupo.push(r)
-    else grupos.push([r])
-  }
-  const livres = situacaoDosColaboradores(banco, 'separacao').filter((c) => c.livre)
-  let atribuidas = 0
-  for (const grupo of grupos) {
-    const pessoa = livres.shift()
-    if (!pessoa) break
-    for (const r of grupo) {
-      r.responsavelId = pessoa.id
-      r.responsavelNome = pessoa.nome
-      evento(r, 'atribuir_automatico', 'atribuida', null, `Atribuída a ${pessoa.nome} (livre, função Separação).`)
-      atribuidas++
-    }
-  }
-  return atribuidas
+  return distribuirMissoes(banco)
 }
 
 // ─── Separação do pedido ────────────────────────────────────────────────────
@@ -340,7 +321,7 @@ function exigirResponsavel(r: Registro, usuario: Registro) {
   }
 }
 
-function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro) {
+export function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro) {
   if (!r.pedidoVendaId) return
   const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === r.pedidoVendaId)
   if (!pedido) return
@@ -355,7 +336,7 @@ function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro) {
   pedido.updatedAt = agora()
 }
 
-function bipar(banco: Banco, r: Registro, valor: string, usuario: Registro) {
+export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuario: Registro) {
   exigirResponsavel(r, usuario)
   if (r.status !== 'em_execucao') throw new ErroLogistica('Inicie (ou retome) a separação antes de bipar.', 409)
   const quantidade = Number(r.quantidade) || 0
@@ -472,6 +453,18 @@ export function tratarRequisicoes(
   const r = acharRequisicao(banco, id)
   const encerrada = ['concluida', 'cancelada'].includes(String(r.status))
 
+  // Item de missão: executa e troca de responsável pela missão (tela Minha missão), não avulso.
+  const missao = r.tipoOperacao === 'separacao' ? missaoDaRequisicao(banco, r) : undefined
+  const mexeNaExecucao =
+    (metodo === 'POST' && ['iniciar', 'pausar', 'retomar', 'bipar', 'concluir', 'atribuir'].includes(acao ?? '')) ||
+    ((metodo === 'PATCH' || metodo === 'PUT') && !acao && 'responsavelId' in corpo)
+  if (missao && mexeNaExecucao && !encerrada) {
+    throw new ErroLogistica(
+      `Esta ordem faz parte da missão nº ${missao.numero} (pedido nº ${missao.pedidoVendaNumero ?? '—'}). A separação é feita pela tela Separação › Minha missão, no coletor.`,
+      409
+    )
+  }
+
   // "Atribuir" da ficha = PATCH do responsável.
   if (metodo === 'POST' && acao === 'atribuir') {
     corpo = { responsavelId: corpo.usuarioId ?? corpo.responsavelId ?? null }
@@ -543,7 +536,7 @@ export function tratarRequisicoes(
       if (r.tipoOperacao !== 'separacao') throw new ErroLogistica('Bipagem é da separação de pedidos.', 400)
       const valor = String(corpo.valor ?? '').trim()
       if (!valor) throw new ErroLogistica('Bipe ou digite um código.')
-      const conferiu = bipar(banco, r, valor, usuario)
+      const conferiu = biparRequisicao(banco, r, valor, usuario)
       return { corpo: { requisicao: paraTela(banco, r), conferiu } }
     }
     case 'concluir': {

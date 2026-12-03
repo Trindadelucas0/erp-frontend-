@@ -157,6 +157,16 @@ export function TelaSeparacaoPedido({
         </dl>
       </section>
 
+      {item.missaoNumero ? (
+        <p className="rounded-lg border-2 border-primary bg-primary/10 px-3 py-2 text-sm print:hidden" role="status">
+          Esta ordem faz parte da <strong>missão nº {item.missaoNumero}</strong> (o pedido inteiro). A separação é feita pela tela{' '}
+          <Link href="/separacao/missao" className="font-medium text-primary underline">
+            Minha missão
+          </Link>
+          , no coletor; aqui é só consulta.
+        </p>
+      ) : null}
+
       <ol className="grid gap-2 sm:grid-cols-3 print:hidden">
         {PASSOS.map((rotulo, indice) => {
           const feito = indice < passo

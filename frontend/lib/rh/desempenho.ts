@@ -4,13 +4,29 @@
  */
 import type { ApuracaoMes } from './ponto'
 
-export type FonteMetrica = 'manual' | 'assiduidade' | 'pontualidade' | 'horas_trabalhadas'
+export type FonteMetrica =
+  | 'manual'
+  | 'assiduidade'
+  | 'pontualidade'
+  | 'horas_trabalhadas'
+  | 'separacao_missoes'
+  | 'separacao_itens_hora'
+  | 'separacao_no_prazo'
+  | 'separacao_precisao'
+
+/** Fontes que vêm das missões de separação (WMS). */
+export type FonteSeparacao = Extract<FonteMetrica, `separacao_${string}`>
+export type RealizadoSeparacao = Partial<Record<FonteSeparacao, number | null>>
 
 export const FONTES_METRICA: readonly { valor: FonteMetrica; rotulo: string; unidade: string; dica: string }[] = [
-  { valor: 'manual', rotulo: 'Lançamento manual', unidade: '', dica: 'O gestor lança o realizado do mês (ex.: valor vendido, pedidos separados).' },
+  { valor: 'manual', rotulo: 'Lançamento manual', unidade: '', dica: 'O gestor lança o realizado do mês (ex.: valor vendido).' },
   { valor: 'assiduidade', rotulo: 'Assiduidade (ponto)', unidade: '%', dica: 'Dias trabalhados ÷ dias previstos na jornada.' },
   { valor: 'pontualidade', rotulo: 'Pontualidade (ponto)', unidade: '%', dica: 'Dias sem atraso ÷ dias trabalhados.' },
   { valor: 'horas_trabalhadas', rotulo: 'Horas trabalhadas (ponto)', unidade: 'h', dica: 'Total de horas batidas no mês.' },
+  { valor: 'separacao_missoes', rotulo: 'Missões de separação concluídas (WMS)', unidade: '', dica: 'Pedidos separados no mês, pela tela Minha missão.' },
+  { valor: 'separacao_itens_hora', rotulo: 'Itens separados por hora (WMS)', unidade: 'itens/h', dica: 'Itens (linhas) ÷ horas líquidas de separação, sem as pausas.' },
+  { valor: 'separacao_no_prazo', rotulo: 'Missões no prazo (WMS)', unidade: '%', dica: 'Missões concluídas dentro da meta de tempo.' },
+  { valor: 'separacao_precisao', rotulo: 'Precisão das leituras (WMS)', unidade: '%', dica: 'Leituras certas ÷ todas as leituras (endereço e produto errados derrubam).' },
 ]
 
 export type MetricaCargo = {
@@ -101,14 +117,17 @@ export function atingimento(m: Pick<MetricaCargo, 'meta' | 'maiorMelhor'>, reali
 export function avaliarFuncionario(
   cargo: Cargo | undefined,
   apuracao: ApuracaoMes | null,
-  lancamentos: Pick<LancamentoDesempenho, 'metricaId' | 'valor'>[]
+  lancamentos: Pick<LancamentoDesempenho, 'metricaId' | 'valor'>[],
+  separacao: RealizadoSeparacao = {}
 ): { resultados: ResultadoMetrica[]; nota: number | null } {
   if (!cargo) return { resultados: [], nota: null }
   const resultados = cargo.metricas.map((metrica) => {
     const realizado =
       metrica.fonte === 'manual'
         ? lancamentos.find((l) => l.metricaId === metrica.id)?.valor ?? null
-        : realizadoDoPonto(metrica.fonte, apuracao)
+        : metrica.fonte.startsWith('separacao_')
+          ? separacao[metrica.fonte as FonteSeparacao] ?? null
+          : realizadoDoPonto(metrica.fonte, apuracao)
     return { metrica, realizado, atingimento: atingimento(metrica, realizado) }
   })
   const validos = resultados.map((r) => r.atingimento).filter((a): a is number => a != null)

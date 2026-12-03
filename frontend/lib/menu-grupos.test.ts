@@ -25,6 +25,7 @@ describe('GRUPOS_DO_MENU', () => {
       'requisicoes',
       'guardar-mercadorias',
       'separacao',
+      'indicadores-separacao',
       'entregas',
       'totem-retirada',
       'confirmar-devolucao',

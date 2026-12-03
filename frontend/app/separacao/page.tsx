@@ -56,11 +56,17 @@ function ConteudoLista() {
         <div>
           <h1 className="text-lg font-bold">Separação de pedidos</h1>
           <p className="text-sm text-muted-foreground">
-            As ordens chegam sozinhas: quando o cliente paga (no ato), pede a retirada no totem ou no dia
-            da entrega. O sistema entrega a próxima ordem a quem tem a função Separação e está livre.
+            Cada pedido vira uma missão. Quem separa fica disponível em Minha missão (no coletor) e o sistema convoca a
+            próxima missão, com som e vibração. Esta lista mostra as ordens item a item, para consulta.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm">
+            <Link href="/separacao/missao">Minha missão (coletor)</Link>
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/separacao/indicadores">Indicadores</Link>
+          </Button>
           <Button type="button" size="sm" variant="outline" onClick={() => void carregar()} disabled={carregando}>
             Atualizar
           </Button>
@@ -127,6 +133,7 @@ function ConteudoLista() {
                     </td>
                     <td className="px-3 py-2">
                       {item.pedidoVendaNumero ? `nº ${item.pedidoVendaNumero}` : '—'}
+                      {item.missaoNumero ? <span className="block text-xs text-muted-foreground">Missão nº {item.missaoNumero}</span> : null}
                       {item.clienteNome ? <span className="block text-xs text-muted-foreground">{item.clienteNome}</span> : null}
                     </td>
                     <td className="px-3 py-2">{item.produtoNome || '—'}</td>

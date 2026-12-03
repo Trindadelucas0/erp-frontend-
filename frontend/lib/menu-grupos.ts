@@ -44,6 +44,7 @@ import {
   UserCog,
   Users,
   Warehouse,
+  Gauge,
 } from 'lucide-react'
 import type { PaginaDoSistema } from '@/types/sessao'
 
@@ -92,6 +93,7 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'requisicoes',
       'guardar-mercadorias',
       'separacao',
+      'indicadores-separacao',
       'entregas',
       'totem-retirada',
       'confirmar-devolucao',
@@ -168,6 +170,7 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   requisicoes: ClipboardList,
   'guardar-mercadorias': Archive,
   separacao: PackageCheck,
+  'indicadores-separacao': Gauge,
   entregas: Truck,
   'totem-retirada': MonitorSmartphone,
   'contas-a-pagar': Banknote,

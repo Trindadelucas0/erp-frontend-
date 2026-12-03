@@ -56,6 +56,7 @@ import {
 } from '@/lib/servidor/recebimento'
 import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
+import { tratarMissoesSeparacao } from '@/lib/servidor/missoes-separacao'
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { tratarBaixas, tratarConsultasFinanceiras } from '@/lib/servidor/baixas'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
@@ -1629,6 +1630,25 @@ async function rotear(
       return json(resposta.corpo, resposta.status ?? 200)
     } catch (falha) {
       if (falha instanceof ErroNcm) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Missões de separação: convocação ativa no coletor, tempo e indicadores.
+  if (segmentos[0] === 'missoes-separacao') {
+    const params = req.nextUrl.searchParams
+    try {
+      const resposta = await alterarBanco((banco) => {
+        const perfil = montarPerfilPessoa(banco, usuario)
+        const telas = perfil.paginasPermitidas.map((p) => p.chave)
+        const supervisor = perfil.ehAdmin || telas.includes('indicadores-separacao')
+        // O RH (tela Desempenho) lê os indicadores da equipe, mas não muda as metas.
+        const verEquipe = supervisor || telas.includes('desempenho')
+        return tratarMissoesSeparacao(banco, req.method, segmentos, params, corpo, usuario, { supervisor, verEquipe })
+      })
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
       throw falha
     }
   }

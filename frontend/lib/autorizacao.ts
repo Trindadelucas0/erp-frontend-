@@ -49,6 +49,11 @@ const REGRAS: Record<string, RegraRecurso> = {
   'estrutura-wms': { modulo: 'estoque' },
   // Quem separa precisa só da tela; o servidor ainda exige ser o responsável pela ordem.
   requisicoes: { telasGravar: TELAS_REQUISICOES, telasLer: TELAS_REQUISICOES },
+  // Missões: o operador vê só as dele; a equipe é de quem tem a tela Indicadores da separação.
+  'missoes-separacao': {
+    telasGravar: ['separacao', 'indicadores-separacao'],
+    telasLer: ['separacao', 'indicadores-separacao', 'desempenho'],
+  },
   logistica: { telasGravar: TELAS_LOGISTICA, telasLer: TELAS_LOGISTICA },
   contas: { modulo: 'financeiro' },
   'contas-a-pagar': { modulo: 'financeiro' },
