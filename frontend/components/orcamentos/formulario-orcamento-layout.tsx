@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ArrowLeft, Copy, Eraser, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
@@ -130,6 +130,42 @@ function numeroDoCampo(valor: string): number {
   if (normalizado.trim() === '') return 0
   const numero = Number(normalizado)
   return Number.isFinite(numero) ? numero : 0
+}
+
+const textoDoNumero = (valor: number) => String(valor).replace('.', ',')
+
+/**
+ * Campo numérico que guarda o texto enquanto a pessoa digita: a vírgula de
+ * "10," não some e o campo pode ficar vazio. Ao sair, volta ao valor gravado.
+ */
+function CampoDecimal({
+  valor,
+  aoMudar,
+  onFocus,
+  onBlur,
+  ...props
+}: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & { valor: number; aoMudar: (valor: number) => void }) {
+  const [texto, setTexto] = useState<string | null>(null)
+  return (
+    <input
+      {...props}
+      inputMode="decimal"
+      value={texto ?? textoDoNumero(valor)}
+      onFocus={(evento) => {
+        setTexto(textoDoNumero(valor))
+        onFocus?.(evento)
+      }}
+      onChange={(evento) => {
+        const digitado = evento.target.value.replace(/[^\d,.]/g, '')
+        setTexto(digitado)
+        aoMudar(numeroDoCampo(digitado))
+      }}
+      onBlur={(evento) => {
+        setTexto(null)
+        onBlur?.(evento)
+      }}
+    />
+  )
 }
 
 function varianteStatusOrcamento(status: string) {
@@ -1159,7 +1195,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       })()}
                     </td>
                     <td className="px-2 py-2">
-                      <input
+                      <CampoDecimal
                         id={`quantidade-linha-${indice + 1}`}
                         name={`quantidade-linha-${indice + 1}`}
                         aria-label={`Quantidade da linha ${indice + 1}`}
@@ -1179,12 +1215,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                           classesCampoCompacto,
                           avisoQuantidadeForaDoMultiplo(item) && 'border-destructive'
                         )}
-                        inputMode="decimal"
-                        value={String(item.quantidade)}
+                        valor={item.quantidade}
                         disabled={bloqueado}
-                        onChange={(evento) =>
-                          atualizarItem(item.id, { quantidade: numeroDoCampo(evento.target.value) })
-                        }
+                        aoMudar={(quantidade) => atualizarItem(item.id, { quantidade })}
                       />
                       {avisoQuantidadeForaDoMultiplo(item) ? (
                         <p className="mt-1 text-xs text-destructive">
@@ -1275,12 +1308,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               {semFrete ? null : (
                 <div className="flex justify-between gap-3">
                   <dt>Frete</dt>
-                  <dd><input aria-label="Valor do frete" className={cn(classesCampoCompacto, 'w-28 text-right')} inputMode="decimal" disabled={bloqueado} value={String(orcamento.valorFrete)} onChange={(e) => atualizar('valorFrete', numeroDoCampo(e.target.value))} /></dd>
+                  <dd><CampoDecimal id="orcamento-valor-frete" name="valor-frete" aria-label="Valor do frete" className={cn(classesCampoCompacto, 'w-28 text-right')} disabled={bloqueado} valor={orcamento.valorFrete} aoMudar={(v) => atualizar('valorFrete', v)} /></dd>
                 </div>
               )}
               <div className="flex justify-between gap-3">
                 <dt>Outras despesas</dt>
-                <dd><input aria-label="Outras despesas" className={cn(classesCampoCompacto, 'w-28 text-right')} inputMode="decimal" disabled={bloqueado} value={String(orcamento.outrasDespesas)} onChange={(e) => atualizar('outrasDespesas', numeroDoCampo(e.target.value))} /></dd>
+                <dd><CampoDecimal id="orcamento-outras-despesas" name="outras-despesas" aria-label="Outras despesas" className={cn(classesCampoCompacto, 'w-28 text-right')} disabled={bloqueado} valor={orcamento.outrasDespesas} aoMudar={(v) => atualizar('outrasDespesas', v)} /></dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt>Total de ST</dt>
