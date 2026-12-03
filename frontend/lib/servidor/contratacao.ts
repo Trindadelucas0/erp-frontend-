@@ -309,11 +309,33 @@ function dadosDoContrato(banco: Banco, f: Registro): DadosContratoTrabalho {
  * para assinatura na ZapSign: assinam o colaborador e o Administrador que aprovou (pela empresa).
  * Grava o resultado (ou o erro) em funcionario.contratoTrabalho.
  */
+/** Contratos sendo enviados agora: clique duplo não cria dois documentos (cada um pode ser cobrado). */
+const contratosEmEnvio = new Set<string>()
+
 async function gerarContratoTrabalho(funcionarioId: string, usuario: Registro): Promise<ContratoTrabalhoFuncionario> {
+  if (contratosEmEnvio.has(funcionarioId)) throw new ErroContratoEmEnvio()
+  contratosEmEnvio.add(funcionarioId)
+  try {
+    return await enviarContratoTrabalho(funcionarioId, usuario)
+  } finally {
+    contratosEmEnvio.delete(funcionarioId)
+  }
+}
+
+class ErroContratoEmEnvio extends Error {
+  constructor() {
+    super('O contrato deste funcionário já está sendo enviado para a ZapSign. Aguarde alguns segundos e atualize a tela.')
+  }
+}
+
+async function enviarContratoTrabalho(funcionarioId: string, usuario: Registro): Promise<ContratoTrabalhoFuncionario> {
   const banco = await lerBanco()
   const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
   const quem = String(usuario.nome ?? usuario.id)
   const agora = new Date().toISOString()
+  // Já enviado (por outra pessoa no meio tempo): não envia de novo.
+  const jaEnviado = f?.contratoTrabalho as ContratoTrabalhoFuncionario | undefined
+  if (jaEnviado && jaEnviado.status !== 'erro') return jaEnviado
   let contrato: ContratoTrabalhoFuncionario
   if (!f) {
     contrato = { status: 'erro', erro: 'Funcionário não encontrado.', geradoEm: agora, geradoPor: quem }
@@ -404,7 +426,12 @@ async function tratarAprovacoes(
     }
     if (!sub) {
       if (atual && atual.status !== 'erro') return falha('O contrato já foi enviado para assinatura. Use “Atualizar situação”.', 409)
-      return { corpo: { contrato: await gerarContratoTrabalho(funcionarioId, usuario) } }
+      try {
+        return { corpo: { contrato: await gerarContratoTrabalho(funcionarioId, usuario) } }
+      } catch (e) {
+        if (e instanceof ErroContratoEmEnvio) return falha(e.message, 409)
+        throw e
+      }
     }
   }
 
@@ -483,7 +510,10 @@ async function tratarAprovacoes(
     if (nome === null) return falha(erro, 409)
     // Aprovado: gera o contrato de trabalho na ZapSign. Se falhar, a aprovação continua valendo
     // e o erro fica escrito no contrato (dá para gerar de novo na mesma tela).
-    const contrato = acao === 'aprovar' ? await gerarContratoTrabalho(funcionarioId, usuario) : null
+    const contrato = acao === 'aprovar' ? await gerarContratoTrabalho(funcionarioId, usuario).catch((e) => {
+      if (e instanceof ErroContratoEmEnvio) return null
+      throw e
+    }) : null
     return { corpo: { ok: true, nome, contrato } }
   }
   return falha('Rota não encontrada.', 404)

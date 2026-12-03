@@ -16,10 +16,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   alterarBanco,
   colecao,
+  comLeituraUnica,
+  ErroBancoIndisponivel,
   hashAntigo,
   hashSenha,
   lerBanco,
   novoId,
+  proximoNumero,
   type Banco,
   type Registro,
   type Sessao,
@@ -44,7 +47,7 @@ import { tratarIntegracoes } from '@/lib/servidor/integracoes'
 import { tratarZapsign } from '@/lib/servidor/zapsign'
 import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
 import { validarCnpj, validarCpf } from '@/lib/documentos'
-import { consultarAuditoria, estadoAnterior, registrarAuditoria } from '@/lib/servidor/auditoria'
+import { consultarAuditoria, estadoAnterior, migrarAuditoriaDoBanco, registrarAuditoria } from '@/lib/servidor/auditoria'
 import {
   encontrarParaLogin,
   garantirMigracaoAcessos,
@@ -218,13 +221,28 @@ function vazio(segmentos: string[]) {
   }
 }
 
+/**
+ * Texto pesquisável do registro: valores de texto e número (até 3 níveis), sem os nomes dos
+ * campos e sem textos longos (anexos em base64, imagens, XML), que pesavam em cada busca.
+ */
+function textoDeBusca(valor: unknown, partes: string[] = [], nivel = 0): string[] {
+  if (typeof valor === 'string') {
+    if (valor.length <= 300) partes.push(valor)
+  } else if (typeof valor === 'number') {
+    partes.push(String(valor))
+  } else if (valor && typeof valor === 'object' && nivel < 3) {
+    for (const v of Array.isArray(valor) ? valor : Object.values(valor)) textoDeBusca(v, partes, nivel + 1)
+  }
+  return partes
+}
+
 function listar(itens: Registro[], params: URLSearchParams) {
   let lista = [...itens]
   const termo = (params.get('q') ?? params.get('busca') ?? params.get('termo') ?? '').trim()
   if (termo) {
     const partes = normalizar(termo).split(/\s+/)
     lista = lista.filter((item) => {
-      const texto = normalizar(JSON.stringify(item))
+      const texto = normalizar(textoDeBusca(item).join(' '))
       return partes.every((parte) => texto.includes(parte))
     })
   }
@@ -241,10 +259,6 @@ function listar(itens: Registro[], params: URLSearchParams) {
   return { lista, total }
 }
 
-function proximoNumero(itens: Registro[]): number {
-  return itens.reduce((max, item) => Math.max(max, Number(item.numero) || 0), 0) + 1
-}
-
 /** Cada item do orçamento com id próprio (a tela usa o id para saber qual linha alterar). */
 function garantirIdsDosItens(o: Registro) {
   if (!Array.isArray(o.itens)) return
@@ -258,7 +272,8 @@ function totalOrcamento(corpo: Record<string, unknown>): number {
     // Acréscimo/desconto da condição de pagamento embutido no preço unitário (Configurações › Financeiro).
     const preco = precoNaCondicao(item.precoUnitario, corpo.ajusteCondicaoPercentual)
     const desconto = Number(item.percentualDesconto) || 0
-    return soma + qtd * preco * (1 - desconto / 100)
+    // Cada linha arredondada ao centavo, igual ao total do item no pedido e na nota.
+    return soma + Math.round(qtd * preco * (1 - desconto / 100) * 100) / 100
   }, 0)
   const st = itens.reduce((soma, item) => soma + (Number(item.valorSt) || 0), 0)
   return (
@@ -297,7 +312,9 @@ function vendaAbaixoDoCusto(banco: Banco, orcamento: Registro, usuario: Registro
   for (const item of (orcamento.itens as Record<string, unknown>[] | undefined) ?? []) {
     const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
     const custo = Number(produto?.precoCusto) || 0
-    const liquido = (Number(item.precoUnitario) || 0) * (1 - (Number(item.percentualDesconto) || 0) / 100)
+    // Preço que o cliente paga: com o acréscimo/desconto da condição de pagamento.
+    const preco = precoNaCondicao(item.precoUnitario, orcamento.ajusteCondicaoPercentual)
+    const liquido = preco * (1 - (Number(item.percentualDesconto) || 0) / 100)
     if (custo > 0 && liquido + 0.005 < custo) {
       abaixo.push(`${item.descricao ?? produto?.nomeVenda}: R$ ${liquido.toFixed(2).replace('.', ',')} (custo R$ ${custo.toFixed(2).replace('.', ',')})`)
     }
@@ -319,7 +336,10 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
   const itens = (Array.isArray(orcamento.itens) ? (orcamento.itens as Record<string, unknown>[]) : []).map(
     (item) => {
       const qtd = Number(item.quantidade) || 0
-      const preco = Number(item.precoUnitario) || 0
+      // Preço já com o acréscimo/desconto da condição de pagamento: é o que o cliente paga,
+      // e a nota fiscal, a comissão e os relatórios somam os itens.
+      const precoTabela = Number(item.precoUnitario) || 0
+      const preco = precoNaCondicao(precoTabela, orcamento.ajusteCondicaoPercentual)
       const desconto = Number(item.percentualDesconto) || 0
       const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
       return {
@@ -333,6 +353,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
         quantidade: qtd,
         unidade: item.unidade,
         precoUnitario: preco,
+        precoTabela,
         percentualDesconto: desconto,
         valorSt: Number(item.valorSt) || 0,
         total: Math.round(qtd * preco * (1 - desconto / 100) * 100) / 100,
@@ -341,7 +362,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
   )
   const pedido: Registro = {
     id: novoId(),
-    numero: String(proximoNumero(pedidos)),
+    numero: String(proximoNumero(banco, 'pedidosVenda', pedidos)),
     data: hojeIso(),
     clienteId: orcamento.clienteId ?? null,
     clienteNome: orcamento.clienteNome,
@@ -625,7 +646,7 @@ async function rotaEspecial(
   if (caminho === 'orcamentos/proximo-numero') {
     const banco = await lerBanco()
     return json({
-      numero: String(proximoNumero(colecao(banco, 'orcamentos'))),
+      numero: String(proximoNumero(banco, 'orcamentos', colecao(banco, 'orcamentos'), false)),
       validadeOrcamentoDias: normalizarParametrizacao(banco.parametrizacaoCustos).validadeOrcamentoDias,
     })
   }
@@ -990,7 +1011,7 @@ async function rotaEspecial(
               }
             }
           }
-          const problemaPreco = vendaAbaixoDoCusto(banco, o, usuario)
+          const problemaPreco = vendaAbaixoDoCusto(banco, pct === null ? o : { ...o, ajusteCondicaoPercentual: pct }, usuario)
           if (problemaPreco) return { erro: problemaPreco, status: 409 }
           if (pct !== null) {
             // O orçamento fica com o total da forma/parcelas em que foi pago.
@@ -1173,7 +1194,7 @@ async function crud(
           else novo.ativo = true
         }
         if (COM_NUMERO.has(recurso.colecao) && !novo.numero) {
-          const numero = proximoNumero(itens)
+          const numero = proximoNumero(banco, recurso.colecao, itens)
           novo.numero = recurso.colecao === 'pedidosCompra' ? numero : String(numero)
         }
         if (recurso.colecao === 'orcamentos') {
@@ -1202,33 +1223,39 @@ async function crud(
   }
 
   // Travas de fluxo: orçamento fechado e pedido de venda não se editam/excluem pelo CRUD genérico.
-  {
-    const banco = await lerBanco()
-    const atual = colecao(banco, recurso.colecao).find((i) => i.id === id)
-    if (atual && recurso.colecao === 'orcamentos' && atual.status === 'convertido') {
-      return erro(`O orçamento nº ${atual.numero} já virou pedido de venda e não pode ser alterado nem excluído.`, 409)
+  // Conferidas dentro da gravação, para valer mesmo com duas pessoas mexendo ao mesmo tempo.
+  const travaDeFluxo = (atual: Registro): string => {
+    if (recurso.colecao === 'orcamentos' && atual.status === 'convertido') {
+      return `O orçamento nº ${atual.numero} já virou pedido de venda e não pode ser alterado nem excluído.`
     }
-    if (atual && recurso.colecao === 'pedidosVenda' && metodo === 'DELETE') {
-      return erro('Pedido de venda não se exclui. Para desfazer a venda, registre a devolução.', 409)
+    if (recurso.colecao === 'pedidosVenda' && metodo === 'DELETE') {
+      return 'Pedido de venda não se exclui. Para desfazer a venda, registre a devolução.'
     }
+    return ''
   }
   for (const campo of CAMPOS_DE_FLUXO[recurso.colecao] ?? []) delete corpo[campo]
 
   if (metodo === 'DELETE') {
-    const removido = await alterarBanco((banco) => {
+    const resultado = await alterarBanco((banco): { travado: string } | boolean => {
       const itens = colecao(banco, recurso.colecao)
       const indice = itens.findIndex((i) => i.id === id)
       if (indice < 0) return false
+      const travado = travaDeFluxo(itens[indice])
+      if (travado) return { travado }
       itens.splice(indice, 1)
       return true
     })
-    return removido ? json({ ok: true }) : erro('Registro não encontrado', 404)
+    if (typeof resultado === 'object') return erro(resultado.travado, 409)
+    return resultado ? json({ ok: true }) : erro('Registro não encontrado', 404)
   }
 
   // PUT / PATCH / POST com ação (ex.: /clientes/:id/ativo, /pedidos-compra/:id/aprovar)
+  let travadoNaEdicao = ''
   const atualizado = await alterarBanco((banco) => {
     const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
     if (!item) return null
+    travadoNaEdicao = travaDeFluxo(item)
+    if (travadoNaEdicao) return null
     if (acao === 'ativo') {
       const valor = corpo.ativo ?? corpo.active
       if ('active' in item) item.active = valor ?? !item.active
@@ -1263,6 +1290,7 @@ async function crud(
     if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(item), contasEnviadas)
     return paraTela(banco, item)
   })
+  if (travadoNaEdicao) return erro(travadoNaEdicao, 409)
   if (!atualizado) return erro('Registro não encontrado', 404)
   const limpo = limpar(atualizado)
   return json({ ...limpo, [recurso.singular]: limpo, ok: true })
@@ -1270,7 +1298,41 @@ async function crud(
 
 // ─── Entrada ─────────────────────────────────────────────────────────────────
 
+/**
+ * Migrações de dados: conferidas uma vez por processo (não a cada requisição).
+ *  - papéis viram cargos com acesso e usuários viram funcionários;
+ *  - as contas bancárias saem de cada cadastro para o cadastro único da pessoa;
+ *  - os NCMs que os produtos já usam entram no cadastro de NCM.
+ */
+let migracoesFeitas = false
+async function garantirMigracoes() {
+  if (migracoesFeitas) return
+  await garantirMigracaoAcessos()
+  const banco = await lerBanco()
+  if (!banco.contasBancariasPessoas || !Array.isArray(banco.ncms) || Array.isArray(banco.auditoria)) {
+    await alterarBanco(async (b) => {
+      if (!b.contasBancariasPessoas) {
+        migrarContasParaPessoa(b)
+        b.contasBancariasPessoas ??= {}
+      }
+      garantirNcmsDosProdutos(b)
+      // A auditoria sai do db.json para dados/auditoria.jsonl (sem perder registros).
+      await migrarAuditoriaDoBanco(b)
+    })
+  }
+  migracoesFeitas = true
+}
+
 async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) {
+  try {
+    return await comLeituraUnica(() => tratarRequisicao(req, contexto))
+  } catch (falha) {
+    if (falha instanceof ErroBancoIndisponivel) return erro(falha.message, 503)
+    throw falha
+  }
+}
+
+async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) {
   const { rota } = await contexto.params
   const segmentos = rota.map(decodeURIComponent).filter(Boolean)
   const caminho = segmentos.join('/')
@@ -1289,27 +1351,13 @@ async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: stri
   }
 
   const corpo = await lerCorpo(req)
-
-  // Uma vez: papéis viram cargos com acesso e usuários viram funcionários.
-  await garantirMigracaoAcessos()
-  // Uma vez: as contas bancárias saem de dentro de cada cadastro para o cadastro único da pessoa.
-  if (!(await lerBanco()).contasBancariasPessoas) {
-    await alterarBanco((b) => {
-      migrarContasParaPessoa(b)
-      b.contasBancariasPessoas ??= {}
-    })
-  }
+  await garantirMigracoes()
 
   if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
 
-  let banco = await lerBanco()
+  const banco = await lerBanco()
   const usuario = usuarioDaSessao(banco, req)
   if (!usuario) return erro('Sessão expirada. Faça login novamente.', 401)
-  // Uma vez: os NCMs que os produtos já usam entram no cadastro de NCM.
-  if (!Array.isArray(banco.ncms)) {
-    await alterarBanco((b) => garantirNcmsDosProdutos(b))
-    banco = await lerBanco()
-  }
 
   // Autorização: a tela esconde, mas quem decide é o servidor.
   const perfil = montarPerfilPessoa(banco, usuario)

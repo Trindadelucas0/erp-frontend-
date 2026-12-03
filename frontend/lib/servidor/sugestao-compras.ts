@@ -20,7 +20,7 @@ import {
   type FiltrosSugestao,
 } from '@/lib/sugestao-compras'
 import { produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
-import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export class ErroSugestao extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -277,7 +277,7 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
   }
   if (!itens.length) throw new ErroSugestao('Selecione pelo menos um item com quantidade para comprar.')
   const lista = colecao(banco, 'pedidosCompra')
-  const numero = lista.reduce((m, x) => Math.max(m, Number(x.numero) || 0), 0) + 1
+  const numero = proximoNumero(banco, 'pedidosCompra', lista)
   const totalPedido = Math.round(itens.reduce((s, i) => s + Number(i.total), 0) * 100) / 100
   const agora = new Date().toISOString()
   const novo: Registro = {

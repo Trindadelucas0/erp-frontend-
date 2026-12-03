@@ -63,7 +63,7 @@ export function totalDoOrcamento(o: {
     // Acréscimo/desconto da condição de pagamento embutido no preço unitário.
     const preco = precoNaCondicao(item.precoUnitario, o.ajusteCondicaoPercentual)
     const desconto = Number(item.percentualDesconto) || 0
-    return soma + qtd * preco * (1 - desconto / 100)
+    return soma + Math.round(qtd * preco * (1 - desconto / 100) * 100) / 100
   }, 0)
   const st = (o.itens ?? []).reduce((soma, item) => soma + (Number(item.valorSt) || 0), 0)
   return arred(produtos + st -(Number(o.descontoTotal) || 0) + (Number(o.valorFrete) || 0) + (Number(o.outrasDespesas) || 0))

@@ -125,26 +125,8 @@ export function ListaDocumentosZapsign() {
     carregar()
   }, [carregar])
 
-  // Auto-sincroniza a cada 30s enquanto houver documentos pendentes
-  useEffect(() => {
-    const temPendente = documentos.some((d) => d.status === 'pendente' || d.status === 'pending')
-    if (!temPendente) return
-
-    const id = setInterval(async () => {
-      if (sincronizandoRef.current) return
-      sincronizandoRef.current = true
-      try {
-        await clienteHttp.post('/zapsign/documentos/sincronizar')
-        await carregar()
-      } catch {
-        // falha silenciosa — não exibe erro para o usuário
-      } finally {
-        sincronizandoRef.current = false
-      }
-    }, 30_000)
-
-    return () => clearInterval(id)
-  }, [documentos, carregar])
+  // Sem sincronização automática: a API local não tem /zapsign/documentos/sincronizar e a chamada
+  // a cada 30s só gerava erro escondido. A atualização fica no botão (com o erro escrito na tela).
 
   async function sincronizarECarregar() {
     if (sincronizandoRef.current) return

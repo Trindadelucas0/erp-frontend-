@@ -27,7 +27,7 @@ import { confereProduto, hojeLocal, normalizarCodigo } from '@/lib/logistica'
 import { movimentar, produtoDoItem } from '@/lib/servidor/estoque'
 import { lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { gerarNotaDeDevolucao } from '@/lib/servidor/notas-fiscais'
-import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export class ErroDevolucao extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -39,7 +39,6 @@ type Resposta = { corpo: unknown; status?: number }
 
 const agora = () => new Date().toISOString()
 const nomeDe = (u: Registro) => String(u.nome ?? u.name ?? '')
-const proximoNumero = (lista: Registro[]) => lista.reduce((m, r) => Math.max(m, Number(r.numero) || 0), 0) + 1
 
 function registrar(d: DevolucaoVenda, usuario: Registro, acao: string, detalhe: string) {
   d.log = [...(d.log ?? []), { em: agora(), pessoaNome: nomeDe(usuario), acao, detalhe }]
@@ -121,7 +120,7 @@ function gerarGuardar(banco: Banco, d: DevolucaoVenda, usuario: Registro): numbe
     const produto = produtoDoItem(banco, { codigo: item.codigo })
     const destino = ((produto?.enderecosEstoque as { endereco?: string }[] | undefined) ?? []).find((e) => e.endereco?.trim())?.endereco?.trim() ?? null
     const qualidade = d.conferencia?.[item.itemId]?.qualidade
-    const numero = proximoNumero(requisicoes)
+    const numero = proximoNumero(banco, 'requisicoes', requisicoes)
     requisicoes.push({
       id: novoId(),
       numero,
@@ -256,7 +255,7 @@ export function tratarDevolucoes(
     const voltaFisica = !!pedido.estoqueBaixado && calculo.itens.length > 0
     const nova: DevolucaoVenda = {
       id: novoId(),
-      numero: String(proximoNumero(devolucoes as unknown as Registro[])),
+      numero: String(proximoNumero(banco, 'devolucoes', devolucoes as unknown as Registro[])),
       data: hojeLocal(),
       status: voltaFisica ? 'solicitada' : 'concluida',
       pedidoId: String(pedido.id),

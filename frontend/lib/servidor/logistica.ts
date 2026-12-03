@@ -31,7 +31,7 @@ import {
 import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { aoGuardarDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
-import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export class ErroLogistica extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -47,9 +47,6 @@ const OCUPANDO = ['atribuida', 'em_execucao', 'pausada']
 const agora = () => new Date().toISOString()
 const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
 
-function proximoNumero(lista: Registro[]) {
-  return lista.reduce((m, r) => Math.max(m, Number(r.numero) || 0), 0) + 1
-}
 
 function evento(req: Registro, acao: string, para: string, usuario: Registro | null, motivo: string | null = null) {
   const eventos = (req.eventos as Registro[] | undefined) ?? []
@@ -240,7 +237,7 @@ export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: 
   const numeros: number[] = []
   for (const item of itens) {
     const produto = produtoDoItem(banco, item)
-    const numero = proximoNumero(requisicoes)
+    const numero = proximoNumero(banco, 'requisicoes', requisicoes)
     const req: Registro = {
       id: novoId(),
       numero,
@@ -452,7 +449,7 @@ export function tratarRequisicoes(
     const req: Registro = {
       ...corpo,
       id: novoId(),
-      numero: proximoNumero(requisicoes),
+      numero: proximoNumero(banco, 'requisicoes', requisicoes),
       tipoOperacao: tipo,
       prioridade: Number(corpo.prioridade) || 3,
       produtoNome: produto?.nomeVenda ?? corpo.produtoNome ?? null,

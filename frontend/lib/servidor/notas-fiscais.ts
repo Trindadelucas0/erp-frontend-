@@ -9,7 +9,7 @@
  *   GET    /notas-fiscais/apuracao?competencia=  → apuração do mês (Lucro Real)
  *   PUT    /notas-fiscais/apuracao/:competencia  → salva os créditos/lucro informados do mês
  */
-import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { alterarBanco, colecao, lerBanco, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { ncmsAtivos, parametrosPorNcm } from '@/lib/servidor/ncms'
 import {
   CONFIG_FISCAL_PADRAO,
@@ -68,8 +68,9 @@ function participanteDoCliente(c: Registro): ParticipanteNota {
   }
 }
 
-function proximoNumero(banco: Banco, serie: string): number {
-  return notas(banco).filter((n) => n.serie === serie).reduce((m, n) => Math.max(m, Number(n.numero) || 0), 0) + 1
+/** Número da nota na série: nunca repete (numeração fiscal), mesmo se uma nota for excluída. */
+function proximoNumeroNota(banco: Banco, serie: string): number {
+  return proximoNumero(banco, `notasFiscais:${serie}`, notas(banco).filter((n) => n.serie === serie) as unknown as Registro[])
 }
 
 function criarNota(
@@ -91,7 +92,7 @@ function criarNota(
   const calculo = calcularNota({ ...dados, config, ncms: parametrosPorNcm(banco) })
   const nota: NotaFiscal = {
     id: novoId(),
-    numero: proximoNumero(banco, config.serie),
+    numero: proximoNumeroNota(banco, config.serie),
     serie: config.serie,
     tipo: dados.natureza.tipo,
     origem: dados.origem,
