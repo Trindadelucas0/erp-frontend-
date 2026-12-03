@@ -68,8 +68,18 @@ export function rotuloCondicaoPagamento(valor: string) {
   return OPCOES_CONDICAO_PAGAMENTO.find((item) => item.value === valor)?.label ?? valor
 }
 
-export function formaPadraoDoOrcamento(condicao: string): FormaPagamentoUi {
-  void condicao
+/**
+ * Forma em que o caixa abre: a combinada no orçamento. Condição que é a própria forma
+ * (cartão de crédito, boleto…) abre nela; "à vista" abre em dinheiro; condição cadastrada
+ * abre na forma aceita (Pix, se aceito; senão a primeira). Prazo antigo (30 dias…) abre em Pix.
+ */
+export function formaPadraoDoOrcamento(condicao: string, formasAceitas: readonly string[] = []): FormaPagamentoUi {
+  const valida = (f: string): f is FormaPagamentoUi => FORMAS_PAGAMENTO_UI.some((x) => x.valor === f)
+  const aceitas = formasAceitas.filter(valida)
+  const aceita = (f: FormaPagamentoUi) => !aceitas.length || aceitas.includes(f)
+  if (valida(condicao) && aceita(condicao)) return condicao
+  if (condicao === 'a_vista' && aceita('dinheiro')) return 'dinheiro'
+  if (aceitas.length) return aceitas.includes('pix') ? 'pix' : aceitas[0]
   return 'pix'
 }
 

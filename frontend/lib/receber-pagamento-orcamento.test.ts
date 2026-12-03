@@ -8,7 +8,19 @@ import {
 describe('formaPadraoDoOrcamento', () => {
   it('prazo 30 dias não escolhe a forma; o padrão é pix', () => {
     expect(formaPadraoDoOrcamento('30_dias')).toBe('pix')
-    expect(formaPadraoDoOrcamento('cartao_credito')).toBe('pix')
+  })
+
+  it('abre na forma combinada no orçamento', () => {
+    expect(formaPadraoDoOrcamento('cartao_credito')).toBe('cartao_credito')
+    expect(formaPadraoDoOrcamento('boleto')).toBe('boleto')
+    expect(formaPadraoDoOrcamento('dinheiro')).toBe('dinheiro')
+    expect(formaPadraoDoOrcamento('a_vista')).toBe('dinheiro')
+  })
+
+  it('condição cadastrada abre numa forma aceita', () => {
+    expect(formaPadraoDoOrcamento('cond-123', ['cartao_credito', 'boleto'])).toBe('cartao_credito')
+    expect(formaPadraoDoOrcamento('cond-123', ['boleto', 'pix'])).toBe('pix')
+    expect(formaPadraoDoOrcamento('a_vista', ['pix'])).toBe('pix')
   })
 })
 

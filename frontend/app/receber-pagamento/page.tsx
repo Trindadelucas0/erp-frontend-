@@ -250,11 +250,7 @@ function ConteudoDaPagina() {
       )
       setDetalhe(data.orcamento)
       const cond = condicao || data.orcamento.condicaoPagamento
-      setForma(
-        cond === 'dinheiro' || cond === 'a_vista'
-          ? 'dinheiro'
-          : formaPadraoDoOrcamento(cond)
-      )
+      setForma(formaPadraoDoOrcamento(cond, data.orcamento.formasPagamento ?? []))
       setValorRecebido(String(data.orcamento.totaisPagamento?.geral ?? data.orcamento.total))
       setParcelas(data.orcamento.parcelasEscolhidas ?? null)
       setObservacao('')
