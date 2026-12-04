@@ -133,6 +133,10 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   }
   // Consulta de pessoa por CPF/CNPJ (cadastro compartilhado) é leitura de apoio.
   if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
+  // Gerar o link do orçamento para o cliente não altera o orçamento: vale como leitura.
+  if (recurso === 'orcamentos' && segmentos[2] === 'link-cliente' && metodo === 'POST') {
+    return autorizarRota(perfil, 'GET', segmentos)
+  }
   // Ações com permissão própria.
   if (metodo !== 'GET') {
     if (recurso === 'receber-pagamento' || recurso === 'turnos-caixa') {

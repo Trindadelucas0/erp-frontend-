@@ -199,3 +199,22 @@
   background: var(--card);
   box-shadow: 4px 0 8px -4px color-mix(in oklch, var(--foreground) 18%, transparent);
 }
+
+/* Impressão do orçamento: só o documento (folha branca), sem a tela do sistema. */
+.documento-impressao {
+  display: none;
+}
+
+@media print {
+  body:has(> .documento-impressao) > :not(.documento-impressao) {
+    display: none !important;
+  }
+
+  body:has(> .documento-impressao) {
+    background: #fff !important;
+  }
+
+  .documento-impressao {
+    display: block;
+  }
+}

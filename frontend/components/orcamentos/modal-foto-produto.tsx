@@ -10,19 +10,21 @@ export type FotoProdutoAberta = {
   miniatura: string | null
 }
 
-type ProdutoFoto = { urlFotoPrincipal?: unknown; urlFotoMiniatura?: unknown }
+type ProdutoFoto = { urlFotoPrincipal?: unknown; urlFotoMiniatura?: unknown; caracteristicas?: unknown }
 
 const texto = (valor: unknown) => (typeof valor === 'string' ? valor : '')
 
 /** Janela com a foto grande do produto de uma linha do orçamento. */
 export function ModalFotoProduto({ item, aoFechar }: { item: FotoProdutoAberta | null; aoFechar: () => void }) {
   const [foto, setFoto] = useState('')
+  const [caracteristicas, setCaracteristicas] = useState('')
   const [carregando, setCarregando] = useState(false)
 
   useEffect(() => {
     if (!item) return
     let cancelado = false
     setFoto(item.miniatura ?? '')
+    setCaracteristicas('')
     if (!item.produtoId) return
     setCarregando(true)
     void clienteHttp
@@ -31,6 +33,7 @@ export function ModalFotoProduto({ item, aoFechar }: { item: FotoProdutoAberta |
         if (cancelado) return
         const grande = texto(data.produto?.urlFotoPrincipal) || texto(data.produto?.urlFotoMiniatura)
         if (grande) setFoto(grande)
+        setCaracteristicas(texto(data.produto?.caracteristicas).trim())
       })
       .catch(() => undefined)
       .finally(() => {
@@ -66,13 +69,21 @@ export function ModalFotoProduto({ item, aoFechar }: { item: FotoProdutoAberta |
         </h2>
         <div className="flex min-h-64 items-center justify-center rounded-md border bg-muted/30">
           {foto ? (
-            <img src={foto} alt={`Foto de ${item.descricao}`} className="max-h-[70vh] w-auto max-w-full object-contain" />
+            <img src={foto} alt={`Foto de ${item.descricao}`} className="max-h-[55vh] w-auto max-w-full object-contain" />
           ) : (
             <p className="p-6 text-sm text-muted-foreground">
               {carregando ? 'Carregando foto…' : 'Este produto não tem foto cadastrada.'}
             </p>
           )}
         </div>
+        <section aria-labelledby="titulo-caracteristicas-produto" className="space-y-1">
+          <h3 id="titulo-caracteristicas-produto" className="text-sm font-semibold">
+            Características
+          </h3>
+          <p className="max-h-48 overflow-y-auto whitespace-pre-line text-sm text-muted-foreground">
+            {caracteristicas || (carregando ? 'Carregando…' : 'Nenhuma característica cadastrada para este produto.')}
+          </p>
+        </section>
         <div className="flex justify-end">
           <Button type="button" variant="outline" onClick={aoFechar}>
             Fechar

@@ -21,6 +21,9 @@ describe('autorizarRota', () => {
     expect(autorizarRota(vendedor, 'POST', ['contas-a-pagar'])).toMatch(/financeiro:create/)
     expect(autorizarRota(vendedor, 'PATCH', ['orcamentos', 'abc12345-0000', 'aprovacao'])).toMatch(/vendas:approve/)
     expect(autorizarRota(vendedor, 'POST', ['orcamentos', 'orc-1', 'finalizar'])).toBe('')
+    // Link para o cliente é leitura: não exige vendas:edit.
+    expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['orcamentos', 'orc-1', 'link-cliente'])).toBe('')
+    expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['orcamentos', 'orc-1', 'desconto'])).toMatch(/vendas:edit/)
   })
 
   it('leitura de dados sensíveis exige a tela', () => {

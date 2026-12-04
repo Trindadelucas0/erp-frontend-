@@ -29,6 +29,7 @@ import {
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { faltaObservacaoInterna } from '@/lib/orcamento-layout'
+import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
@@ -1207,6 +1208,30 @@ async function rotaEspecial(
     return json(resultado)
   }
 
+  // Documento do orçamento para imprimir (o mesmo que o cliente vê pelo link).
+  if (segmentos[0] === 'orcamentos' && segmentos.length === 3 && segmentos[2] === 'documento' && metodo === 'GET') {
+    const banco = await lerBanco()
+    const orcamento = colecao(banco, 'orcamentos').find((o) => o.id === segmentos[1])
+    if (!orcamento) return erro('Orçamento não encontrado', 404)
+    return json({ documento: montarDocumentoOrcamento(banco, orcamento) })
+  }
+
+  // Link do orçamento para o cliente + números para enviar pelo WhatsApp.
+  if (segmentos[0] === 'orcamentos' && segmentos.length === 3 && segmentos[2] === 'link-cliente' && metodo === 'POST') {
+    const resultado = await alterarBanco((banco) => {
+      const orcamento = colecao(banco, 'orcamentos').find((o) => o.id === segmentos[1])
+      if (!orcamento) return { erro: 'Orçamento não encontrado', status: 404 }
+      if (typeof orcamento.tokenCliente !== 'string' || !orcamento.tokenCliente) orcamento.tokenCliente = novoId()
+      return {
+        token: orcamento.tokenCliente as string,
+        numero: String(orcamento.numero ?? ''),
+        telefones: telefonesParaEnvio(banco, orcamento),
+      }
+    })
+    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+    return json(resultado)
+  }
+
   // Ações de orçamento
   if (segmentos[0] === 'orcamentos' && segmentos.length === 3 && metodo === 'POST') {
     const [, id, acao] = segmentos
@@ -1488,6 +1513,16 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
   await garantirMigracoes()
 
   if (caminho === 'auth/login' && req.method === 'POST') return login(corpo)
+
+  // Página do orçamento para o cliente (link do WhatsApp): sem login, pelo token do link.
+  if (segmentos[0] === 'orcamento-cliente' && segmentos.length === 2 && req.method === 'GET') {
+    const token = segmentos[1]
+    if (!/^[0-9a-f-]{36}$/i.test(token)) return erro('Link inválido.', 404)
+    const bancoPublico = await lerBanco()
+    const orcamento = colecao(bancoPublico, 'orcamentos').find((o) => o.tokenCliente === token)
+    if (!orcamento) return erro('Este link de orçamento não existe ou foi desativado.', 404)
+    return json({ documento: montarDocumentoOrcamento(bancoPublico, orcamento) })
+  }
 
   const banco = await lerBanco()
   const usuario = usuarioDaSessao(banco, req)

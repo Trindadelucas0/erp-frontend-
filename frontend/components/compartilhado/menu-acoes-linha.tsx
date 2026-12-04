@@ -46,7 +46,9 @@ export function MenuAcoesLinha({
 
   return (
     <span {...(fecharAoSairComMouse ? zonaHover : {})}>
-    <DropdownMenu open={aberto} onOpenChange={(valor) => {
+    {/* Não modal ao fechar pelo mouse: o modo modal desliga o ponteiro da página ao abrir,
+        o navegador avisa "mouse saiu" e o menu fechava na hora. */}
+    <DropdownMenu modal={!fecharAoSairComMouse} open={aberto} onOpenChange={(valor) => {
       if (valor && fecharAoSairComMouse) notificarAberturaDropdownCatalogo(instancia)
       setAberto(valor)
     }}>

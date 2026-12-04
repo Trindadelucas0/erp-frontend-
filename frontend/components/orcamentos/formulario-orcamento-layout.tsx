@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ArrowLeft, Copy, Eraser, ImageIcon, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
+import { createPortal } from 'react-dom'
 import { ModalFotoProduto, type FotoProdutoAberta } from '@/components/orcamentos/modal-foto-produto'
+import { ModalEnviarWhatsapp, type EnvioWhatsapp } from '@/components/orcamentos/modal-enviar-whatsapp'
+import { DocumentoOrcamento } from '@/components/orcamentos/documento-orcamento'
+import type { DocumentoOrcamento as DadosDocumentoOrcamento, TelefoneEnvio } from '@/lib/orcamento-documento'
 import { EntregaMapaOrcamento } from '@/components/orcamentos/entrega-mapa-orcamento'
 import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-receber'
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
@@ -80,7 +84,6 @@ import {
   type OrcamentoLayout,
   formatarDataCivil,
 } from '@/lib/orcamento-layout'
-import { compartilharPdfOrcamento, telefoneWhatsApp } from '@/lib/compartilhar-orcamento'
 import { notificarAberturaDropdownCatalogo, useFecharAoSairComMouse, useInstanciaDropdownCatalogo, useOuvirFechamentoDropdownCatalogo } from '@/lib/dropdown-catalogo'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
@@ -226,7 +229,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [erroPagamento, setErroPagamento] = useState('')
   const [carregandoPagamento, setCarregandoPagamento] = useState(true)
   const [prazosTexto, setPrazosTexto] = useState((iniciais?.orcamento.prazosBoleto ?? []).join('/'))
-  const [whatsapp, setWhatsapp] = useState<string | null>(null)
+  const [envioWhatsapp, setEnvioWhatsapp] = useState<EnvioWhatsapp | null>(null)
+  const fecharEnvioWhatsapp = useCallback(() => setEnvioWhatsapp(null), [])
+  const [documentoImpressao, setDocumentoImpressao] = useState<DadosDocumentoOrcamento | null>(null)
+
+  // Com o documento na página, abre a impressão; ao fechar a janela de impressão, some de novo.
+  useEffect(() => {
+    if (!documentoImpressao) return
+    const limpar = () => setDocumentoImpressao(null)
+    window.addEventListener('afterprint', limpar)
+    const quadro = requestAnimationFrame(() => window.print())
+    return () => {
+      cancelAnimationFrame(quadro)
+      window.removeEventListener('afterprint', limpar)
+    }
+  }, [documentoImpressao])
   const [condicoes, setCondicoes] = useState<CondicaoPagamento[]>([])
   useEffect(() => {
     const controller = new AbortController()
@@ -799,22 +816,48 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
   }
 
-  async function enviarAoCliente() {
-    const telefone = telefoneWhatsApp(orcamento.telefone)
-    if (!telefone) { mostrarAviso('Informe um telefone válido do cliente com DDD para enviar pelo WhatsApp.', true); return }
+  /** Grava antes de imprimir/enviar (o documento sai do que está salvo); sem permissão, usa o já salvo. */
+  async function garantirGravado(): Promise<string> {
+    if (bloqueado || !podeGravar) {
+      if (!idGravado) throw new Error('Salve o orçamento antes de imprimir ou enviar.')
+      return idGravado
+    }
+    const gravado = await gravar()
+    aplicarGravado(gravado)
+    if (!orcamentoId) window.history.replaceState(null, '', '/orcamentos/' + gravado.id)
+    return gravado.id
+  }
+
+  async function imprimir() {
     setOcupado(true)
-    setWhatsapp(null)
     try {
-      const gravado = bloqueado ? { id: idGravado!, numero: orcamento.numero } : await gravar()
-      if (!bloqueado) aplicarGravado(gravado as OrcamentoApi)
-      const { data } = await clienteHttp.get<Blob>('/orcamentos/' + gravado.id + '/pdf', { responseType: 'blob' })
-      const mensagem = await compartilharPdfOrcamento(data, gravado.numero, telefone)
-      mostrarAviso(mensagem)
-      if (mensagem.startsWith('PDF baixado')) setWhatsapp('https://wa.me/' + telefone + '?text=' + encodeURIComponent('Segue o orçamento ' + gravado.numero + '.'))
-      if (!orcamentoId && !bloqueado) window.history.replaceState(null, '', '/orcamentos/' + gravado.id)
+      const id = await garantirGravado()
+      const { data } = await clienteHttp.get<{ documento: DadosDocumentoOrcamento }>(`/orcamentos/${id}/documento`)
+      setDocumentoImpressao(data.documento)
     } catch (erro) {
-      avisoSeNaoValidacao(erro, 'Não foi possível preparar o PDF para o cliente.')
-    } finally { setOcupado(false) }
+      avisoSeNaoValidacao(erro, 'Não foi possível preparar a impressão do orçamento.')
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  async function enviarAoCliente() {
+    setOcupado(true)
+    try {
+      const id = await garantirGravado()
+      const { data } = await clienteHttp.post<{ token: string; numero: string; telefones: TelefoneEnvio[] }>(
+        `/orcamentos/${id}/link-cliente`
+      )
+      setEnvioWhatsapp({
+        numero: data.numero,
+        link: `${window.location.origin}/orcamento-cliente/${data.token}`,
+        telefones: data.telefones,
+      })
+    } catch (erro) {
+      avisoSeNaoValidacao(erro, 'Não foi possível preparar o envio ao cliente.')
+    } finally {
+      setOcupado(false)
+    }
   }
 
   return (
@@ -1080,7 +1123,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       {erroPagamento ? <p role="alert" className="text-sm text-destructive">{erroPagamento}</p> : null}
       {!carregandoPagamento && aceitaBoleto && !opcoesPagamento.boletos.length ? <p role="status" className="text-sm text-muted-foreground">Cadastre um parâmetro ativo em Configurações → Integrações → Boleto.</p> : null}
       {!carregandoPagamento && aceitaCredito && !opcoesPagamento.parcelasCredito.length ? <p role="status" className="text-sm text-muted-foreground">Configure um cartão de crédito ativo e suas parcelas em Configurações → Financeiro → Cartões de Pagamento.</p> : null}
-      {whatsapp ? <a className="inline-flex min-h-11 items-center underline print:hidden" href={whatsapp} target="_blank" rel="noopener noreferrer">Abrir WhatsApp e anexar PDF baixado</a> : null}
       <CardPadrao compacto permitirOverflow>
         <Abas
           className="mb-4 print:hidden"
@@ -1090,7 +1132,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         />
 
         <div className={abaAtiva === 'itens' ? 'space-y-4' : 'hidden space-y-4 print:block'}>
-          <div className="flex flex-wrap items-end gap-2 print:hidden">
+          <div className="flex flex-wrap items-end gap-2 print:hidden [&_button[aria-label='Mais_opções']]:size-10">
+            {/* A caixa de busca tem h-10; os botões da linha seguem a mesma altura. */}
             <div className="min-w-[16rem] flex-1">
               <ComboboxProduto
                 rotulo="Buscar produto por código, nome ou marca..."
@@ -1103,15 +1146,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 aoEnterComProdutoSelecionado={() => void adicionarProdutoSelecionado()}
               />
             </div>
-            <Button type="button" onClick={() => void adicionarProdutoSelecionado()} disabled={ocupado || bloqueado}>
+            <Button type="button" className="h-10" onClick={() => void adicionarProdutoSelecionado()} disabled={ocupado || bloqueado}>
               <Plus className="size-4" />
               Adicionar itens
             </Button>
-            <Button type="button" variant="outline" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
+            <Button type="button" variant="outline" className="h-10" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
               <Sparkles className="size-4" />
               Importar pedido com IA
             </Button>
-            <Button type="button" variant="outline" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
+            <Button type="button" variant="outline" className="h-10" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
               <Percent className="size-4" />
               Aplicar descontos
             </Button>
@@ -1495,7 +1538,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden [&_button]:min-h-11">
         <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <Button type="button" variant="outline" onClick={() => window.print()}><Printer className="size-4" />Imprimir orçamento</Button>
+          <Button type="button" variant="outline" onClick={() => void imprimir()} disabled={ocupado}><Printer className="size-4" />Imprimir orçamento</Button>
           <Button type="button" variant="outline" onClick={() => void enviarAoCliente()} disabled={ocupado || (!bloqueado && !podeGravar)}><MessageCircle className="size-4" />Enviar ao cliente</Button>
         </div>
         <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
@@ -1542,7 +1585,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               <Button type="button" variant="outline" onClick={fecharModalFinalizado}>
                 Ficar no orçamento
               </Button>
-              <Button type="button" variant="outline" onClick={() => window.print()}>
+              <Button type="button" variant="outline" onClick={() => void imprimir()} disabled={ocupado}>
                 <Printer className="size-4" />
                 Imprimir orçamento
               </Button>
@@ -1579,6 +1622,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         aoCancelar={() => setLiberacaoFinalizar(null)}
       />
       <ModalFotoProduto item={fotoAberta} aoFechar={fecharFoto} />
+      <ModalEnviarWhatsapp envio={envioWhatsapp} aoFechar={fecharEnvioWhatsapp} />
+      {documentoImpressao
+        ? createPortal(
+            <div className="documento-impressao">
+              <DocumentoOrcamento dados={documentoImpressao} />
+            </div>,
+            document.body
+          )
+        : null}
       <ModalCopiarPedido
         aberto={modalCopiarAberto}
         aoFechar={() => setModalCopiarAberto(false)}
