@@ -61,6 +61,13 @@ export function rotuloMotivo(m: string): string {
   return MOTIVOS_PERDA.find((x) => x.valor === m)?.rotulo ?? m
 }
 
+/** Data do próximo contato de um orçamento ainda aberto (em negociação ou vencido sem justificar); '' se não há. */
+export function proximoContatoAgendado(o: OrcamentoCrm, hoje: string): string {
+  const situacao = situacaoCrm(o, hoje)
+  if (situacao !== 'negociacao' && situacao !== 'vencido') return ''
+  return crmDo(o).proximoContato ?? ''
+}
+
 /** Contato atrasado: a data do próximo contato já passou e o orçamento segue aberto. */
 export function contatoAtrasado(o: OrcamentoCrm, hoje: string): boolean {
   const crm = crmDo(o)

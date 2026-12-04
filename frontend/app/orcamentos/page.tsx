@@ -38,6 +38,7 @@ import {
   ROTULO_SITUACAO_CRM,
   contatoAtrasado,
   crmDo,
+  proximoContatoAgendado,
   rotuloMotivo,
   situacaoCrm,
   type CrmOrcamento,
@@ -57,7 +58,7 @@ type Orcamento = {
   crm?: Partial<CrmOrcamento> | null
 }
 type Usuario = { id: string; name?: string; nome?: string }
-type Visao = 'abertos' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
+type Visao = 'abertos' | 'agendados' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
 
 function hojeIso() {
   const d = new Date()
@@ -154,7 +155,10 @@ function ConteudoDaPagina() {
     [orcamentos, vendedorFiltro, busca]
   )
 
-  const comSituacao = useMemo(() => visiveis.map((o) => ({ o, situacao: situacaoCrm(o, hoje), crm: crmDo(o) })), [visiveis, hoje])
+  const comSituacao = useMemo(
+    () => visiveis.map((o) => ({ o, situacao: situacaoCrm(o, hoje), crm: crmDo(o), proximo: proximoContatoAgendado(o, hoje) })),
+    [visiveis, hoje]
+  )
 
   const indicadores = useMemo(() => {
     const mes = hoje.slice(0, 7)
@@ -167,6 +171,9 @@ function ConteudoDaPagina() {
       valorNegociacao: negociacao.reduce((s, x) => s + Number(x.o.total || 0), 0),
       vencidos: comSituacao.filter((x) => x.situacao === 'vencido').length,
       atrasados: comSituacao.filter((x) => contatoAtrasado(x.o, hoje)).length,
+      agendados: comSituacao.filter((x) => x.proximo).length,
+      // Aba "Em aberto": os que têm contato agendado ficam só na aba "Contato agendado".
+      abertosSemAgenda: negociacao.filter((x) => !x.proximo).length,
       ganhosMes: ganhosMes.length,
       valorGanhosMes: ganhosMes.reduce((s, x) => s + Number(x.o.total || 0), 0),
       perdidosMes: perdidosMes.length,
@@ -176,10 +183,15 @@ function ConteudoDaPagina() {
 
   const filtrados = useMemo(() => {
     if (visao === 'todos') return comSituacao
-    const alvo: Record<Exclude<Visao, 'abertos' | 'todos'>, SituacaoCrm> = { vencidos: 'vencido', ganhos: 'ganho', perdidos: 'perdido' }
-    if (visao === 'abertos') return comSituacao.filter((x) => x.situacao === 'negociacao')
+    // Contato agendado: do mais próximo (ou atrasado) para o mais distante.
+    if (visao === 'agendados') return comSituacao.filter((x) => x.proximo).sort((a, b) => a.proximo.localeCompare(b.proximo))
+    const alvo: Record<Exclude<Visao, 'abertos' | 'agendados' | 'todos'>, SituacaoCrm> = { vencidos: 'vencido', ganhos: 'ganho', perdidos: 'perdido' }
+    if (visao === 'abertos') return comSituacao.filter((x) => x.situacao === 'negociacao' && !x.proximo)
     return comSituacao.filter((x) => x.situacao === alvo[visao])
   }, [comSituacao, visao])
+
+  // "Próximo contato" só onde pode haver agenda: Em aberto (sem agenda), Ganhos e Perdidos não têm.
+  const mostrarProximo = visao === 'agendados' || visao === 'vencidos' || visao === 'todos'
 
   async function executarFinalizar(id: string, liberacao?: LiberacaoDesconto) {
     setFinalizandoId(id)
@@ -370,7 +382,8 @@ function ConteudoDaPagina() {
   }
 
   const abasVisao = [
-    { id: 'abertos', rotulo: `Orçamentos em aberto (${indicadores.negociacao})` },
+    { id: 'abertos', rotulo: `Orçamentos em aberto (${indicadores.abertosSemAgenda})` },
+    { id: 'agendados', rotulo: `Contato agendado (${indicadores.agendados})` },
     { id: 'vencidos', rotulo: `Vencidos para justificar (${indicadores.vencidos})` },
     { id: 'ganhos', rotulo: 'Fechados' },
     { id: 'perdidos', rotulo: 'Perdidos' },
@@ -443,7 +456,13 @@ function ConteudoDaPagina() {
           <p className="mt-3 text-sm text-muted-foreground">Carregando…</p>
         ) : filtrados.length === 0 ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            {visao === 'vencidos' ? 'Nenhum orçamento vencido sem justificativa.' : visao === 'abertos' ? 'Nenhum orçamento em aberto.' : 'Nenhum orçamento.'}
+            {visao === 'vencidos'
+              ? 'Nenhum orçamento vencido sem justificativa.'
+              : visao === 'abertos'
+                ? 'Nenhum orçamento em aberto sem contato agendado. Os agendados estão na aba "Contato agendado".'
+                : visao === 'agendados'
+                  ? 'Nenhum orçamento com contato agendado. Agende pelo botão "Registrar contato" de cada orçamento.'
+                  : 'Nenhum orçamento.'}
           </p>
         ) : (
           <div className="mt-3 min-w-0 overflow-x-auto">
@@ -459,13 +478,14 @@ function ConteudoDaPagina() {
                   {variosVendedores && <th className="px-2 py-2 font-medium">Vendedor</th>}
                   <th className="px-2 py-2 font-medium">Data</th>
                   <th className="px-2 py-2 font-medium">Validade</th>
+                  {mostrarProximo && <th className="px-2 py-2 font-medium">Próximo contato</th>}
                   <th className="px-2 py-2 font-medium">Situação</th>
                   <th className="px-2 py-2 text-right font-medium">Total</th>
                   <th className="px-2 py-2 font-medium">Ações</th>
                 </tr>
               </thead>
               <tbody>
-                {filtrados.map(({ o, situacao, crm }) => (
+                {filtrados.map(({ o, situacao, crm, proximo }) => (
                   <tr key={o.id} className="border-b border-border/70 align-top">
                     <td className="px-2 py-3 font-medium">{o.numero}</td>
                     <td className="px-2 py-3">{o.clienteNome}</td>
@@ -486,6 +506,23 @@ function ConteudoDaPagina() {
                         '—'
                       )}
                     </td>
+                    {mostrarProximo && <td className="whitespace-nowrap px-2 py-3">
+                      {proximo ? (
+                        proximo < hoje ? (
+                          <span className="font-semibold text-destructive">
+                            {formatarDataCivil(proximo)} <span className="text-xs">(atrasado)</span>
+                          </span>
+                        ) : proximo === hoje ? (
+                          <span className="font-semibold text-amber-600 dark:text-amber-400">
+                            {formatarDataCivil(proximo)} <span className="text-xs">(hoje)</span>
+                          </span>
+                        ) : (
+                          formatarDataCivil(proximo)
+                        )
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>}
                     <td className="px-2 py-3">
                       <BadgeStatus variante={VARIANTE_SITUACAO[situacao]}>{ROTULO_SITUACAO_CRM[situacao]}</BadgeStatus>
                       {crm.perda && (

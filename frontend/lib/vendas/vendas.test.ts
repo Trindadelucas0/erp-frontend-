@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CONFIG_COMISSAO_PADRAO, calcularComissaoVendedor, comissaoPelaRegra, completarConfigComissao, validarConfigComissao } from './comissao'
 import { melhorPromocao, precoNaPromocao, situacaoPromocao, validarPromocao, type Promocao } from './promocoes'
-import { contatoAtrasado, situacaoCrm } from './crm'
+import { contatoAtrasado, proximoContatoAgendado, situacaoCrm } from './crm'
 import { avisosMeta, metaVazia, progresso, validarMeta } from './metas'
 
 describe('Comissão de vendas', () => {
@@ -138,5 +138,13 @@ describe('CRM dos orçamentos', () => {
     expect(situacaoCrm({ status: 'em_aberto', validade: '2026-12-01' }, '2026-12-02')).toBe('vencido')
     expect(situacaoCrm({ status: 'em_aberto', validade: '2026-12-05' }, '2026-12-02')).toBe('negociacao')
     expect(contatoAtrasado({ status: 'em_aberto', validade: '2026-12-09', crm: { proximoContato: '2026-12-01' } }, '2026-12-02')).toBe(true)
+  })
+
+  it('contato agendado: só em orçamento ainda aberto', () => {
+    const crm = { proximoContato: '2026-12-04' }
+    expect(proximoContatoAgendado({ status: 'em_aberto', validade: '2026-12-09', crm }, '2026-12-02')).toBe('2026-12-04')
+    expect(proximoContatoAgendado({ status: 'em_aberto', validade: '2026-12-01', crm }, '2026-12-02')).toBe('2026-12-04')
+    expect(proximoContatoAgendado({ status: 'convertido', crm }, '2026-12-02')).toBe('')
+    expect(proximoContatoAgendado({ status: 'em_aberto', validade: '2026-12-09' }, '2026-12-02')).toBe('')
   })
 })
