@@ -26,7 +26,8 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { usePermissao } from '@/hooks/use-permissao'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
-import { textosContemTodosTermos } from '@/lib/normalizar-busca'
+import { somenteDigitos, textosContemTodosTermos } from '@/lib/normalizar-busca'
+import { nomeCurto } from '@/lib/nome-curto'
 import { formatarDataCivil } from '@/lib/orcamento-layout'
 import { descreverAlteracoes, type AlteracaoPreco } from '@/lib/vendas/reabrir-orcamento'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
@@ -55,7 +56,16 @@ type Orcamento = {
   status: string
   total: number
   vendedorId?: string
+  /** CPF ou CNPJ do cliente (o campo guarda os dois). */
+  cnpj?: string | null
   crm?: Partial<CrmOrcamento> | null
+}
+
+/** Nº, nome do cliente ou CPF/CNPJ (com ou sem pontuação). */
+function combinaBusca(o: Orcamento, busca: string): boolean {
+  if (textosContemTodosTermos([o.numero, o.clienteNome, o.cnpj], busca)) return true
+  const digitos = somenteDigitos(busca)
+  return digitos.length >= 3 && !!o.cnpj && somenteDigitos(o.cnpj).includes(digitos)
 }
 type Usuario = { id: string; name?: string; nome?: string }
 type Visao = 'abertos' | 'agendados' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
@@ -150,7 +160,7 @@ function ConteudoDaPagina() {
   const visiveis = useMemo(
     () =>
       orcamentos.filter(
-        (o) => (!vendedorFiltro || o.vendedorId === vendedorFiltro) && textosContemTodosTermos([o.numero, o.clienteNome], busca)
+        (o) => (!vendedorFiltro || o.vendedorId === vendedorFiltro) && combinaBusca(o, busca)
       ),
     [orcamentos, vendedorFiltro, busca]
   )
@@ -419,7 +429,7 @@ function ConteudoDaPagina() {
             nomeCampo="busca-lista-orcamentos"
             rotulo="Busca"
             className="sm:max-w-xs"
-            placeholder="Nº ou cliente"
+            placeholder="Nº, cliente ou CPF/CNPJ"
             value={busca}
             onChange={(evento) => setBusca(evento.target.value)}
           />
@@ -474,7 +484,7 @@ function ConteudoDaPagina() {
               <thead>
                 <tr className="border-b text-left text-muted-foreground">
                   <th className="px-2 py-2 font-medium">Nº</th>
-                  <th className="px-2 py-2 font-medium">Cliente</th>
+                  <th className="w-[32%] px-2 py-2 font-medium">Cliente</th>
                   {variosVendedores && <th className="px-2 py-2 font-medium">Vendedor</th>}
                   <th className="px-2 py-2 font-medium">Data</th>
                   <th className="px-2 py-2 font-medium">Validade</th>
@@ -486,10 +496,17 @@ function ConteudoDaPagina() {
               </thead>
               <tbody>
                 {filtrados.map(({ o, situacao, crm, proximo }) => (
-                  <tr key={o.id} className="border-b border-border/70 align-top">
+                  <tr key={o.id} className="border-b border-border/70 align-middle">
                     <td className="px-2 py-3 font-medium">{o.numero}</td>
-                    <td className="px-2 py-3">{o.clienteNome}</td>
-                    {variosVendedores && <td className="px-2 py-3">{nomeVendedor(o.vendedorId)}</td>}
+                    <td className="px-2 py-3">
+                      {o.clienteNome}
+                      {o.cnpj ? <span className="block text-xs text-muted-foreground">{o.cnpj}</span> : null}
+                    </td>
+                    {variosVendedores && (
+                      <td className="whitespace-nowrap px-2 py-3" title={nomeVendedor(o.vendedorId)}>
+                        {nomeCurto(nomeVendedor(o.vendedorId))}
+                      </td>
+                    )}
                     <td className="px-2 py-3">{formatarDataCivil(o.data)}</td>
                     <td className="px-2 py-3">
                       {o.validade ? (
