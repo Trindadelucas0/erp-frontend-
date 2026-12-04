@@ -3,20 +3,25 @@
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { calcularRecebiveisCartao, rotuloCartao, tipoCartaoDaForma, type ConfigCartao } from '@/lib/financeiro/recebimento-cartao'
-import { FORMAS_PAGAMENTO_UI, type FormaPagamentoUi } from '@/lib/receber-pagamento-desenvolvimento'
+import {
+  FORMAS_PAGAMENTO_UI,
+  FORMA_CREDITO_CLIENTE,
+  ROTULO_CREDITO_CLIENTE,
+  type FormaParteUi,
+} from '@/lib/receber-pagamento-desenvolvimento'
 import { formatarMoeda } from '@/lib/receber-pagamento-orcamento'
 
 export const MAXIMO_PARTES = 3
 
 export type ParteTela = {
-  forma: FormaPagamentoUi
+  forma: FormaParteUi
   valor: string
   cartaoId: string
   numeroParcelas: number
   valorRecebido: string
 }
 
-export function parteVazia(forma: FormaPagamentoUi): ParteTela {
+export function parteVazia(forma: FormaParteUi): ParteTela {
   return { forma, valor: '', cartaoId: '', numeroParcelas: 1, valorRecebido: '' }
 }
 
@@ -43,7 +48,9 @@ export function conferirPartesNaTela(
   total: number,
   cartoes: ConfigCartao[],
   turnoAberto: boolean,
-  hoje: string
+  hoje: string,
+  /** Crédito do cliente disponível (devoluções). */
+  creditoDisponivel = 0
 ): { problemas: string[]; soma: number } {
   const problemas: string[] = []
   let soma = 0
@@ -73,6 +80,12 @@ export function conferirPartesNaTela(
       problemas.push(`Use ${forma === 'pix' ? 'o Pix' : forma === 'boleto' ? 'o boleto' : 'o dinheiro'} em uma parte só.`)
     }
   }
+  const partesCredito = partes.filter((p) => p.forma === FORMA_CREDITO_CLIENTE)
+  if (partesCredito.length > 1) problemas.push('Use o crédito do cliente em uma parte só.')
+  const valorCredito = partesCredito.reduce((s, p) => s + (Number.isFinite(lerReais(p.valor)) ? lerReais(p.valor) : 0), 0)
+  if (valorCredito > creditoDisponivel + 0.005) {
+    problemas.push(`O cliente tem ${formatarMoeda(creditoDisponivel)} de crédito; a parte em crédito passa disso.`)
+  }
   const falta = arred(total - soma)
   if (Math.abs(falta) > 0.005 && !problemas.some((t) => t.startsWith('Informe o valor'))) {
     problemas.push(falta > 0 ? `Faltam ${formatarMoeda(falta)} para fechar o total.` : `As formas passam ${formatarMoeda(-falta)} do total.`)
@@ -87,6 +100,7 @@ export function PagamentoDividido({
   cartoes,
   parcelasMaximas,
   hoje,
+  creditoDisponivel = 0,
 }: {
   partes: ParteTela[]
   aoMudar: (partes: ParteTela[]) => void
@@ -95,6 +109,8 @@ export function PagamentoDividido({
   /** Máximo de parcelas no crédito da condição do orçamento (0 = sem limite). */
   parcelasMaximas: number
   hoje: string
+  /** Crédito do cliente disponível: com saldo, aparece a forma "Crédito do cliente". */
+  creditoDisponivel?: number
 }) {
   const soma = arred(partes.reduce((s, p) => s + (Number.isFinite(lerReais(p.valor)) ? lerReais(p.valor) : 0), 0))
   const falta = arred(total - soma)
@@ -139,13 +155,18 @@ export function PagamentoDividido({
                   name={`parte-${n}-forma`}
                   className={classesCampo}
                   value={parte.forma}
-                  onChange={(e) => mudar(i, { forma: e.target.value as FormaPagamentoUi, cartaoId: '', numeroParcelas: 1 })}
+                  onChange={(e) => mudar(i, { forma: e.target.value as FormaParteUi, cartaoId: '', numeroParcelas: 1 })}
                 >
                   {FORMAS_PAGAMENTO_UI.map((f) => (
                     <option key={f.valor} value={f.valor}>
                       {f.rotulo}
                     </option>
                   ))}
+                  {creditoDisponivel > 0 || parte.forma === FORMA_CREDITO_CLIENTE ? (
+                    <option value={FORMA_CREDITO_CLIENTE}>
+                      {ROTULO_CREDITO_CLIENTE} (disponível {formatarMoeda(creditoDisponivel)})
+                    </option>
+                  ) : null}
                 </select>
               </div>
               <div className="space-y-1">

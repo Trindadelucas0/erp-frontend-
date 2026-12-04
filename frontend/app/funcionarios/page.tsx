@@ -25,6 +25,7 @@ import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
 import { Aviso, SelectNativo } from '@/components/pessoas/comum'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
+import { acessoComExtras, extrasAPartirDoEfetivo, type AcessoDetalhado } from '@/lib/liberacoes'
 import { ListaDadosBancarios, dadosBancarioApiParaForm, type DadosBancarioForm } from '@/components/clientes/lista-dados-bancarios'
 import { ROTULO_SITUACAO_ACESSO, situacaoAcesso } from '@/lib/acessos'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
@@ -698,19 +699,29 @@ function ConteudoDaPaginaDeFuncionarios() {
                   if (cargo?.acesso?.administrador) {
                     return <Aviso>O cargo {cargo.nome} é Administrador: acesso total, sem precisar de extras.</Aviso>
                   }
+                  const doCargo: AcessoDetalhado = {
+                    paginas: cargo?.acesso?.paginas ?? [],
+                    permissoes: cargo?.acesso?.permissoes ?? [],
+                    bloqueios: cargo?.acesso?.bloqueios ?? [],
+                  }
+                  const extras = { paginasExtras: form.paginasExtras, permissoesExtras: form.permissoesExtras }
                   return (
                     <details className="rounded-md border border-border p-2" open={form.paginasExtras.length + form.permissoesExtras.length > 0}>
                       <summary className="cursor-pointer text-sm font-medium">
-                        Acessos extras desta pessoa ({form.paginasExtras.length} tela(s), {form.permissoesExtras.length} permissão(ões))
+                        Acessos extras desta pessoa ({form.paginasExtras.length} tela(s), {form.permissoesExtras.length} liberação(ões) a mais que o cargo)
                       </summary>
                       <div className="pt-3">
                         <SeletorAcessos
                           nome="extras"
-                          paginas={form.paginasExtras}
-                          permissoes={form.permissoesExtras}
-                          aoMudarPaginas={(v) => set('paginasExtras', v)}
-                          aoMudarPermissoes={(v) => set('permissoesExtras', v)}
-                          doCargo={{ paginas: cargo?.acesso?.paginas ?? [], permissoes: cargo?.acesso?.permissoes ?? [] }}
+                          acesso={acessoComExtras(doCargo, extras, form.acessoDetalhado)}
+                          aoMudar={(novo) => {
+                            // Qualquer mudança passa a gravar os extras no formato detalhado.
+                            const novosExtras = extrasAPartirDoEfetivo(doCargo, novo)
+                            set('paginasExtras', novosExtras.paginasExtras)
+                            set('permissoesExtras', novosExtras.permissoesExtras)
+                            set('acessoDetalhado', true)
+                          }}
+                          doCargo={doCargo}
                           desabilitado={bloqueado}
                         />
                       </div>

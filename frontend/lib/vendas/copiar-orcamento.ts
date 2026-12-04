@@ -28,6 +28,7 @@ const CAMPOS_DO_ORIGINAL = [
   'periodoEntrega',
   'copiadoDe',
   'motivoCancelamento',
+  'creditoUsado',
 ] as const
 
 export type ResumoOrcamentoOutroVendedor = {

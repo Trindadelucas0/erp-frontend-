@@ -271,6 +271,8 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
     descontoMaximo: !ehAdmin && typeof cargo?.descontoMaximo === 'number' ? (cargo.descontoMaximo as number) : null,
     paginasPermitidas: ehAdmin ? paginasPermitidas : paginasPermitidas.filter((p) => acesso.paginas.includes(p.chave)),
     permissoesEfetivas: ehAdmin ? [] : acesso.permissoes,
+    /** Detalhe por tela: itens bloqueados ("tela/item"). Ver lib/liberacoes. */
+    bloqueiosEfetivos: ehAdmin ? [] : acesso.bloqueios ?? [],
     empresas: colecao(banco, 'empresas')
       .filter((e) => e.active !== false && (ehAdmin || !empresaIds.length || empresaIds.includes(String(e.id))))
       .map((e) => ({ company: { id: e.id, name: e.name, cnpj: e.cnpj, active: e.active !== false } })),

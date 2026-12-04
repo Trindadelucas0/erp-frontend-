@@ -1,4 +1,5 @@
-export type TipoContaPagar = 'duplicata' | 'tributos'
+/** "credito": crédito do cliente (devolução de venda já paga), usado como pagamento nas próximas compras. */
+export type TipoContaPagar = 'duplicata' | 'tributos' | 'credito'
 export type TipoTributo = 'darf_simples' | 'darf_normal' | 'gps'
 export type PlanoFinanceiroOpcao = { id: string; nome: string; codigo?: string; descricao?: string }
 
@@ -178,6 +179,7 @@ export type FormContaPagar = {
 export const OPCOES_TIPO_CONTA: { value: TipoContaPagar; label: string }[] = [
   { value: 'duplicata', label: 'Duplicata' },
   { value: 'tributos', label: 'Tributos' },
+  { value: 'credito', label: 'Crédito do cliente' },
 ]
 
 export const OPCOES_TIPO_TRIBUTO: { value: TipoTributo; label: string }[] = [
@@ -210,7 +212,7 @@ export function formContaPagarVazio(): FormContaPagar {
 
 export function contaParaForm(conta: ContaPagarLista): FormContaPagar {
   return {
-    tipo: (conta.tipo === 'tributos' ? 'tributos' : 'duplicata') as TipoContaPagar,
+    tipo: (conta.tipo === 'tributos' || conta.tipo === 'credito' ? conta.tipo : 'duplicata') as TipoContaPagar,
     tipoTributo: (conta.tipoTributo as TipoTributo | null) ?? '',
     codigoReceita: conta.codigoReceita ?? '',
     numeroReferencia: conta.numeroReferencia ?? '',
@@ -232,6 +234,7 @@ export function rotuloOrigemContaPagar(origem: string): string {
   if (origem === 'nfe') return 'NFe'
   if (origem === 'cte') return 'CT-e'
   if (origem === 'manual') return 'Manual'
+  if (origem === 'devolucao_venda') return 'Devolução de venda'
   return origem
 }
 
@@ -245,6 +248,7 @@ export const OPCOES_ORIGEM_CONTA: { value: string; label: string }[] = [
 export function rotuloTipo(tipo: string): string {
   if (tipo === 'tributos') return 'Tributos'
   if (tipo === 'duplicata') return 'Duplicata'
+  if (tipo === 'credito') return 'Crédito do cliente'
   return tipo
 }
 

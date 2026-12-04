@@ -15,6 +15,7 @@ import {
   ROTULO_STATUS_DEVOLUCAO,
   montarDevolucao,
   rotuloCondicao,
+  saldoDosItens,
   statusDaDevolucao,
   validarQualidade,
   type ConferenciaItemDevolucao,
@@ -103,6 +104,60 @@ function aplicarEfeitos(banco: Banco, d: DevolucaoVenda, pedido: Registro, usuar
   const fin = lancarDevolucaoNoFinanceiro(banco, d, pedido)
   d.abatidoNoFinanceiro = fin.abatido
   d.reembolso = fin.reembolso ? { id: String(fin.reembolso.id), codigo: fin.reembolso.codigo, valor: fin.reembolso.valorTotal } : null
+}
+
+/**
+ * Parâmetros de vendas › "Devolver automaticamente e gerar crédito": devolve por inteiro o
+ * pedido "A retirar" que o cliente não retirou no prazo. A mercadoria não saiu, então não
+ * mexe no estoque físico (a reserva some com a devolução); a nota de entrada só sai se o
+ * pedido já tinha nota. O financeiro abate as parcelas em aberto e o que já foi pago vira
+ * crédito do cliente (conta a pagar do tipo crédito). Devolve o número da devolução, ou null.
+ */
+export function devolverPorPrazoDeRetirada(banco: Banco, pedido: Registro, hoje: string): string | null {
+  const devolucoes = colecao(banco, 'devolucoesVenda') as unknown as DevolucaoVenda[]
+  const doPedido = pedido as unknown as PedidoParaDevolucao
+  const saldos = saldoDosItens(doPedido, devolucoes)
+  const itens = doPedido.itens
+    .map((i) => ({ itemId: i.id, quantidade: saldos[i.id]?.saldo ?? 0 }))
+    .filter((i) => i.quantidade > 0)
+  if (!itens.length) return null
+  const calculo = montarDevolucao(doPedido, devolucoes, { itens, devolverFrete: true })
+  if (calculo.erros.length || !calculo.itens.length) return null
+  const sistema: Registro = { id: 'sistema', nome: 'Sistema (prazo de retirada)' }
+  const motivo = `Cliente não retirou a mercadoria até ${String(pedido.retirarAte).split('-').reverse().join('/')} (Parâmetros de vendas).`
+  const nova: DevolucaoVenda = {
+    id: novoId(),
+    numero: String(proximoNumero(banco, 'devolucoes', devolucoes as unknown as Registro[])),
+    data: hoje,
+    status: 'concluida',
+    pedidoId: String(pedido.id),
+    pedidoNumero: String(pedido.numero),
+    clienteId: (pedido.clienteId as string) ?? null,
+    clienteNome: String(pedido.clienteNome ?? ''),
+    itens: calculo.itens,
+    devolveuFrete: calculo.valorFrete > 0,
+    valorFrete: calculo.valorFrete,
+    totalItens: calculo.totalItens,
+    total: calculo.total,
+    motivo,
+    registradoPor: nomeDe(sistema),
+    conferencia: {},
+    log: [],
+    createdAt: agora(),
+  }
+  registrar(nova, sistema, 'solicitar', `Devolução automática: ${motivo}`)
+  devolucoes.push(nova)
+  if (pedido.notaFiscal) {
+    const nota = gerarNotaDeDevolucao(banco, nova, nomeDe(sistema))
+    if ('nota' in nota) nova.notaFiscal = { id: nota.nota.id, numero: nota.nota.numero }
+    else nova.avisoNota = nota.aviso
+  }
+  const fin = lancarDevolucaoNoFinanceiro(banco, nova, pedido)
+  nova.abatidoNoFinanceiro = fin.abatido
+  nova.reembolso = fin.reembolso ? { id: String(fin.reembolso.id), codigo: fin.reembolso.codigo, valor: fin.reembolso.valorTotal } : null
+  pedido.devolvidoPorPrazo = { em: agora(), devolucaoId: nova.id, devolucaoNumero: nova.numero, credito: nova.reembolso }
+  pedido.updatedAt = agora()
+  return nova.numero
 }
 
 function codigoEnderecoWms(banco: Banco, codigo: string | null): string | null {

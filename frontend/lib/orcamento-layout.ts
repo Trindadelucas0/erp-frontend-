@@ -152,6 +152,11 @@ export type OrcamentoLayout = {
   valorFrete: number
   outrasDespesas: number
   converterEmPedido: boolean
+  /**
+   * Crédito do cliente (devolução) que o vendedor marcou para abater neste orçamento.
+   * No recebimento entra como forma de pagamento "Crédito do cliente".
+   */
+  creditoUsado?: number
   /** Último cálculo de frete pela rota (veículo, distância, tempo e valor). */
   calculoFrete?: import('./frete').CalculoFreteSalvo | null
   pedidoVenda: { id: string; numero: string } | null

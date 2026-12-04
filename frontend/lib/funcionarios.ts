@@ -59,6 +59,8 @@ export type FormFuncionario = {
   acessoHabilitado: boolean
   paginasExtras: string[]
   permissoesExtras: string[]
+  /** Extras gravados pela tela de liberações detalhadas (lib/liberacoes). */
+  acessoDetalhado: boolean
   /** Já existe senha gravada (o hash nunca vem para a tela). */
   temSenha: boolean
   senhaNova: string
@@ -79,6 +81,7 @@ export const FORM_FUNCIONARIO_VAZIO: FormFuncionario = {
   acessoHabilitado: false,
   paginasExtras: [],
   permissoesExtras: [],
+  acessoDetalhado: false,
   temSenha: false,
   senhaNova: '',
 }
@@ -216,6 +219,7 @@ export function funcionarioParaForm(f: Partial<Funcionario>): FormFuncionario {
     acessoHabilitado: !!f.acesso?.habilitado,
     paginasExtras: [...(f.acesso?.paginasExtras ?? [])],
     permissoesExtras: [...(f.acesso?.permissoesExtras ?? [])],
+    acessoDetalhado: !!f.acesso?.detalhado,
     temSenha: !!f.acesso?.temSenha,
     senhaNova: '',
     cargoId: f.cargoId ?? '',
@@ -258,6 +262,7 @@ export function formParaCorpoFuncionario(
       habilitado: form.acessoHabilitado,
       paginasExtras: form.paginasExtras,
       permissoesExtras: form.permissoesExtras,
+      detalhado: form.acessoDetalhado,
     },
     // Só vai quando digitada; a API grava o hash e nunca devolve a senha.
     ...(form.senhaNova ? { senhaNova: form.senhaNova } : {}),

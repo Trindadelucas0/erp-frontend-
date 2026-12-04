@@ -5,10 +5,12 @@
  *  - Fechado a prazo → uma conta a receber por parcela (boleto: prazos em dias;
  *    sem prazos → vence hoje).
  *  - Devolução → abate das parcelas em aberto (da última para a primeira); o que
- *    sobrar (venda já paga) vira conta a pagar de reembolso ao cliente.
+ *    sobrar (venda já paga) vira conta a pagar do tipo "crédito" do cliente, que ele
+ *    usa nas próximas compras (lib/servidor/credito-cliente.ts).
  */
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { rotuloCartao, type ConfigCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
+import { clientePorDocumento, documentoDoPedido } from '@/lib/servidor/credito-cliente'
 
 const arred = (v: number) => Math.round(v * 100) / 100
 
@@ -29,12 +31,14 @@ function proximoCodigo(lista: Registro[], prefixo: string): string {
 }
 
 function pessoaDoCliente(banco: Banco, pedido: Registro) {
-  const c = colecao(banco, 'clientes').find((x) => x.id === pedido.clienteId)
+  // Pedido sem clienteId (cliente escolhido pelo CPF/CNPJ no orçamento): acha pelo documento.
+  const documento = documentoDoPedido(banco, pedido)
+  const c = colecao(banco, 'clientes').find((x) => x.id === pedido.clienteId) ?? clientePorDocumento(banco, documento)
   return {
-    id: (pedido.clienteId as string) ?? null,
+    id: (pedido.clienteId as string) ?? (c?.id as string) ?? null,
     nome: String(c?.nome ?? pedido.clienteNome ?? ''),
     nomeFantasia: (c?.nomeFantasia as string) ?? null,
-    documento: (c?.cnpj ?? c?.cpf ?? null) as string | null,
+    documento: ((c?.cnpj ?? c?.cpf ?? null) as string | null) ?? (documento || null),
   }
 }
 
@@ -337,10 +341,13 @@ export function lancarDevolucaoNoFinanceiro(
         vencimento: hojeLocal(),
         valor: restante,
         pago: false,
-        observacao: `Reembolso ao cliente da devolução nº ${devolucao.numero} (pedido nº ${pedido.numero}).`,
+        observacao: `Crédito do cliente pela devolução nº ${devolucao.numero} (pedido nº ${pedido.numero}). Pode ser usado como pagamento nos próximos orçamentos.`,
         origem: 'devolucao_venda',
         origemId: devolucao.id,
       }),
+      // Tipo "crédito": o cliente usa nas próximas compras; ao usar, é baixado daqui.
+      tipo: 'credito',
+      creditoCliente: true,
       numeroNota: null,
       valorImpostoRetido: 0,
       tipoTributo: null,

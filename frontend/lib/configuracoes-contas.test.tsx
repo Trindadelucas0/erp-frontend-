@@ -14,6 +14,7 @@ const estado = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: estado.replace }),
   useSearchParams: () => estado.params,
+  usePathname: () => '/configuracoes',
 }))
 vi.mock('@/components/compartilhado/sessao-do-usuario', () => ({
   useSessaoDoUsuario: () => ({ perfil: estado.perfil, carregando: false, estaAutenticado: true }),

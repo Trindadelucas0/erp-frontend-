@@ -75,6 +75,7 @@ export type OrcamentoApi = {
   valorFrete: number
   outrasDespesas: number
   converterEmPedido: boolean
+  creditoUsado?: number
   calculoFrete?: CalculoFreteSalvo | null
   endereco: EnderecoOrcamento
   complementares: string
@@ -196,6 +197,7 @@ export function montarCorpoOrcamento(
     valorFrete: semFrete ? 0 : orcamento.valorFrete,
     outrasDespesas: orcamento.outrasDespesas,
     converterEmPedido: orcamento.converterEmPedido,
+    creditoUsado: Math.max(0, Number(orcamento.creditoUsado) || 0),
     calculoFrete: semFrete ? null : orcamento.calculoFrete ?? null,
     endereco: enderecoGravar,
     complementares,
@@ -258,6 +260,7 @@ export function deOrcamentoApi(api: OrcamentoApi): {
       valorFrete: api.valorFrete,
       outrasDespesas: api.outrasDespesas,
       converterEmPedido: api.converterEmPedido,
+      creditoUsado: Number(api.creditoUsado) || 0,
       calculoFrete: api.calculoFrete ?? null,
       pedidoVenda: api.pedidoVenda ?? null,
       historico: api.historico ?? [],

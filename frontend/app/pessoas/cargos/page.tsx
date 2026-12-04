@@ -22,6 +22,7 @@ import type { Funcionario } from '@/lib/funcionarios'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
+import { normalizarBloqueios } from '@/lib/liberacoes'
 import { Abas } from '@/components/ui/abas'
 import { lerLimiteDesconto, textoDoLimite } from '@/lib/descontos'
 import { FUNCOES_LOGISTICA } from '@/lib/logistica'
@@ -35,7 +36,8 @@ function resumoAcesso(a: AcessoCargo | undefined): string {
   if (!a) return 'Sem acesso'
   if (a.administrador) return 'Administrador (tudo)'
   if (!a.paginas.length && !a.permissoes.length) return 'Sem acesso'
-  return `${a.paginas.length} tela(s) · ${a.permissoes.length} permissão(ões)`
+  const restricoes = normalizarBloqueios({ paginas: a.paginas, permissoes: a.permissoes, bloqueios: a.bloqueios ?? [] }).length
+  return `${a.paginas.length} tela(s)${restricoes ? ` · ${restricoes} restrição(ões)` : ''}`
 }
 
 function novaMetrica(fonte: FonteMetrica = 'manual'): MetricaCargo {
@@ -110,7 +112,11 @@ function ConteudoCargos() {
     setSalvando(true)
     setErroSalvar('')
     try {
-      const corpo = { ...form, nome: form.nome.trim(), descontoMaximo: form.acesso.administrador ? null : limite.valor }
+      const acesso = {
+        ...form.acesso,
+        bloqueios: normalizarBloqueios({ paginas: form.acesso.paginas, permissoes: form.acesso.permissoes, bloqueios: form.acesso.bloqueios ?? [] }),
+      }
+      const corpo = { ...form, acesso, nome: form.nome.trim(), descontoMaximo: form.acesso.administrador ? null : limite.valor }
       if (idEdicao) await clienteHttp.put(`/cargos/${idEdicao}`, corpo)
       else await clienteHttp.post('/cargos', corpo)
       setModalAberto(false)
@@ -254,10 +260,8 @@ function ConteudoCargos() {
               ) : (
                 <SeletorAcessos
                   nome="cargo"
-                  paginas={form.acesso.paginas}
-                  permissoes={form.acesso.permissoes}
-                  aoMudarPaginas={(paginas) => setForm((f) => ({ ...f, acesso: { ...f.acesso, paginas } }))}
-                  aoMudarPermissoes={(permissoes) => setForm((f) => ({ ...f, acesso: { ...f.acesso, permissoes } }))}
+                  acesso={{ paginas: form.acesso.paginas, permissoes: form.acesso.permissoes, bloqueios: form.acesso.bloqueios ?? [] }}
+                  aoMudar={(novo) => setForm((f) => ({ ...f, acesso: { ...f.acesso, ...novo } }))}
                 />
               )}
             </div>

@@ -18,7 +18,7 @@ import {
   tituloComAtalho,
   useTeclaDaAcao,
 } from '@/components/compartilhado/provedor-de-atalhos'
-import { usePermissao } from '@/hooks/use-permissao'
+import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { useValidacaoDeAbas, type ConfigDeAba } from '@/hooks/use-validacao-de-abas'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -323,6 +323,12 @@ function ConteudoDaPagina() {
   const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
   const podeCriar = usePermissao('produtos:create')
   const podeEditar = usePermissao('produtos:edit')
+  // Detalhe por tela (cargo): blocos de campos que a pessoa pode alterar.
+  const podeCampoPrecoVenda = useLiberacao('produtos', 'campo:preco-venda')
+  const podeCampoPrecoCusto = useLiberacao('produtos', 'campo:preco-custo')
+  const podeCampoReposicao = useLiberacao('produtos', 'campo:reposicao')
+  const podeCampoLogistica = useLiberacao('produtos', 'campo:logistica')
+  const podeCampoFiscal = useLiberacao('produtos', 'campo:fiscal')
   const podeDesativar = usePermissao('produtos:delete')
 
   const [lista, setLista] = useState<
@@ -1568,7 +1574,12 @@ function ConteudoDaPagina() {
           )}
 
           {abaAtiva === 'logistica' && (
-            <div className="space-y-4">
+            <fieldset disabled={!podeCampoLogistica} className="m-0 min-w-0 space-y-4 border-0 p-0">
+              {!podeCampoLogistica && (
+                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                  Seu acesso não permite alterar a aba Logística. Os valores aparecem só para consulta.
+                </p>
+              )}
               <div className="space-y-1">
                 <label htmlFor="produto-permitir-estoque-negativo" className="flex items-center gap-2 text-sm font-medium">
                   <Checkbox
@@ -1719,7 +1730,7 @@ function ConteudoDaPagina() {
                 mensagemNesteProduto={mensagemEnderecosProduto}
                 aoSalvarNesteProduto={aoSalvarEnderecosNesteProduto}
               />
-            </div>
+            </fieldset>
           )}
 
           {abaAtiva === 'compras' && (
@@ -1741,8 +1752,8 @@ function ConteudoDaPagina() {
                       precoCusto: e.target.value.replace(/[^\d,.]/g, ''),
                     }))
                   }
-                  disabled={camposDesabilitados}
-                  placeholder="Opcional. Sugere preço no pedido de compra"
+                  disabled={camposDesabilitados || !podeCampoPrecoCusto}
+                  placeholder={podeCampoPrecoCusto ? 'Opcional. Sugere preço no pedido de compra' : 'Seu acesso não permite alterar'}
                   inputMode="decimal"
                 />
                 <InputPadrao
@@ -1754,13 +1765,13 @@ function ConteudoDaPagina() {
                       precoVenda: e.target.value.replace(/[^\d,.]/g, ''),
                     }))
                   }
-                  disabled={camposDesabilitados}
-                  placeholder="Opcional. Gravado pela Precificação"
+                  disabled={camposDesabilitados || !podeCampoPrecoVenda}
+                  placeholder={podeCampoPrecoVenda ? 'Opcional. Gravado pela Precificação' : 'Seu acesso não permite alterar'}
                   inputMode="decimal"
                 />
               </div>
-              <fieldset className="space-y-2 rounded-lg border border-border p-4">
-                <legend className="px-1 text-sm font-medium">Reposição (usado na Sugestão de compras)</legend>
+              <fieldset disabled={!podeCampoReposicao} className="space-y-2 rounded-lg border border-border p-4">
+                <legend className="px-1 text-sm font-medium">Reposição (usado na Sugestão de compras){!podeCampoReposicao ? ' — seu acesso não permite alterar' : ''}</legend>
                 <div className="grid gap-4 sm:grid-cols-3">
                   <InputPadrao
                     rotulo="Estoque mínimo"
@@ -1841,6 +1852,12 @@ function ConteudoDaPagina() {
           )}
 
           {abaAtiva === 'fiscal' && (
+            <fieldset disabled={!podeCampoFiscal} className="m-0 min-w-0 space-y-4 border-0 p-0">
+              {!podeCampoFiscal && (
+                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                  Seu acesso não permite alterar a aba Fiscal. Os valores aparecem só para consulta.
+                </p>
+              )}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label htmlFor="produto-ncm" className="text-sm font-medium">
@@ -1886,6 +1903,7 @@ function ConteudoDaPagina() {
                 disabled={camposDesabilitados}
               />
             </div>
+            </fieldset>
           )}
           </fieldset>
         </form>

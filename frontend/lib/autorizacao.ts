@@ -10,7 +10,15 @@
  *    do Administrador — evita que alguém aumente o próprio acesso.
  */
 
-export type PerfilAutorizacao = { ehAdmin: boolean; paginas: string[]; permissoes: string[] }
+import { chaveLiberacao, rotuloLiberacao, telaDoCatalogo, type TelaCatalogo } from '@/lib/liberacoes'
+
+export type PerfilAutorizacao = {
+  ehAdmin: boolean
+  paginas: string[]
+  permissoes: string[]
+  /** Detalhe por tela: itens bloqueados ("tela/item"). Ver lib/liberacoes. */
+  bloqueios?: string[]
+}
 
 type RegraRecurso = {
   /** Módulo de permissão para gravar (ex.: "clientes" → clientes:create/edit/delete). */
@@ -104,7 +112,8 @@ const LIVRES = new Set(['auth', 'pendencias', 'paginas', 'frete', 'ia', 'users',
 
 function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   const acao = segmentos[2] ?? (segmentos[1] && !/^[0-9a-f-]{8,}$|^[a-z]+-\d+$/i.test(segmentos[1]) ? segmentos[1] : '')
-  if (acao === 'aprovacao' || acao === 'aprovar') return 'approve'
+  // Liberar a retirada vencida é decisão de supervisor (mesma permissão de aprovar).
+  if (acao === 'aprovacao' || acao === 'aprovar' || acao === 'liberar-retirada') return 'approve'
   if (metodo === 'DELETE') return 'delete'
   if (metodo === 'POST' && !segmentos[1]) return 'create'
   if (segmentos[0] === 'orcamentos' && (acao === 'finalizar' || acao === 'copiar')) return 'create'
@@ -133,6 +142,12 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   }
   // Consulta de pessoa por CPF/CNPJ (cadastro compartilhado) é leitura de apoio.
   if (segmentos[1] === 'por-documento' && metodo === 'GET') return ''
+  const bloqueios = perfil.bloqueios ?? []
+  // Ação especial bloqueada no detalhe da tela (fechar pedido, dar baixa, cancelar nota…).
+  const detalheBloqueado = metodo === 'GET' ? '' : detalheDaRota(metodo, segmentos)
+  if (detalheBloqueado && bloqueios.includes(detalheBloqueado)) {
+    return `Seu acesso não permite esta ação (${rotuloLiberacao(detalheBloqueado)}).`
+  }
   // Gerar o link do orçamento para o cliente não altera o orçamento: vale como leitura.
   if (recurso === 'orcamentos' && segmentos[2] === 'link-cliente' && metodo === 'POST') {
     return autorizarRota(perfil, 'GET', segmentos)
@@ -167,10 +182,71 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   }
 
   if (regra.modulo) {
-    const chave = `${regra.modulo}:${acaoDoMetodo(metodo, segmentos)}`
-    return perfil.permissoes.includes(chave) ? '' : `Sem permissão para esta ação (${chave}).`
+    const acao = acaoDoMetodo(metodo, segmentos)
+    const chave = `${regra.modulo}:${acao}`
+    if (!perfil.permissoes.includes(chave)) return `Sem permissão para esta ação (${chave}).`
+    // A permissão é do módulo; o detalhe por tela pode ter tirado esta ação desta tela.
+    const telas = (TELAS_DO_RECURSO[recurso] ?? [])
+      .filter((t) => perfil.paginas.includes(t))
+      .map((t) => telaDoCatalogo(t))
+      .filter((t): t is TelaCatalogo => !!t && (t.acoes as readonly string[]).includes(acao))
+    if (telas.length && telas.every((t) => bloqueios.includes(chaveLiberacao(t.chave, acao)))) {
+      return `Seu acesso não permite esta ação (${rotuloLiberacao(chaveLiberacao(telas[0].chave, acao))}).`
+    }
+    return ''
   }
-  if (regra.telasGravar && !temTela(perfil, regra.telasGravar)) return 'Você não tem acesso a esta tela.'
+  if (regra.telasGravar) {
+    const abertas = regra.telasGravar.filter((t) => perfil.paginas.includes(t))
+    if (!abertas.length) return 'Você não tem acesso a esta tela.'
+    // Telas sem módulo: "Alterar" desligado em todas as telas que dariam a gravação = só consulta.
+    const soConsulta = abertas.every((t) => {
+      const tela = telaDoCatalogo(t)
+      return !!tela && tela.acoes.includes('edit') && bloqueios.includes(chaveLiberacao(t, 'edit'))
+    })
+    if (soConsulta) return `Seu acesso a esta tela é só para consulta (${rotuloLiberacao(chaveLiberacao(abertas[0], 'edit'))}).`
+  }
+  return ''
+}
+
+/** Tela(s) onde cada recurso com módulo é gravado (para o detalhe por tela). */
+const TELAS_DO_RECURSO: Record<string, string[]> = {
+  companies: ['cadastros'],
+  clientes: ['clientes', 'clientes-aprovacao'],
+  fornecedores: ['fornecedores'],
+  transportadoras: ['transportadoras'],
+  produtos: ['produtos'],
+  funcionarios: ['funcionarios'],
+  orcamentos: ['orcamentos'],
+  'pedidos-venda': ['pedidos-venda'],
+  'devolucoes-venda': ['devolucoes-venda'],
+  'pedidos-compra': ['pedidos-compra'],
+  estoque: ['estoque'],
+  'enderecos-wms': ['enderecos-wms'],
+  'estrutura-wms': ['enderecos-wms'],
+  contas: ['contas'],
+  'contas-a-pagar': ['contas-a-pagar'],
+  'contas-a-receber': ['contas-a-receber'],
+  configuracoes: ['configuracoes'],
+  'condicoes-pagamento': ['configuracoes'],
+  'focus-nfe': ['configuracoes'],
+  ncms: ['configuracoes'],
+  'tipos-veiculo': ['configuracoes'],
+  'configuracoes-compras': ['configuracoes'],
+}
+
+/** Chave da liberação ("tela/item") que cobre uma ação especial, ou ''. */
+export function detalheDaRota(metodo: string, segmentos: string[]): string {
+  const [recurso, id, acao, extra] = segmentos
+  if (metodo !== 'POST') return ''
+  if (recurso === 'orcamentos' && id && acao === 'finalizar') return 'orcamentos/finalizar'
+  if (recurso === 'orcamentos' && id && acao === 'reabrir') return 'orcamentos/reabrir'
+  if (recurso === 'orcamentos' && id && acao === 'link-cliente') return 'orcamentos/enviar'
+  if (recurso === 'pedidos-venda' && id && acao === 'saida-estoque') return 'pedidos-venda/saida-estoque'
+  if (recurso === 'notas-fiscais' && id && acao === 'cancelar') return 'emissao-nf/cancelar'
+  if (recurso === 'sugestao-compras' && id === 'pedido') return 'sugestao-compras/gerar-pedido'
+  if ((recurso === 'contas-a-pagar' || recurso === 'contas-a-receber') && id === 'baixas') {
+    return `${recurso}/${extra === 'cancelar' ? 'estornar' : 'baixar'}`
+  }
   return ''
 }
 
@@ -202,8 +278,8 @@ export function exigeConfirmacaoSenha(metodo: string, segmentos: string[]): stri
 
 // ─── Escalada de acesso ──────────────────────────────────────────────────────
 
-type AcessoPessoaComparavel = { habilitado?: boolean; paginasExtras?: string[]; permissoesExtras?: string[] } | null | undefined
-type AcessoCargoComparavel = { administrador?: boolean; paginas?: string[]; permissoes?: string[] } | null | undefined
+type AcessoPessoaComparavel = { habilitado?: boolean; paginasExtras?: string[]; permissoesExtras?: string[]; detalhado?: boolean } | null | undefined
+type AcessoCargoComparavel = { administrador?: boolean; paginas?: string[]; permissoes?: string[]; bloqueios?: string[] } | null | undefined
 
 const mesmaLista = (a: string[] = [], b: string[] = []) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|')
 
@@ -224,6 +300,9 @@ export function alteraAcesso(
     if ('cargoId' in corpo && (corpo.cargoId ?? null) !== (existente.cargoId ?? null)) return true
     if (novo) {
       if (!!novo.habilitado !== !!atual?.habilitado) return true
+      // Sem "detalhado", as telas extras voltam a valer inteiras: é aumento de acesso.
+      // (Sem o campo no corpo conta como desligado: o acesso é gravado inteiro.)
+      if (!!novo.detalhado !== !!atual?.detalhado) return true
       if (!mesmaLista(novo.paginasExtras, atual?.paginasExtras)) return true
       if (!mesmaLista(novo.permissoesExtras, atual?.permissoesExtras)) return true
     }
@@ -242,7 +321,9 @@ export function alteraAcesso(
     return (
       !!novo.administrador !== !!atual?.administrador ||
       !mesmaLista(novo.paginas, atual?.paginas) ||
-      !mesmaLista(novo.permissoes, atual?.permissoes)
+      !mesmaLista(novo.permissoes, atual?.permissoes) ||
+      // Tirar um bloqueio também é aumentar acesso (corpo sem a lista = nenhum bloqueio).
+      !mesmaLista(novo.bloqueios, atual?.bloqueios)
     )
   }
   return false

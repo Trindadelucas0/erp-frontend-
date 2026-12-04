@@ -35,6 +35,8 @@ import {
   erroClienteSemCadastro,
   exigeAgendamento,
   normalizarParametrosVendas,
+  prazoRetirada,
+  retiradaVencida,
   validarParametrosVendas,
 } from '@/lib/entrega-agendada'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
@@ -49,6 +51,12 @@ import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fisc
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
 import { ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import {
+  FORMA_CREDITO_CLIENTE,
+  clientePorDocumento,
+  documentoDoOrcamento,
+  saldoDeCredito,
+} from '@/lib/servidor/credito-cliente'
 import {
   cartaoDoRecebimento,
   conferirPartes,
@@ -88,7 +96,8 @@ import {
 import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha } from '@/lib/autorizacao'
 import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/servidor/confirmacao-senha'
 import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
-import { ErroDevolucao, tratarDevolucoes } from '@/lib/servidor/devolucoes'
+import { ErroDevolucao, devolverPorPrazoDeRetirada, tratarDevolucoes } from '@/lib/servidor/devolucoes'
+import { CAMPOS_POR_RECURSO, preservarCamposBloqueados } from '@/lib/liberacoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
@@ -408,8 +417,10 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     id: novoId(),
     numero: String(proximoNumero(banco, 'pedidosVenda', pedidos)),
     data: hojeIso(),
-    clienteId: orcamento.clienteId ?? null,
+    clienteId: orcamento.clienteId ?? clientePorDocumento(banco, documentoDoOrcamento(orcamento))?.id ?? null,
     clienteNome: orcamento.clienteNome,
+    // CPF/CNPJ (só dígitos): liga o pedido ao crédito do cliente e à devolução.
+    clienteDocumento: documentoDoOrcamento(orcamento) || null,
     orcamentoId: orcamento.id,
     orcamentoNumero: orcamento.numero,
     vendedorId: orcamento.vendedorId || orcamento.criadoPor || null,
@@ -430,6 +441,8 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     // Entrega agendada (só no tipo "Entregar"): data e período (manhã/tarde).
     dataEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.dataEntrega ?? null : null,
     periodoEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.periodoEntrega ?? null : null,
+    // "A retirar": até quando o cliente pode retirar (dias de Parâmetros de vendas, no dia da venda).
+    retirarAte: prazoRetirada(orcamento.prazoEntrega, hojeIso(), normalizarParametrosVendas(banco.parametrosVendas).diasRetirada),
     endereco: orcamento.endereco ?? null,
     calculoFrete: orcamento.calculoFrete ?? null,
     valorFrete: Number(orcamento.valorFrete) || 0,
@@ -537,6 +550,19 @@ function calcularPendencias(banco: Banco) {
       href: '/clientes/aprovacao',
     })
   }
+  // Com "Bloquear entrega e informar supervisor", o pedido vencido fica aqui até ser liberado.
+  // (Com "Devolver e gerar crédito" ele já foi devolvido antes de chegar aqui.)
+  for (const pedido of pedidosComRetiradaVencida(banco)) {
+    const ate = String(pedido.retirarAte).split('-').reverse().join('/')
+    itens.push({
+      id: `retirada-${pedido.id}`,
+      tipo: 'retirada_vencida',
+      urgencia: 'vencido',
+      titulo: `Pedido nº ${pedido.numero ?? ''} · ${String(pedido.clienteNome ?? '').trim() || 'Cliente'}`,
+      descricao: `Cliente não retirou a mercadoria até ${ate}. Entrega bloqueada: supervisor precisa liberar no pedido.`,
+      href: `/pedidos-venda/${pedido.id}`,
+    })
+  }
   const ordem = { vencido: 0, hoje: 1, semana: 2, fila: 3 }
   return itens.sort((a, b) => ordem[a.urgencia] - ordem[b.urgencia])
 }
@@ -595,6 +621,46 @@ function cpfDeFuncionarioDuplicado(banco: Banco, cpf: unknown, ignorarId?: strin
   return Boolean(
     doc && colecao(banco, 'funcionarios').some((f) => f.id !== ignorarId && documentoDoRegistro(f) === doc)
   )
+}
+
+// ─── Prazo de retirada (pedido "A retirar") ──────────────────────────────────
+
+const RECURSOS_QUE_DEVOLVEM_POR_PRAZO = new Set([
+  'pedidos-venda',
+  'pendencias',
+  'logistica',
+  'receber-pagamento',
+  'devolucoes-venda',
+  'contas-a-pagar',
+  'contas-a-receber',
+  'orcamentos',
+  'credito-cliente',
+])
+
+/** Pedidos "A retirar" vencidos ainda na loja (não saíram, não devolvidos, não liberados). */
+function pedidosComRetiradaVencida(banco: Banco): Registro[] {
+  const hoje = hojeIso()
+  return colecao(banco, 'pedidosVenda').filter((p) => retiradaVencida(p, hoje))
+}
+
+/** Com a ação "Devolver automaticamente e gerar crédito", devolve os vencidos (grava só se houver). */
+async function devolverRetiradasVencidas() {
+  const banco = await lerBanco()
+  if (normalizarParametrosVendas(banco.parametrosVendas).acaoRetiradaVencida !== 'devolver_credito') return
+  if (!pedidosComRetiradaVencida(banco).length) return
+  await alterarBanco((b) => {
+    if (normalizarParametrosVendas(b.parametrosVendas).acaoRetiradaVencida !== 'devolver_credito') return
+    for (const pedido of pedidosComRetiradaVencida(b)) devolverPorPrazoDeRetirada(b, pedido, hojeIso())
+  })
+}
+
+/** Saída/retirada bloqueada pelo prazo vencido (texto), ou ''. */
+function bloqueioDeRetirada(banco: Banco, pedido: Registro): string {
+  if (!retiradaVencida(pedido, hojeIso())) return ''
+  const ate = String(pedido.retirarAte).split('-').reverse().join('/')
+  return normalizarParametrosVendas(banco.parametrosVendas).acaoRetiradaVencida === 'devolver_credito'
+    ? `O prazo de retirada do pedido nº ${pedido.numero} venceu em ${ate}: o pedido será devolvido e o valor vira crédito do cliente.`
+    : `O prazo de retirada do pedido nº ${pedido.numero} venceu em ${ate}. A mercadoria está bloqueada: um supervisor precisa liberar no pedido (botão “Liberar retirada”).`
 }
 
 // ─── Rotas especiais ─────────────────────────────────────────────────────────
@@ -900,20 +966,34 @@ async function rotaEspecial(
     }
   }
 
+  // Crédito do cliente (contas a pagar do tipo crédito): o orçamento mostra o botão "Usar crédito".
+  if (caminho === 'credito-cliente' && metodo === 'GET') {
+    const documento = String(params.get('documento') ?? '').replace(/\D/g, '')
+    return json({ documento, saldo: saldoDeCredito(await lerBanco(), documento) })
+  }
+
   // Configurações › Vendas › Parâmetros de vendas (um único registro). Ler: qualquer pessoa logada
   // (o orçamento usa o limite de dias da entrega); gravar: Configurações: editar.
   if (caminho === 'configuracoes/parametros-vendas') {
+    // A validade do orçamento fica gravada em parametrizacaoCustos (é de lá que o orçamento lê).
+    const parametrosDoBanco = (banco: Banco) =>
+      normalizarParametrosVendas({
+        ...(banco.parametrosVendas as Record<string, unknown> | undefined),
+        validadeOrcamentoDias: normalizarParametrizacao(banco.parametrizacaoCustos).validadeOrcamentoDias,
+      })
     if (metodo === 'GET') {
-      return json({ parametros: normalizarParametrosVendas((await lerBanco()).parametrosVendas) })
+      return json({ parametros: parametrosDoBanco(await lerBanco()) })
     }
     if (metodo === 'PUT' || metodo === 'PATCH') {
-      const salvo = normalizarParametrosVendas((await lerBanco()).parametrosVendas)
+      const salvo = parametrosDoBanco(await lerBanco())
       const proposta = { ...salvo, ...corpo }
       const problema = validarParametrosVendas(proposta)
       if (problema) return erro(problema, 400)
       const novo = normalizarParametrosVendas(proposta)
       await alterarBanco((banco) => {
-        banco.parametrosVendas = novo
+        const { validadeOrcamentoDias, ...doBancoVendas } = novo
+        banco.parametrosVendas = doBancoVendas
+        banco.parametrizacaoCustos = { ...normalizarParametrizacao(banco.parametrizacaoCustos), validadeOrcamentoDias }
       })
       return json({ parametros: novo, ok: true })
     }
@@ -925,8 +1005,10 @@ async function rotaEspecial(
       return json({ parametrizacao: normalizarParametrizacao((await lerBanco()).parametrizacaoCustos) })
     }
     if (metodo === 'PUT' || metodo === 'PATCH') {
-      const salvo = metodo === 'PATCH' ? normalizarParametrizacao((await lerBanco()).parametrizacaoCustos) : {}
-      const nova = normalizarParametrizacao({ ...salvo, ...corpo })
+      const atual = normalizarParametrizacao((await lerBanco()).parametrizacaoCustos)
+      const salvo = metodo === 'PATCH' ? atual : {}
+      // A validade do orçamento se altera em Parâmetros de vendas; aqui ela é mantida.
+      const nova = normalizarParametrizacao({ ...salvo, ...corpo, validadeOrcamentoDias: atual.validadeOrcamentoDias })
       const erros = validarParametrizacao(nova)
       if (Object.keys(erros).length) return json({ mensagem: Object.values(erros)[0], erros }, 400)
       await alterarBanco((banco) => {
@@ -1033,6 +1115,9 @@ async function rotaEspecial(
             outrasDespesas: Number(o.outrasDespesas) || 0,
             jaRecebido: o.status !== 'em_aberto' && !pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o),
             totaisPagamento: totaisDoPagamento(o),
+            // Crédito do cliente (devoluções) que pode entrar como forma de pagamento.
+            creditoDisponivel: saldoDeCredito(banco, documentoDoOrcamento(o)),
+            creditoUsado: Number(o.creditoUsado) || 0,
           },
         })
       }
@@ -1043,7 +1128,8 @@ async function rotaEspecial(
           // Pagamento dividido (2 a 3 formas): cada parte é conferida em conferirPartes, sobre o
           // total geral do orçamento (sem o acréscimo de parcelas do crédito).
           const corpoPartes = Array.isArray(corpo.pagamentos) ? (corpo.pagamentos as Record<string, unknown>[]) : []
-          const dividido = corpoPartes.length > 1
+          // Crédito do cliente sempre vai pelas partes (pode cobrir o total sozinho).
+          const dividido = corpoPartes.length > 1 || corpoPartes.some((p) => p.forma === FORMA_CREDITO_CLIENTE)
           const forma = dividido ? 'dividido' : String(corpoPartes[0]?.forma ?? corpo.formaPagamento ?? o.condicaoPagamento ?? '')
           // Condição cadastrada: só as formas aceitas e, no crédito, até o máximo de parcelas.
           const formasAceitas = Array.isArray(o.formasPagamento) ? (o.formasPagamento as string[]) : []
@@ -1077,6 +1163,7 @@ async function rotaEspecial(
               parcelasMaximas: parcelasMax,
               usuarioId: String(usuario.id),
               hoje: hojeLocalFinanceiro(),
+              documentoCliente: documentoDoOrcamento(o),
             })
             if ('erro' in conferido) return { erro: conferido.erro, status: 409 }
             partesConferidas = conferido.partes
@@ -1230,6 +1317,11 @@ async function rotaEspecial(
         return { erro: `O pedido nº ${pedido.numero} ainda não foi pago no caixa.`, status: 409 }
       }
       if (etapaDoPedido(pedido) === 'cancelado') return { erro: `O pedido nº ${pedido.numero} está cancelado.`, status: 409 }
+      if (pedido.devolvidoPorPrazo) {
+        return { erro: `O pedido nº ${pedido.numero} foi devolvido porque o prazo de retirada venceu.`, status: 409 }
+      }
+      const bloqueio = bloqueioDeRetirada(banco, pedido)
+      if (bloqueio) return { erro: bloqueio, status: 409 }
       const pendente = separacaoPendente(banco, pedido)
       if (pendente) return { erro: pendente, status: 409 }
       const faltas = faltaDeEstoque(banco, itensQueSaem(banco, pedido))
@@ -1248,6 +1340,24 @@ async function rotaEspecial(
       if (pedido.notaFiscal) return { pedido: limpar(pedido), nota: null, avisoNota: null }
       const r = gerarNotaDoPedido(banco, pedido, String(usuario.nome ?? ''))
       return { pedido: limpar(pedido), nota: 'nota' in r ? r.nota : null, avisoNota: 'nota' in r ? null : r.aviso }
+    })
+    if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
+    return json(resultado)
+  }
+
+  // Supervisor libera a retirada de um pedido "A retirar" com o prazo vencido (permissão vendas:approve).
+  if (segmentos[0] === 'pedidos-venda' && segmentos.length === 3 && segmentos[2] === 'liberar-retirada' && metodo === 'POST') {
+    const resultado = await alterarBanco((banco) => {
+      const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === segmentos[1])
+      if (!pedido) return { erro: 'Pedido de venda não encontrado.', status: 404 }
+      if (pedido.devolvidoPorPrazo) {
+        return { erro: `O pedido nº ${pedido.numero} já foi devolvido porque o prazo de retirada venceu.`, status: 409 }
+      }
+      if (!retiradaVencida(pedido, hojeIso())) {
+        return { erro: `O pedido nº ${pedido.numero} não está com a retirada vencida e bloqueada.`, status: 409 }
+      }
+      pedido.retiradaLiberada = { em: new Date().toISOString(), por: String(usuario.nome ?? '') }
+      return { pedido: limpar(pedido) }
     })
     if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
     return json(resultado)
@@ -1584,11 +1694,24 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
       ehAdmin: perfil.ehAdmin,
       paginas: perfil.paginasPermitidas.map((p) => p.chave),
       permissoes: perfil.permissoesEfetivas,
+      bloqueios: perfil.bloqueiosEfetivos,
     },
     req.method,
     segmentos
   )
   if (recusa) return erro(recusa, 403)
+  // Campos que a pessoa não pode alterar (detalhe por tela): fica o valor já gravado.
+  if (
+    !perfil.ehAdmin &&
+    perfil.bloqueiosEfetivos.length &&
+    ['POST', 'PUT', 'PATCH'].includes(req.method) &&
+    segmentos.length <= 2 &&
+    CAMPOS_POR_RECURSO[segmentos[0]]
+  ) {
+    const colecaoDoRecurso = RECURSOS[segmentos[0]]?.colecao
+    const gravado = segmentos[1] && colecaoDoRecurso ? colecao(banco, colecaoDoRecurso).find((r) => r.id === segmentos[1]) : undefined
+    if (req.method === 'POST' || gravado) preservarCamposBloqueados(segmentos[0], corpo, gravado, perfil.bloqueiosEfetivos)
+  }
   if (!perfil.ehAdmin && req.method !== 'GET') {
     const recurso = segmentos[0]
     const existente =
@@ -1637,6 +1760,10 @@ async function rotear(
   corpo: Record<string, unknown>,
   usuario: Registro
 ): Promise<NextResponse> {
+  // "Devolver automaticamente e gerar crédito": ao abrir telas de venda, caixa, logística,
+  // financeiro e pendências, devolve os pedidos "A retirar" com o prazo vencido.
+  if (RECURSOS_QUE_DEVOLVEM_POR_PRAZO.has(segmentos[0])) await devolverRetiradasVencidas()
+
   if (segmentos[0] === 'estrutura-wms' || segmentos[0] === 'enderecos-wms') {
     try {
       const resposta = await tratarWms(req.method, segmentos, req.nextUrl.searchParams, corpo)

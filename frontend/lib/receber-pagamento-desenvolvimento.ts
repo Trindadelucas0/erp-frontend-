@@ -21,12 +21,17 @@ export const FORMAS_TOTEM_UI = FORMAS_PAGAMENTO_UI.filter((f) => f.valor !== 'di
 
 export type FormaPagamentoUi = (typeof FORMAS_PAGAMENTO_UI)[number]['valor']
 
+/** Crédito do cliente (devolução): só como parte do pagamento, no caixa. */
+export const FORMA_CREDITO_CLIENTE = 'credito_cliente'
+export const ROTULO_CREDITO_CLIENTE = 'Crédito do cliente'
+export type FormaParteUi = FormaPagamentoUi | typeof FORMA_CREDITO_CLIENTE
+
 export function rotuloFormaPagamento(forma: string | null | undefined) {
   if (!forma) return '—'
   // Pagamento dividido: "dinheiro+cartao_credito" → "Dinheiro + Cartão de crédito".
   return forma
     .split('+')
-    .map((f) => FORMAS_PAGAMENTO_UI.find((item) => item.valor === f)?.rotulo ?? f)
+    .map((f) => (f === FORMA_CREDITO_CLIENTE ? ROTULO_CREDITO_CLIENTE : FORMAS_PAGAMENTO_UI.find((item) => item.valor === f)?.rotulo ?? f))
     .join(' + ')
 }
 

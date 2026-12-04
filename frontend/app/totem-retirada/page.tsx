@@ -14,7 +14,7 @@ import { clienteHttp } from '@/services/api'
 import { ROTULO_ETAPA, type EtapaLogistica } from '@/lib/logistica'
 import { cn } from '@/lib/utils'
 
-type PedidoTotem = { id: string; numero: string; cliente: string; quantidadeItens: number; etapa: EtapaLogistica; podeRetirar: boolean }
+type PedidoTotem = { id: string; numero: string; cliente: string; quantidadeItens: number; etapa: EtapaLogistica; podeRetirar: boolean; aviso?: string }
 
 const TECLAS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Apagar', '0', 'Limpar']
 
@@ -140,8 +140,12 @@ function Conteudo() {
                   Retirar este pedido
                 </Button>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  {p.etapa === 'aguardando_pagamento' ? 'Pague no caixa antes de retirar.' : 'Já está sendo preparado. Aguarde no balcão.'}
+                <p className={p.aviso ? 'text-base font-medium text-destructive' : 'text-sm text-muted-foreground'}>
+                  {p.aviso
+                    ? p.aviso
+                    : p.etapa === 'aguardando_pagamento'
+                      ? 'Pague no caixa antes de retirar.'
+                      : 'Já está sendo preparado. Aguarde no balcão.'}
                 </p>
               )}
             </li>

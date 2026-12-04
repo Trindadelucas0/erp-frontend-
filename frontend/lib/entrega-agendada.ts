@@ -16,9 +16,45 @@ export type ParametrosVendas = {
   diasMaximoEntrega: number
   /** Se não, o orçamento só aceita cliente escolhido do cadastro (sem “Digitar”). */
   permitirClienteSemCadastro: boolean
+  /**
+   * Quantidade de dias para validade do orçamento. Fica gravada em parametrizacaoCustos
+   * (é de lá que o servidor lê); a tela Parâmetros de vendas é onde se altera.
+   */
+  validadeOrcamentoDias: number
+  /** Pedido “A retirar”: quantos dias (a partir da data do pedido) o cliente tem para retirar. */
+  diasRetirada: number
+  /** O que fazer quando o cliente não retira no prazo. */
+  acaoRetiradaVencida: AcaoRetiradaVencida
 }
 
-export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = { diasMaximoEntrega: 30, permitirClienteSemCadastro: true }
+export type AcaoRetiradaVencida = 'bloquear_supervisor' | 'devolver_credito'
+
+export const OPCOES_ACAO_RETIRADA_VENCIDA: ReadonlyArray<{ value: AcaoRetiradaVencida; label: string; explicacao: string }> = [
+  {
+    value: 'bloquear_supervisor',
+    label: 'Bloquear entrega e informar supervisor',
+    explicacao:
+      'A mercadoria não sai (balcão e totem) até um supervisor liberar no pedido. O pedido aparece nas Pendências.',
+  },
+  {
+    value: 'devolver_credito',
+    label: 'Devolver automaticamente e gerar crédito',
+    explicacao:
+      'O pedido é devolvido sozinho: o estoque reservado volta, as parcelas em aberto são abatidas e o que o cliente já pagou vira crédito (conta a pagar do tipo crédito), que ele usa nas próximas compras.',
+  },
+]
+
+export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = {
+  diasMaximoEntrega: 30,
+  permitirClienteSemCadastro: true,
+  validadeOrcamentoDias: 14,
+  diasRetirada: 7,
+  acaoRetiradaVencida: 'bloquear_supervisor',
+}
+
+function acaoValida(valor: unknown): valor is AcaoRetiradaVencida {
+  return OPCOES_ACAO_RETIRADA_VENCIDA.some((o) => o.value === valor)
+}
 
 export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
   const obj = (bruto && typeof bruto === 'object' ? bruto : {}) as Record<string, unknown>
@@ -29,7 +65,51 @@ export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
       typeof obj.permitirClienteSemCadastro === 'boolean'
         ? obj.permitirClienteSemCadastro
         : PARAMETROS_VENDAS_PADRAO.permitirClienteSemCadastro,
+    validadeOrcamentoDias: validadeValida(Number(obj.validadeOrcamentoDias))
+      ? Number(obj.validadeOrcamentoDias)
+      : PARAMETROS_VENDAS_PADRAO.validadeOrcamentoDias,
+    diasRetirada: diasRetiradaValido(Number(obj.diasRetirada)) ? Number(obj.diasRetirada) : PARAMETROS_VENDAS_PADRAO.diasRetirada,
+    acaoRetiradaVencida: acaoValida(obj.acaoRetiradaVencida) ? obj.acaoRetiradaVencida : PARAMETROS_VENDAS_PADRAO.acaoRetiradaVencida,
   }
+}
+
+/**
+ * Pedido “A retirar” com o prazo vencido e a mercadoria ainda na loja (não saiu, não foi
+ * cancelado nem devolvido, e o supervisor não liberou). `hoje` em AAAA-MM-DD.
+ */
+export function retiradaVencida(pedido: Record<string, unknown>, hoje: string): boolean {
+  if (pedido.prazoEntrega !== 'a_retirar') return false
+  const ate = typeof pedido.retirarAte === 'string' ? pedido.retirarAte : ''
+  if (!ate || ate >= hoje) return false
+  if (pedido.saidaEstoque || pedido.estoqueBaixado) return false
+  if (pedido.status === 'cancelado' || pedido.devolvidoPorPrazo || pedido.retiradaLiberada) return false
+  // O cliente já veio buscar (pediu a retirada no totem/balcão): não está mais "sem retirar".
+  if (pedido.retiradaSolicitadaEm) return false
+  return true
+}
+
+function diasRetiradaValido(dias: number): boolean {
+  return Number.isInteger(dias) && dias >= 0 && dias <= 365
+}
+
+/** Pedido “A retirar”: data limite para o cliente retirar (AAAA-MM-DD), ou null nos outros tipos. */
+export function prazoRetirada(prazoEntrega: unknown, dataPedido: string, diasRetirada: number): string | null {
+  if (prazoEntrega !== 'a_retirar' || !/^\d{4}-\d{2}-\d{2}$/.test(dataPedido)) return null
+  return somarDiasCivil(dataPedido, diasRetirada)
+}
+
+/** Texto do prazo de retirada para a tela: '' sem prazo; avisa quando venceu e a mercadoria não saiu. */
+export function textoPrazoRetirada(retirarAte: unknown, hoje: string, jaRetirado: boolean): string {
+  const rotulo = rotuloAgendamento(retirarAte, null)
+  if (!rotulo) return ''
+  if (jaRetirado) return `${rotulo} (retirado)`
+  if (String(retirarAte) < hoje) return `${rotulo} (prazo vencido)`
+  if (retirarAte === hoje) return `${rotulo} (vence hoje)`
+  return rotulo
+}
+
+function validadeValida(dias: number): boolean {
+  return Number.isInteger(dias) && dias >= 1 && dias <= 365
 }
 
 /** Mensagem de erro, ou null se os parâmetros podem ser gravados. */
@@ -38,6 +118,15 @@ export function validarParametrosVendas(bruto: unknown): string | null {
   const dias = Number(obj.diasMaximoEntrega)
   if (!Number.isInteger(dias) || dias < 0 || dias > 365) {
     return 'A quantidade de dias máximo para entrega deve ser um número inteiro de 0 a 365.'
+  }
+  if (obj.validadeOrcamentoDias !== undefined && !validadeValida(Number(obj.validadeOrcamentoDias))) {
+    return 'A quantidade de dias para validade do orçamento deve ser um número inteiro de 1 a 365.'
+  }
+  if (obj.diasRetirada !== undefined && !diasRetiradaValido(Number(obj.diasRetirada))) {
+    return 'A quantidade de dias para o cliente retirar a mercadoria deve ser um número inteiro de 0 a 365.'
+  }
+  if (obj.acaoRetiradaVencida !== undefined && !acaoValida(obj.acaoRetiradaVencida)) {
+    return 'Escolha a ação para quem não retira no prazo: bloquear e informar supervisor, ou devolver e gerar crédito.'
   }
   if (obj.permitirClienteSemCadastro !== undefined && typeof obj.permitirClienteSemCadastro !== 'boolean') {
     return 'Escolha se é permitido vender para cliente sem cadastro: sim ou não.'

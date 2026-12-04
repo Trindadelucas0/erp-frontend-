@@ -34,6 +34,7 @@ import {
   type TaxaCartao,
 } from '@/lib/financeiro/recebimento-cartao'
 import { recusaFormaNaoAceita } from '@/lib/financeiro/condicoes-pagamento'
+import { FORMA_CREDITO_CLIENTE, saldoDeCredito, usarCredito } from '@/lib/servidor/credito-cliente'
 import { CODIGO_BANCO, montarCodigoBoleto } from '@/lib/financeiro/boleto-codigo'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -647,13 +648,14 @@ export function emitirBoletosDaVenda(banco: Banco, pedido: Registro): BoletoGera
 // ─── Pagamento em várias formas (até 3) ──────────────────────────────────────
 
 export const MAXIMO_FORMAS_PAGAMENTO = 3
-const FORMAS_VALIDAS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'boleto']
+const FORMAS_VALIDAS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'boleto', FORMA_CREDITO_CLIENTE]
 const ROTULO_FORMA: Record<string, string> = {
   dinheiro: 'dinheiro',
   pix: 'Pix',
   cartao_credito: 'cartão de crédito',
   cartao_debito: 'cartão de débito',
   boleto: 'boleto',
+  [FORMA_CREDITO_CLIENTE]: 'crédito do cliente',
 }
 
 export type ParteConferida = {
@@ -664,6 +666,8 @@ export type ParteConferida = {
   numeroParcelas: number | null
   cartao: ConfigCartao | null
   recebiveis: RecebiveisCartao | null
+  /** Crédito do cliente: CPF/CNPJ (só dígitos) de quem tem o crédito. */
+  documentoCredito?: string
 }
 
 /**
@@ -673,7 +677,15 @@ export type ParteConferida = {
 export function conferirPartes(
   banco: Banco,
   corpoPartes: Record<string, unknown>[],
-  contexto: { total: number; formasAceitas: string[]; parcelasMaximas: number; usuarioId: string; hoje: string }
+  contexto: {
+    total: number
+    formasAceitas: string[]
+    parcelasMaximas: number
+    usuarioId: string
+    hoje: string
+    /** CPF/CNPJ (só dígitos) do cliente: para usar o crédito dele. */
+    documentoCliente?: string
+  }
 ): { erro: string } | { partes: ParteConferida[]; turno: Registro | undefined } {
   if (corpoPartes.length > MAXIMO_FORMAS_PAGAMENTO) return { erro: `Receba em no máximo ${MAXIMO_FORMAS_PAGAMENTO} formas de pagamento.` }
   const partes: ParteConferida[] = []
@@ -683,7 +695,8 @@ export function conferirPartes(
     if (!FORMAS_VALIDAS.includes(forma)) return { erro: `Escolha a forma de pagamento da parte ${n}.` }
     const valor = arred(num(p.valor))
     if (!Number.isFinite(valor) || valor <= 0) return { erro: `Informe o valor da parte ${n} (${ROTULO_FORMA[forma]}).` }
-    const recusa = recusaFormaNaoAceita(contexto.formasAceitas, forma)
+    // Crédito do cliente vale em qualquer condição: é dinheiro que já é dele.
+    const recusa = forma === FORMA_CREDITO_CLIENTE ? '' : recusaFormaNaoAceita(contexto.formasAceitas, forma)
     if (recusa) return { erro: recusa }
     const numeroParcelas = forma === 'cartao_credito' ? Math.max(1, Math.floor(num(p.numeroParcelas) || 1)) : null
     if (numeroParcelas && contexto.formasAceitas.length && contexto.parcelasMaximas && numeroParcelas > contexto.parcelasMaximas) {
@@ -704,9 +717,19 @@ export function conferirPartes(
         return { erro: `Parte ${n}: o dinheiro recebido é menor que o valor da parte.` }
       }
     }
-    partes.push({ forma, valor, valorRecebido, troco: arred(valorRecebido - valor), numeroParcelas, cartao, recebiveis })
+    const documentoCredito = forma === FORMA_CREDITO_CLIENTE ? contexto.documentoCliente ?? '' : undefined
+    partes.push({ forma, valor, valorRecebido, troco: arred(valorRecebido - valor), numeroParcelas, cartao, recebiveis, documentoCredito })
   }
   if (partes.filter((p) => p.forma === 'dinheiro').length > 1) return { erro: 'Use o dinheiro em uma parte só.' }
+  if (partes.filter((p) => p.forma === FORMA_CREDITO_CLIENTE).length > 1) return { erro: 'Use o crédito do cliente em uma parte só.' }
+  const parteCredito = partes.find((p) => p.forma === FORMA_CREDITO_CLIENTE)
+  if (parteCredito) {
+    if (!contexto.documentoCliente) return { erro: 'Crédito do cliente só para cliente do cadastro (com CPF/CNPJ).' }
+    const saldo = saldoDeCredito(banco, contexto.documentoCliente)
+    if (parteCredito.valor > saldo + 0.005) {
+      return { erro: `O cliente tem ${moeda(saldo)} de crédito; a parte em crédito (${moeda(parteCredito.valor)}) passa disso.` }
+    }
+  }
   if (partes.filter((p) => p.forma === 'boleto').length > 1) return { erro: 'Use o boleto em uma parte só.' }
   if (partes.filter((p) => p.forma === 'pix').length > 1) return { erro: 'Use o Pix em uma parte só.' }
   const soma = arred(partes.reduce((s, p) => s + p.valor, 0))
@@ -741,6 +764,11 @@ export function lancarPartes(banco: Banco, pedido: Registro, partes: ParteConfer
       return
     }
     const criadas = criarContasDoCliente(banco, pedido, { pago: p.forma !== 'boleto', forma: p.forma, valor: p.valor, rotuloParte })
+    // Crédito do cliente: baixa o valor das contas a pagar de crédito (total ou parcial).
+    if (p.forma === FORMA_CREDITO_CLIENTE) {
+      const falha = usarCredito(banco, p.documentoCredito ?? '', p.valor, `pedido de venda nº ${pedido.numero}`)
+      if (falha) throw new ErroRecebimento(falha)
+    }
     if (p.forma === 'dinheiro' && turno) lancarDinheiroNoTurno(banco, turno, pedido, p.valor, criadas.map((c) => String(c.id)))
   })
   return partes.some((p) => p.forma === 'boleto') ? emitirBoletosDaVenda(banco, pedido) : []

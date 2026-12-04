@@ -27,6 +27,10 @@ export type OrcamentoRecebimento = {
   parcelasEscolhidas?: number | null
   /** Total nas formas sem parcelas e no crédito por quantidade de parcelas (posição 0 = 1x). */
   totaisPagamento?: { geral: number; credito: number[] } | null
+  /** Crédito do cliente (devoluções) disponível hoje. */
+  creditoDisponivel?: number
+  /** Crédito que o vendedor marcou no orçamento para usar. */
+  creditoUsado?: number
   /** Crédito: acréscimo % por parcelas (posição 0 = 1x); outras formas: ajuste geral %. */
   acrescimoParcelas?: number[]
   ajusteGeralPercentual?: number

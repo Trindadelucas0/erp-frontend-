@@ -17,6 +17,8 @@ describe('acessos', () => {
       administrador: false,
       paginas: ['clientes', 'orcamentos', 'contas-a-pagar'],
       permissoes: ['clientes:view', 'financeiro:view'],
+      // Gravação antiga (sem detalhe por tela): nada bloqueado.
+      bloqueios: [],
     })
     expect(acessoEfetivo(null, pessoa).paginas).toEqual(['contas-a-pagar', 'clientes'])
   })

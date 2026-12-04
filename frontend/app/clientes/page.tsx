@@ -16,7 +16,7 @@ import { RodapeModalFormulario } from '@/components/compartilhado/rodape-modal-f
 import { IndicadorEtapasModal } from '@/components/compartilhado/indicador-etapas-modal'
 import { CampoSelect } from '@/components/compartilhado/campo-select'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
-import { usePermissao } from '@/hooks/use-permissao'
+import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { useRegistrarAtalhos } from '@/hooks/use-registrar-atalhos'
 import {
   tituloComAtalho,
@@ -568,6 +568,13 @@ function ConteudoDaPaginaDeClientes() {
   modoVisualizacaoRef.current = modoVisualizacao
 
   const somenteLeitura = modoVisualizacao
+  // Detalhe por tela (cargo): na edição, blocos que a pessoa não pode alterar ficam travados.
+  const podeCampoContato = useLiberacao('clientes', 'campo:contato')
+  const podeCampoEndereco = useLiberacao('clientes', 'campo:endereco')
+  const podeCampoComissao = useLiberacao('clientes', 'campo:comissao')
+  const travaContato = !!idEmEdicao && !podeCampoContato
+  const travaEndereco = !!idEmEdicao && !podeCampoEndereco
+  const travaComissao = !!idEmEdicao && !podeCampoComissao
 
   // Estado da busca por documento
   const [avisoDuplicidade, setAvisoDuplicidade] = useState<{
@@ -1646,6 +1653,12 @@ function ConteudoDaPaginaDeClientes() {
           {/* ── Aba 2: Contato ────────────────────────────────────────────── */}
           {abaAtiva === 'contato' && (
             <div className="space-y-4">
+              {travaContato && (
+                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                  Seu acesso não permite alterar os contatos deste cliente. Os dados aparecem só para consulta.
+                </p>
+              )}
+              <fieldset disabled={travaContato} className="m-0 min-w-0 space-y-4 border-0 p-0">
               {form.contatos.length > 0 ? (
                 <ListaContatos
                   contatos={form.contatos}
@@ -1709,6 +1722,7 @@ function ConteudoDaPaginaDeClientes() {
                   {form.contatos.length > 0 ? '← Modo simples' : '+ Múltiplos contatos'}
                 </button>
               )}
+              </fieldset>
 
               <div className="flex items-start gap-2 rounded-md border border-border p-3">
                 <input
@@ -1717,6 +1731,8 @@ function ConteudoDaPaginaDeClientes() {
                   type="checkbox"
                   checked={form.calculaComissao}
                   onChange={(e) => set('calculaComissao', e.target.checked)}
+                  disabled={travaComissao}
+                  title={travaComissao ? 'Seu acesso não permite alterar' : undefined}
                   className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
                 />
                 <label htmlFor="cliente-calcula-comissao" className="cursor-pointer text-sm">
@@ -1747,7 +1763,12 @@ function ConteudoDaPaginaDeClientes() {
 
           {/* ── Aba 3: Endereço ───────────────────────────────────────────── */}
           {abaAtiva === 'endereco' && (
-            <div className="space-y-4">
+            <fieldset disabled={travaEndereco} className="m-0 min-w-0 space-y-4 border-0 p-0">
+              {travaEndereco && (
+                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                  Seu acesso não permite alterar os endereços deste cliente. Os dados aparecem só para consulta.
+                </p>
+              )}
               {form.enderecos.length > 0 ? (
                 <ListaEnderecos
                   enderecos={form.enderecos}
@@ -1902,7 +1923,7 @@ function ConteudoDaPaginaDeClientes() {
                   {form.enderecos.length > 0 ? '← Modo simples' : '+ Múltiplos endereços'}
                 </button>
               )}
-            </div>
+            </fieldset>
           )}
           </div>
           </fieldset>

@@ -99,12 +99,15 @@ import {
 import { notificarAberturaDropdownCatalogo, useFecharAoSairComMouse, useInstanciaDropdownCatalogo, useOuvirFechamentoDropdownCatalogo } from '@/lib/dropdown-catalogo'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
-import { usePermissao } from '@/hooks/use-permissao'
+import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { useVendedores } from '@/hooks/use-vendedores'
 
 const LIMITE_MENSAGEM = 1000
 const LIMITE_CLIENTES = 80
 const CHAVE_MODAL_FINALIZADO = 'erp.orcamento.finalizado'
+/** Ação (imprimir/enviar) a terminar depois que o orçamento novo é salvo e a tela vai para o endereço dele. */
+const CHAVE_ACAO_APOS_SALVAR = 'erp.orcamento.acaoAposSalvar'
+type AcaoAposSalvar = 'imprimir' | 'enviar'
 
 type ClienteLista = {
   id: string
@@ -204,6 +207,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const podeEditar = usePermissao('vendas:edit')
   const podeCriar = usePermissao('vendas:create')
   const podeAprovar = usePermissao('vendas:approve')
+  // Detalhe por tela (cargo): ações e campos que podem estar bloqueados neste orçamento.
+  const podeFecharPedido = useLiberacao('orcamentos', 'finalizar')
+  const podeEnviarAoCliente = useLiberacao('orcamentos', 'enviar')
+  const podeUsarCredito = useLiberacao('orcamentos', 'campo:credito')
   const [idGravado, setIdGravado] = useState(orcamentoId ?? '')
   const podeGravar = idGravado ? podeEditar : podeCriar
   const [orcamento, setOrcamento] = useState<OrcamentoLayout>(
@@ -251,6 +258,28 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       .then(({ data }) => setParametrosVendas(normalizarParametrosVendas(data.parametros)))
       .catch(() => undefined)
   }, [])
+  // Crédito do cliente (devoluções): saldo para o botão "Usar crédito".
+  const documentoClienteCredito = (orcamento.clienteCodigo || orcamento.cnpj || '').replace(/\D/g, '')
+  const [creditoCliente, setCreditoCliente] = useState<{ documento: string; saldo: number } | null>(null)
+  useEffect(() => {
+    if (!documentoClienteCredito) {
+      setCreditoCliente(null)
+      return
+    }
+    let ativo = true
+    clienteHttp
+      .get<{ documento: string; saldo: number }>('/credito-cliente', { params: { documento: documentoClienteCredito } })
+      .then(({ data }) => {
+        if (ativo) setCreditoCliente({ documento: documentoClienteCredito, saldo: Number(data.saldo) || 0 })
+      })
+      .catch(() => {
+        if (ativo) setCreditoCliente(null)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [documentoClienteCredito])
+  const saldoCredito = creditoCliente?.documento === documentoClienteCredito ? creditoCliente.saldo : 0
   const hojeCivil = hojeDataCivil()
   const dataLimiteEntrega = dataMaximaEntrega(hojeCivil, parametrosVendas.diasMaximoEntrega)
   const erroAgendamento = erroAgendamentoEntrega(
@@ -351,6 +380,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     () => resumirOrcamento(semFrete ? { ...orcamento, valorFrete: 0 } : orcamento),
     [semFrete, orcamento]
   )
+  // Crédito marcado, limitado ao total e ao saldo de hoje (o recebimento confere de novo).
+  const creditoAplicado = Math.max(
+    0,
+    Math.min(Number(orcamento.creditoUsado) || 0, resumo.total, creditoCliente ? saldoCredito : Number(orcamento.creditoUsado) || 0)
+  )
   const opcoesTipoEntrega = useMemo(
     () => opcoesTipoEntregaOrcamento(orcamento.prazoEntrega),
     [orcamento.prazoEntrega]
@@ -429,9 +463,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         sessionStorage.removeItem(CHAVE_MODAL_FINALIZADO)
         setModalFinalizadoAberto(true)
       }
+      // Orçamento novo salvo ao clicar em Imprimir/Enviar: a tela foi para o endereço do orçamento
+      // salvo e aqui termina a ação pedida (o orçamento acabou de ser gravado; não grava de novo).
+      const acao = sessionStorage.getItem(CHAVE_ACAO_APOS_SALVAR)
+      if (acao) {
+        const { id, acao: qual } = JSON.parse(acao) as { id?: string; acao?: AcaoAposSalvar }
+        if (id === orcamentoId) {
+          sessionStorage.removeItem(CHAVE_ACAO_APOS_SALVAR)
+          if (qual === 'imprimir') void executarComOcupado(() => abrirImpressao(orcamentoId), 'Não foi possível preparar a impressão do orçamento.')
+          if (qual === 'enviar') void executarComOcupado(() => abrirEnvio(orcamentoId), 'Não foi possível preparar o envio ao cliente.')
+        }
+      }
     } catch {
-      /* storage bloqueado */
+      /* storage bloqueado ou valor inválido */
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- roda só ao abrir o orçamento
   }, [orcamentoId])
 
   useEffect(() => {
@@ -537,7 +583,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setBuscaCliente('')
     setBuscaClienteAberta(false)
     clienteEnderecoRef.current = null
-    setOrcamento((atual) => ({ ...atual, ...CLIENTE_ORCAMENTO_VAZIO }))
+    setOrcamento((atual) => ({ ...atual, ...CLIENTE_ORCAMENTO_VAZIO, creditoUsado: 0 }))
   }
 
   const aplicarEnderecoDoCliente = useCallback((cliente: ClienteLista) => {
@@ -550,7 +596,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
   function escolherCliente(cliente: ClienteLista) {
     clienteEnderecoRef.current = cliente
-    setOrcamento((atual) => ({ ...atual, ...aplicarClienteNoOrcamento(cliente) }))
+    // Trocou de cliente: o crédito marcado era do anterior.
+    setOrcamento((atual) => ({ ...atual, ...aplicarClienteNoOrcamento(cliente), creditoUsado: 0 }))
     aplicarEnderecoDoCliente(cliente)
     setBuscaCliente('')
     setBuscaClienteAberta(false)
@@ -854,47 +901,65 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   }
 
   /** Grava antes de imprimir/enviar (o documento sai do que está salvo); sem permissão, usa o já salvo. */
-  async function garantirGravado(): Promise<string> {
+  // Orçamento novo: depois de gravar, vai para o endereço do orçamento salvo (como no Salvar) e a
+  // ação continua lá. Trocar só a URL (history.replaceState) fazia o Next remontar a tela de
+  // "novo orçamento", que aparecia vazia — parecia que o orçamento tinha sido apagado.
+  async function garantirGravado(acao: AcaoAposSalvar): Promise<string | null> {
     if (bloqueado || !podeGravar) {
       if (!idGravado) throw new Error('Salve o orçamento antes de imprimir ou enviar.')
       return idGravado
     }
     const gravado = await gravar()
     aplicarGravado(gravado)
-    if (!orcamentoId) window.history.replaceState(null, '', '/orcamentos/' + gravado.id)
-    return gravado.id
+    if (orcamentoId) return gravado.id
+    try {
+      sessionStorage.setItem(CHAVE_ACAO_APOS_SALVAR, JSON.stringify({ id: gravado.id, acao }))
+    } catch {
+      /* storage bloqueado: abre o orçamento salvo e o usuário clica de novo */
+    }
+    roteador.replace(`/orcamentos/${gravado.id}`)
+    return null
   }
 
-  async function imprimir() {
+  async function abrirImpressao(id: string) {
+    const { data } = await clienteHttp.get<{ documento: DadosDocumentoOrcamento }>(`/orcamentos/${id}/documento`)
+    setDocumentoImpressao(data.documento)
+  }
+
+  async function abrirEnvio(id: string) {
+    const { data } = await clienteHttp.post<{ token: string; numero: string; telefones: TelefoneEnvio[] }>(
+      `/orcamentos/${id}/link-cliente`
+    )
+    setEnvioWhatsapp({
+      numero: data.numero,
+      link: `${window.location.origin}/orcamento-cliente/${data.token}`,
+      telefones: data.telefones,
+    })
+  }
+
+  async function executarComOcupado(acao: () => Promise<unknown>, mensagemErro: string) {
     setOcupado(true)
     try {
-      const id = await garantirGravado()
-      const { data } = await clienteHttp.get<{ documento: DadosDocumentoOrcamento }>(`/orcamentos/${id}/documento`)
-      setDocumentoImpressao(data.documento)
+      await acao()
     } catch (erro) {
-      avisoSeNaoValidacao(erro, 'Não foi possível preparar a impressão do orçamento.')
+      avisoSeNaoValidacao(erro, mensagemErro)
     } finally {
       setOcupado(false)
     }
   }
 
-  async function enviarAoCliente() {
-    setOcupado(true)
-    try {
-      const id = await garantirGravado()
-      const { data } = await clienteHttp.post<{ token: string; numero: string; telefones: TelefoneEnvio[] }>(
-        `/orcamentos/${id}/link-cliente`
-      )
-      setEnvioWhatsapp({
-        numero: data.numero,
-        link: `${window.location.origin}/orcamento-cliente/${data.token}`,
-        telefones: data.telefones,
-      })
-    } catch (erro) {
-      avisoSeNaoValidacao(erro, 'Não foi possível preparar o envio ao cliente.')
-    } finally {
-      setOcupado(false)
-    }
+  function imprimir() {
+    return executarComOcupado(async () => {
+      const id = await garantirGravado('imprimir')
+      if (id) await abrirImpressao(id)
+    }, 'Não foi possível preparar a impressão do orçamento.')
+  }
+
+  function enviarAoCliente() {
+    return executarComOcupado(async () => {
+      const id = await garantirGravado('enviar')
+      if (id) await abrirEnvio(id)
+    }, 'Não foi possível preparar o envio ao cliente.')
   }
 
   return (
@@ -1476,6 +1541,54 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <dt>Total do orçamento</dt>
                 <dd className="tabular-nums">{formatarMoeda(resumo.total)}</dd>
               </div>
+              {creditoAplicado > 0 ? (
+                <>
+                  <div className="flex justify-between gap-3 text-emerald-700 dark:text-emerald-400">
+                    <dt>Crédito do cliente</dt>
+                    <dd className="tabular-nums">- {formatarMoeda(creditoAplicado)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 text-base font-semibold">
+                    <dt>A pagar</dt>
+                    <dd className="tabular-nums">{formatarMoeda(Math.round((resumo.total - creditoAplicado) * 100) / 100)}</dd>
+                  </div>
+                </>
+              ) : null}
+              {documentoClienteCredito ? (
+                <div className="space-y-1 border-t border-border pt-2 print:hidden">
+                  {creditoAplicado > 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      name="nao-usar-credito-cliente"
+                      disabled={bloqueado}
+                      onClick={() => atualizar('creditoUsado', 0)}
+                    >
+                      Não usar o crédito
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      // Destacado quando o cliente tem crédito; apagado quando não tem.
+                      variant={saldoCredito > 0 ? 'default' : 'outline'}
+                      className="w-full"
+                      name="usar-credito-cliente"
+                      disabled={bloqueado || !podeUsarCredito || saldoCredito <= 0 || resumo.total <= 0}
+                      onClick={() => atualizar('creditoUsado', Math.min(saldoCredito, resumo.total))}
+                    >
+                      Usar crédito do cliente
+                    </Button>
+                  )}
+                  <p className="text-xs text-muted-foreground" role="status">
+                    {saldoCredito > 0
+                      ? `Crédito disponível: ${formatarMoeda(saldoCredito)}. No recebimento entra como forma de pagamento “Crédito do cliente”.`
+                      : 'Este cliente não tem crédito.'}
+                    {!podeUsarCredito ? ' Seu acesso não permite usar o crédito do cliente.' : ''}
+                  </p>
+                </div>
+              ) : null}
             </dl>
           </div>
         </div>
@@ -1607,7 +1720,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden [&_button]:min-h-11">
         <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <Button type="button" variant="outline" onClick={() => void imprimir()} disabled={ocupado}><Printer className="size-4" />Imprimir orçamento</Button>
-          <Button type="button" variant="outline" onClick={() => void enviarAoCliente()} disabled={ocupado || (!bloqueado && !podeGravar)}><MessageCircle className="size-4" />Enviar ao cliente</Button>
+          <Button type="button" variant="outline" onClick={() => void enviarAoCliente()} disabled={ocupado || !podeEnviarAoCliente || (!bloqueado && !podeGravar)} title={podeEnviarAoCliente ? undefined : 'Seu acesso não permite enviar o orçamento ao cliente'}><MessageCircle className="size-4" />Enviar ao cliente</Button>
         </div>
         <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <Button type="button" variant="outline" onClick={() => { if (window.confirm('Sair do orçamento? Alterações não salvas serão perdidas.')) roteador.push('/orcamentos') }}>
@@ -1616,7 +1729,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           <Button type="button" variant="outline" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
             Salvar orçamento
           </Button>
-          <BotaoPrimario type="button" onClick={() => void finalizar()} disabled={ocupado || bloqueado || !podeGravar || !podeAprovar || !orcamento.clienteNome.trim() || orcamento.itens.length === 0}>
+          <BotaoPrimario type="button" onClick={() => void finalizar()} title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'} disabled={ocupado || bloqueado || !podeGravar || !podeAprovar || !podeFecharPedido || !orcamento.clienteNome.trim() || orcamento.itens.length === 0}>
             Fechar pedido
           </BotaoPrimario>
         </div>
@@ -1646,25 +1759,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               id="modal-orcamento-finalizado-mensagem"
               className="mt-2 text-sm text-muted-foreground"
             >
-              O pedido de venda foi criado e o orçamento está convertido. Deseja imprimir, ir para Receber
-              pagamento ou permanecer neste orçamento?
+              O pedido foi fechado com sucesso. Conduza o cliente até o totem ou ao caixa para pagamento.
             </p>
-            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-              <Button type="button" variant="outline" onClick={fecharModalFinalizado}>
-                Ficar no orçamento
-              </Button>
-              <Button type="button" variant="outline" onClick={() => void imprimir()} disabled={ocupado}>
-                <Printer className="size-4" />
-                Imprimir orçamento
-              </Button>
-              <BotaoPrimario
-                type="button"
-                onClick={() => {
-                  setModalFinalizadoAberto(false)
-                  roteador.push('/receber-pagamento')
-                }}
-              >
-                Ir para Receber pagamento
+            <div className="mt-6 flex justify-end">
+              {/* Só fecha o aviso: o pagamento é feito no totem ou no caixa, não pelo vendedor. */}
+              <BotaoPrimario type="button" name="fechar-aviso-pedido-fechado" onClick={fecharModalFinalizado} autoFocus>
+                Ok, entendi
               </BotaoPrimario>
             </div>
           </div>

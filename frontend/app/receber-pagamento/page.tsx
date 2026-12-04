@@ -19,6 +19,7 @@ import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import {
   CHAVE_AVISO,
   FORMAS_PAGAMENTO_UI,
+  FORMA_CREDITO_CLIENTE,
   fraseSeparacoes,
   rotuloFormaPagamento,
   type FormaPagamentoUi,
@@ -216,17 +217,36 @@ function ConteudoDaPagina() {
 
   // Pagamento dividido (até 3 formas) sobre o total geral do orçamento.
   const totalDividido = detalhe ? detalhe.totaisPagamento?.geral ?? detalhe.total : 0
+  const creditoDisponivel = detalhe?.creditoDisponivel ?? 0
   const problemasDividido = useMemo(() => {
     if (!dividir || !detalhe) return []
-    const recusas = partes.map((p) => recusaFormaNaoAceita(detalhe.formasPagamento, p.forma)).filter(Boolean)
-    const { problemas } = conferirPartesNaTela(partes, totalDividido, cartoes, !!turnoAberto, hojeIsoLocal())
+    // Crédito do cliente vale em qualquer condição.
+    const recusas = partes
+      .map((p) => (p.forma === FORMA_CREDITO_CLIENTE ? '' : recusaFormaNaoAceita(detalhe.formasPagamento, p.forma)))
+      .filter(Boolean)
+    const { problemas } = conferirPartesNaTela(partes, totalDividido, cartoes, !!turnoAberto, hojeIsoLocal(), creditoDisponivel)
     return [...new Set([...recusas, ...problemas])]
-  }, [dividir, detalhe, partes, totalDividido, cartoes, turnoAberto])
+  }, [dividir, detalhe, partes, totalDividido, cartoes, turnoAberto, creditoDisponivel])
 
   function alternarDividir(ligar: boolean) {
     setDividir(ligar)
     setErroReceber('')
     if (ligar) setPartes([{ ...parteVazia(forma), valor: '' }, parteVazia(forma === 'dinheiro' ? 'cartao_credito' : 'dinheiro')])
+  }
+
+  /** Crédito do cliente como primeira parte; o resto (se houver) na forma escolhida. */
+  function usarCreditoDoCliente(orc: OrcamentoRecebimento, formaDoResto: FormaPagamentoUi, valorPedido?: number) {
+    const total = orc.totaisPagamento?.geral ?? orc.total
+    const disponivel = orc.creditoDisponivel ?? 0
+    const valor = Math.round(Math.min(valorPedido ?? disponivel, disponivel, total) * 100) / 100
+    if (!(valor > 0)) return
+    const resto = Math.round((total - valor) * 100) / 100
+    setDividir(true)
+    setErroReceber('')
+    setPartes([
+      { ...parteVazia(FORMA_CREDITO_CLIENTE), valor: valor.toFixed(2).replace('.', ',') },
+      ...(resto > 0 ? [{ ...parteVazia(formaDoResto), valor: resto.toFixed(2).replace('.', ',') }] : []),
+    ])
   }
 
   const podeReceber = useMemo(() => {
@@ -250,13 +270,18 @@ function ConteudoDaPagina() {
       )
       setDetalhe(data.orcamento)
       const cond = condicao || data.orcamento.condicaoPagamento
-      setForma(formaPadraoDoOrcamento(cond, data.orcamento.formasPagamento ?? []))
+      const formaPadrao = formaPadraoDoOrcamento(cond, data.orcamento.formasPagamento ?? [])
+      setForma(formaPadrao)
       setValorRecebido(String(data.orcamento.totaisPagamento?.geral ?? data.orcamento.total))
       setParcelas(data.orcamento.parcelasEscolhidas ?? null)
       setObservacao('')
       setAlterarForma(false)
       setDividir(false)
       setPartes([])
+      // O vendedor marcou "Usar crédito do cliente" no orçamento: já vem dividido com o crédito.
+      if ((data.orcamento.creditoUsado ?? 0) > 0 && (data.orcamento.creditoDisponivel ?? 0) > 0) {
+        usarCreditoDoCliente(data.orcamento, formaPadrao, data.orcamento.creditoUsado)
+      }
     } catch (falha: unknown) {
       setDetalhe(null)
       setErroReceber(extrairMensagemApi(falha, 'Não foi possível abrir o orçamento.'))
@@ -463,6 +488,26 @@ function ConteudoDaPagina() {
                   </p>
                 ) : null}
 
+                {creditoDisponivel > 0 ? (
+                  <div className="mt-4 flex flex-wrap items-center gap-3 rounded-md border border-emerald-600/40 bg-emerald-50 p-3 dark:bg-emerald-950/30">
+                    <p className="text-sm" role="status">
+                      O cliente tem <strong>{formatarMoeda(creditoDisponivel)}</strong> de crédito (devolução).
+                    </p>
+                    {partes.some((p) => p.forma === FORMA_CREDITO_CLIENTE) && dividir ? (
+                      <span className="text-sm font-medium">Crédito na parte 1 do pagamento.</span>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        name="receber-usar-credito-cliente"
+                        onClick={() => usarCreditoDoCliente(detalhe, forma)}
+                      >
+                        Usar crédito do cliente
+                      </Button>
+                    )}
+                  </div>
+                ) : null}
+
                 <div className="mt-4 flex items-center gap-2">
                   <input
                     id="receber-dividir"
@@ -489,6 +534,7 @@ function ConteudoDaPagina() {
                       cartoes={cartoes}
                       parcelasMaximas={totaisCredito.length}
                       hoje={hojeIsoLocal()}
+                      creditoDisponivel={creditoDisponivel}
                     />
                     {partes.some((p) => p.forma === 'boleto') ? (
                       <p className="mt-2 text-sm text-muted-foreground">

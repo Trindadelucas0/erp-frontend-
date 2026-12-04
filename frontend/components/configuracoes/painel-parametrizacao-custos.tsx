@@ -302,16 +302,9 @@ export function PainelParametrizacaoCustos() {
           </div>
 
           <div>
-            <h3 className="mb-3 text-sm font-medium">Orçamentos e recebimento</h3>
+            {/* A validade do orçamento fica em Configurações › Vendas › Parâmetros de vendas. */}
+            <h3 className="mb-3 text-sm font-medium">Recebimento</h3>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <InputPadrao
-                rotulo="Validade padrão do orçamento (dias)"
-                name="validadeOrcamentoDias"
-                inputMode="numeric"
-                value={form.validadeOrcamentoDias}
-                onChange={(e) => alterarCampo('validadeOrcamentoDias', e.target.value.replace(/\D/g, ''))}
-                mensagemDeErro={errosCampos.validadeOrcamentoDias}
-              />
               <InputPadrao
                 rotulo="Chave Pix"
                 name="chavePix"

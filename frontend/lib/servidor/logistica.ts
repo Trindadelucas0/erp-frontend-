@@ -43,6 +43,9 @@ import {
   talvezRepor,
 } from '@/lib/servidor/estoque-enderecos'
 import { arredQtd } from '@/lib/missoes-separacao'
+import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
+
+const MENSAGEM_TOTEM_RETIRADA_VENCIDA = 'O prazo para retirar este pedido venceu. Procure o balcão.'
 
 export class ErroLogistica extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -834,19 +837,22 @@ export function tratarLogistica(
       const d = digitos(busca)
       if (!d) throw new ErroLogistica('Digite o número do pedido ou o CPF/CNPJ.')
       const clientes = colecao(banco, 'clientes').filter((c) => d.length >= 11 && digitos(c.cnpj ?? c.cpf ?? c.documento) === d)
+      const hoje = hojeDataCivil()
       const pedidos = colecao(banco, 'pedidosVenda')
         .filter((p) => ['a_retirar', 'encomenda'].includes(modalidadeDoPedido(p.prazoEntrega)))
         .filter((p) => String(p.numero) === d || clientes.some((c) => c.id === p.clienteId))
-        .map((p) => resumoPedido(banco, p))
-        .filter((p) => !['entregue', 'cancelado'].includes(p.etapa))
-        .map((p) => ({
+        .filter((p) => !p.devolvidoPorPrazo)
+        .map((p) => ({ resumo: resumoPedido(banco, p), vencida: retiradaVencida(p, hoje) }))
+        .filter(({ resumo }) => !['entregue', 'cancelado'].includes(resumo.etapa))
+        .map(({ resumo: p, vencida }) => ({
           id: p.id,
           numero: p.numero,
           // No totem mostra só o primeiro nome do cliente.
           cliente: String(p.clienteNome).split(' ')[0],
           quantidadeItens: p.quantidadeItens,
           etapa: p.etapa,
-          podeRetirar: p.etapa === 'aguardando_separacao',
+          podeRetirar: p.etapa === 'aguardando_separacao' && !vencida,
+          aviso: vencida ? MENSAGEM_TOTEM_RETIRADA_VENCIDA : '',
         }))
       return { corpo: { pedidos } }
     }
@@ -855,6 +861,10 @@ export function tratarLogistica(
       if (!['a_retirar', 'encomenda'].includes(modalidadeDoPedido(pedido.prazoEntrega))) {
         throw new ErroLogistica('Este pedido não é de retirada. Procure o balcão.', 409)
       }
+      if (pedido.devolvidoPorPrazo) {
+        throw new ErroLogistica('Este pedido foi devolvido porque o prazo de retirada venceu. Procure o balcão.', 409)
+      }
+      if (retiradaVencida(pedido, hojeDataCivil())) throw new ErroLogistica(MENSAGEM_TOTEM_RETIRADA_VENCIDA, 409)
       try {
         const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
         pedido.retiradaSolicitadaEm = agora()

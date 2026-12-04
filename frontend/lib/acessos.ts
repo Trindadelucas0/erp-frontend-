@@ -4,6 +4,8 @@
  * Pessoas que não são funcionárias (contador, sócio, suporte) são "externas".
  */
 
+import { acessoComExtras, rotuloLiberacao } from '@/lib/liberacoes'
+
 export type AcessoCargo = {
   /** Acesso total ao sistema (todas as telas e permissões). */
   administrador: boolean
@@ -11,6 +13,11 @@ export type AcessoCargo = {
   paginas: string[]
   /** Permissões no formato "modulo:acao", ex.: "clientes:edit". */
   permissoes: string[]
+  /**
+   * Detalhe por tela (lib/liberacoes): o que está BLOQUEADO, ex.: "pedidos-venda/edit",
+   * "produtos/campo:preco-venda". Ausente = nada bloqueado (cargos antigos).
+   */
+  bloqueios?: string[]
 }
 
 export const ACESSO_CARGO_VAZIO: AcessoCargo = { administrador: false, paginas: [], permissoes: [] }
@@ -22,6 +29,8 @@ export type AcessoPessoa = {
   permissoesExtras: string[]
   /** Login antigo (e-mail ou "admin"), aceito só enquanto a pessoa não tem CPF. */
   loginLegado?: string | null
+  /** Gravado pela tela nova: nas telas extras só vale o item cuja chave está em permissoesExtras. */
+  detalhado?: boolean
   /** Indica se já existe senha (o hash nunca vem para a tela). */
   temSenha?: boolean
 }
@@ -47,11 +56,11 @@ export const MODULOS_PERMISSAO: readonly { modulo: string; rotulo: string; acoes
   { modulo: 'transportadoras', rotulo: 'Transportadoras', acoes: ['view', 'create', 'edit', 'delete'] },
   { modulo: 'funcionarios', rotulo: 'Funcionários', acoes: ['view', 'create', 'edit'] },
   { modulo: 'produtos', rotulo: 'Produtos', acoes: ['view', 'create', 'edit', 'delete'] },
-  { modulo: 'vendas', rotulo: 'Vendas (orçamentos e pedidos)', acoes: ['view', 'create', 'edit', 'approve'] },
+  { modulo: 'vendas', rotulo: 'Vendas (orçamentos e pedidos)', acoes: ['view', 'create', 'edit', 'delete', 'approve'] },
   { modulo: 'compras', rotulo: 'Compras', acoes: ['view', 'create', 'edit', 'delete'] },
   { modulo: 'estoque', rotulo: 'Estoque e WMS', acoes: ['view', 'create', 'edit'] },
-  { modulo: 'financeiro', rotulo: 'Financeiro', acoes: ['view', 'create', 'edit'] },
-  { modulo: 'configuracoes', rotulo: 'Configurações', acoes: ['view'] },
+  { modulo: 'financeiro', rotulo: 'Financeiro', acoes: ['view', 'create', 'edit', 'delete'] },
+  { modulo: 'configuracoes', rotulo: 'Configurações', acoes: ['view', 'create', 'edit', 'delete'] },
 ]
 
 export function chavePermissao(modulo: string, acao: string) {
@@ -59,6 +68,7 @@ export function chavePermissao(modulo: string, acao: string) {
 }
 
 export function rotuloPermissao(chave: string): string {
+  if (chave.includes('/')) return rotuloLiberacao(chave)
   const [modulo, acao] = chave.split(':')
   const m = MODULOS_PERMISSAO.find((x) => x.modulo === modulo)
   const a = ACOES_PERMISSAO.find((x) => x.acao === acao)
@@ -90,10 +100,17 @@ export function acessoEfetivo(
 ): AcessoCargo {
   const doCargo = { ...ACESSO_CARGO_VAZIO, ...(cargo?.acesso ?? {}) }
   const extras = { ...ACESSO_PESSOA_VAZIO, ...(pessoa.acesso ?? {}) }
+  const detalhado = acessoComExtras(
+    { paginas: doCargo.paginas, permissoes: doCargo.permissoes, bloqueios: doCargo.bloqueios ?? [] },
+    extras,
+    !!extras.detalhado
+  )
   return {
     administrador: !!doCargo.administrador,
-    paginas: unicos([...doCargo.paginas, ...extras.paginasExtras]),
+    paginas: unicos(detalhado.paginas),
+    // As chaves de liberação ("tela/item") dos extras continuam na lista: não atrapalham.
     permissoes: unicos([...doCargo.permissoes, ...extras.permissoesExtras]),
+    bloqueios: unicos(detalhado.bloqueios),
   }
 }
 
