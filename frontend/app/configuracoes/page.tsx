@@ -17,6 +17,7 @@ import { PainelUnidadesMedida } from '@/components/configuracoes/painel-unidades
 import { PainelParametrizacaoCustos } from '@/components/configuracoes/painel-parametrizacao-custos'
 import { PainelPromocoes } from '@/components/configuracoes/painel-promocoes'
 import { PainelMetasVendas } from '@/components/configuracoes/painel-metas-vendas'
+import { PainelParametrosVendas } from '@/components/configuracoes/painel-parametros-vendas'
 import { PainelRegrasFiscais } from '@/components/configuracoes/painel-regras-fiscais'
 import { PainelNcm } from '@/components/configuracoes/painel-ncm'
 import { PainelCompras, type SecaoCompras } from '@/components/configuracoes/painel-compras'
@@ -58,12 +59,13 @@ type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'condicoes' | 'contas'
 type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
 // A comissão de vendas fica em Pessoas › Salários › aba "Comissão de vendas" (cadastro único).
-type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes'
+type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes' | 'parametros'
 
 const ABAS_VENDAS = [
   { id: 'parametrizacao', rotulo: 'Parametrização de custos' },
   { id: 'metas', rotulo: 'Metas de Vendas' },
   { id: 'promocoes', rotulo: 'Promoções' },
+  { id: 'parametros', rotulo: 'Parâmetros de vendas' },
 ]
 
 // Usuários e papéis saíram daqui: usuários = funcionários com acesso (Cadastros ›
@@ -458,7 +460,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
     ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:parametrizacao')
   const podePromocoes = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:promocoes')
   const podeMetasVendas = temAcessoConfiguracoes && ehAdmin && usuarioTemAbaConfig(perfil, 'vendas:metas')
-  const podeVendasParam = podeParametrizacao || podeMetasVendas || podePromocoes
+  // Parâmetros de vendas: vê quem acessa configurações; altera quem pode editar configurações.
+  const podeParametrosVendas = temAcessoConfiguracoes && usuarioTemAbaConfig(perfil, 'vendas:parametros')
+  const podeVendasParam = podeParametrizacao || podeMetasVendas || podePromocoes || podeParametrosVendas
 
   const abasDisponiveis = useMemo(() => {
     const lista: Array<{ id: AbaConfig; rotulo: string }> = []
@@ -581,9 +585,15 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const secoesVendas = useMemo(
     () =>
       ABAS_VENDAS.filter((s) =>
-        s.id === 'parametrizacao' ? podeParametrizacao : s.id === 'metas' ? podeMetasVendas : podePromocoes
+        s.id === 'parametrizacao'
+          ? podeParametrizacao
+          : s.id === 'metas'
+            ? podeMetasVendas
+            : s.id === 'parametros'
+              ? podeParametrosVendas
+              : podePromocoes
       ),
-    [podeParametrizacao, podeMetasVendas, podePromocoes]
+    [podeParametrizacao, podeMetasVendas, podePromocoes, podeParametrosVendas]
   )
 
   const secaoVendas: SecaoVendas =
@@ -673,6 +683,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
           {secaoVendas === 'parametrizacao' && podeParametrizacao && <PainelParametrizacaoCustos />}
           {secaoVendas === 'metas' && podeMetasVendas && <PainelMetasVendas />}
           {secaoVendas === 'promocoes' && podePromocoes && <PainelPromocoes />}
+          {secaoVendas === 'parametros' && podeParametrosVendas && (
+            <PainelParametrosVendas podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+          )}
         </div>
       )}
 

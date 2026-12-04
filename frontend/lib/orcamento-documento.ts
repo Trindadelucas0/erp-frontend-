@@ -23,6 +23,8 @@ export type DocumentoOrcamento = {
   vendedor: string
   condicaoPagamento: string
   tipoEntrega: string
+  /** "10/12/2026 — Manhã" quando a entrega está agendada; '' se não. */
+  entregaAgendada: string
   enderecoEntrega: string
   itens: Array<{
     codigo: string

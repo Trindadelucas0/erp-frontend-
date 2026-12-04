@@ -246,7 +246,8 @@ describe('situacaoEstoque (ponto da coluna Estoque)', () => {
 describe('faltaObservacaoInterna', () => {
   it('exige a observação interna para entregar e por encomenda', () => {
     expect(faltaObservacaoInterna('entregar', '')).toMatch(/obrigatória para entregar/)
-    expect(faltaObservacaoInterna('encomenda', '   ')).toMatch(/obrigatória para encomenda/)
+    expect(faltaObservacaoInterna('encomenda', '   ')).toMatch(/obrigatória para por encomenda/)
+    expect(faltaObservacaoInterna('por_encomenda', '')).toMatch(/obrigatória para por encomenda/)
     expect(faltaObservacaoInterna('entregar', 'Portão azul, ligar antes')).toBeNull()
   })
 

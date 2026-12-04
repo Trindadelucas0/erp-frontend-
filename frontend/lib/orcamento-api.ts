@@ -8,6 +8,7 @@ import {
   type OrcamentoLayout,
 } from './orcamento-layout'
 import type { CalculoFreteSalvo } from './frete'
+import { exigeAgendamento } from './entrega-agendada'
 
 export type EnderecoOrcamento = {
   cep: string
@@ -66,6 +67,8 @@ export type OrcamentoApi = {
   parcelasEscolhidas?: number | null
   ajusteCondicaoPercentual?: number
   prazoEntrega: string
+  dataEntrega?: string | null
+  periodoEntrega?: string | null
   frete: string
   mensagem: string
   descontoTotal: number
@@ -184,6 +187,9 @@ export function montarCorpoOrcamento(
     ajusteCondicaoPercentual: orcamento.ajusteCondicaoPercentual ?? 0,
     parcelasEscolhidas: orcamento.parcelasEscolhidas ?? null,
     prazoEntrega: orcamento.prazoEntrega,
+    // Data e período só valem para "Entregar".
+    dataEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.dataEntrega || null : null,
+    periodoEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.periodoEntrega || null : null,
     frete: semFrete ? '' : orcamento.frete,
     mensagem: orcamento.mensagem,
     descontoTotal: orcamento.descontoTotal,
@@ -244,6 +250,8 @@ export function deOrcamentoApi(api: OrcamentoApi): {
       parcelasEscolhidas: api.parcelasEscolhidas ?? null,
       ajusteCondicaoPercentual: Number(api.ajusteCondicaoPercentual) || 0,
       prazoEntrega: api.prazoEntrega,
+      dataEntrega: api.dataEntrega ?? '',
+      periodoEntrega: api.periodoEntrega ?? '',
       frete: api.frete,
       mensagem: api.mensagem,
       descontoTotal: api.descontoTotal,

@@ -10,6 +10,7 @@
  */
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
+import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
 import { FileText, History, MessageSquarePlus, Plus, RotateCcw, ShoppingCart, ThumbsDown } from 'lucide-react'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -110,7 +111,7 @@ function ConteudoDaPagina() {
   const [motivo, setMotivo] = useState('')
   const [detalhe, setDetalhe] = useState('')
   const [erroModal, setErroModal] = useState('')
-  const [minhaMeta, setMinhaMeta] = useState<{ meta: number | null; realizado: number; percentual: number | null; faltaPorDia: number | null } | null>(null)
+  const [minhaMeta, setMinhaMeta] = useState<MinhaMeta | null>(null)
   const [enviando, setEnviando] = useState(false)
   const hoje = hojeIso()
 
@@ -128,7 +129,7 @@ function ConteudoDaPagina() {
     void carregar()
     // Meta do mês de quem está logado (Configurações › Vendas › Metas de Vendas).
     clienteHttp
-      .get<{ meta: number | null; realizado: number; percentual: number | null; faltaPorDia: number | null }>('/metas-vendas/minha')
+      .get<MinhaMeta>('/metas-vendas/minha')
       .then(({ data }) => setMinhaMeta(data))
       .catch(() => setMinhaMeta(null))
     clienteHttp
@@ -380,27 +381,7 @@ function ConteudoDaPagina() {
     <div className="min-w-0 space-y-6">
       <TituloPagina caminho="Vendas > Orçamentos">Orçamentos</TituloPagina>
 
-      {minhaMeta?.meta != null && (
-        <section aria-label="Minha meta do mês" className="space-y-2 rounded-md border border-border p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold">Minha meta do mês</h2>
-            <p className="text-sm tabular-nums">
-              {formatarMoeda(minhaMeta.realizado)} de {formatarMoeda(minhaMeta.meta)} · <strong>{(minhaMeta.percentual ?? 0).toLocaleString('pt-BR')}% atingido</strong>
-            </p>
-          </div>
-          <div className="h-2 overflow-hidden rounded bg-muted" aria-hidden="true">
-            <div
-              className={`h-full ${(minhaMeta.percentual ?? 0) >= 100 ? 'bg-emerald-600' : (minhaMeta.percentual ?? 0) >= 70 ? 'bg-amber-500' : 'bg-destructive'}`}
-              style={{ width: `${Math.min(100, minhaMeta.percentual ?? 0)}%` }}
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {(minhaMeta.percentual ?? 0) >= 100
-              ? 'Meta batida! Tudo o que vender agora passa da meta.'
-              : `Para bater a meta, venda em média ${formatarMoeda(minhaMeta.faltaPorDia ?? 0)} por dia até o fim do mês.`}
-          </p>
-        </section>
-      )}
+      <ReguaMetaVendedor dados={minhaMeta} />
 
       <section aria-label="Indicadores dos orçamentos" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Indicador rotulo="Em aberto" valor={String(indicadores.negociacao)} detalhe={formatarMoeda(indicadores.valorNegociacao)} />

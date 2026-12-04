@@ -68,13 +68,13 @@ export function entregaSemEndereco(prazoEntrega: string): boolean {
 
 /** Entregar e por encomenda exigem a observação interna (para a logística/compras). */
 export function exigeObservacaoInterna(prazoEntrega: unknown): boolean {
-  return prazoEntrega === 'entregar' || prazoEntrega === 'encomenda'
+  return prazoEntrega === 'entregar' || prazoEntrega === 'por_encomenda' || prazoEntrega === 'encomenda'
 }
 
 /** Mensagem de erro quando falta a observação interna obrigatória; null = ok. */
 export function faltaObservacaoInterna(prazoEntrega: unknown, observacao: unknown): string | null {
   if (!exigeObservacaoInterna(prazoEntrega) || String(observacao ?? '').trim()) return null
-  return `Preencha a observação interna: ela é obrigatória para ${prazoEntrega === 'entregar' ? 'entregar' : 'encomenda'}.`
+  return `Preencha a observação interna: ela é obrigatória para ${prazoEntrega === 'entregar' ? 'entregar' : 'por encomenda'}.`
 }
 
 export function entregaSemFrete(prazoEntrega: string): boolean {
@@ -143,6 +143,9 @@ export type OrcamentoLayout = {
   /** Acréscimo (+) ou desconto (−) da condição, em % sobre os produtos. */
   ajusteCondicaoPercentual?: number
   prazoEntrega: string
+  /** Entrega agendada (tipo "Entregar"): data AAAA-MM-DD e período manha/tarde. */
+  dataEntrega?: string
+  periodoEntrega?: string
   frete: string
   mensagem: string
   descontoTotal: number

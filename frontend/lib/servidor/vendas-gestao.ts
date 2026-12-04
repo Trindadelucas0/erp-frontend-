@@ -168,9 +168,20 @@ function metasDoBanco(banco: Banco): Record<string, MetaMes> {
   return (banco.metasVendas as Record<string, MetaMes> | undefined) ?? {}
 }
 
-/** Vendido no mês (produtos dos pedidos não cancelados, sem frete) menos as devoluções. */
-export function realizadoDoMes(banco: Banco, competencia: string): { geral: number; porVendedor: Record<string, number> } {
+/** Composição do mês de um vendedor: vendido em produtos, devoluções (abatem) e frete (fora da meta). */
+export type DetalheRealizado = { produtos: number; devolucoes: number; frete: number }
+
+/**
+ * Vendido no mês (produtos dos pedidos não cancelados, sem frete) menos as devoluções.
+ * `detalhePorVendedor` separa produtos, devoluções e o frete cobrado (que não conta na meta).
+ */
+export function realizadoDoMes(
+  banco: Banco,
+  competencia: string
+): { geral: number; porVendedor: Record<string, number>; detalhePorVendedor: Record<string, DetalheRealizado> } {
   const porVendedor: Record<string, number> = {}
+  const detalhe: Record<string, DetalheRealizado> = {}
+  const doVendedor = (vendedor: string) => (detalhe[vendedor] ??= { produtos: 0, devolucoes: 0, frete: 0 })
   let geral = 0
   const somar = (vendedor: string, valor: number) => {
     geral += valor
@@ -180,14 +191,28 @@ export function realizadoDoMes(banco: Banco, competencia: string): { geral: numb
   for (const p of pedidos) {
     if (p.status === 'cancelado' || !String(p.data ?? '').startsWith(competencia)) continue
     const valor = ((p.itens as Registro[] | undefined) ?? []).reduce((s, i) => s + num(i.total), 0)
-    somar(vendedorDoPedido(banco, p), valor)
+    const vendedor = vendedorDoPedido(banco, p)
+    somar(vendedor, valor)
+    if (vendedor) {
+      doVendedor(vendedor).produtos += valor
+      doVendedor(vendedor).frete += num(p.valorFrete)
+    }
   }
   for (const d of colecao(banco, 'devolucoesVenda')) {
     if (['cancelada', 'solicitada'].includes(String(d.status)) || !String(d.data ?? d.createdAt ?? '').startsWith(competencia)) continue
     const pedido = pedidos.find((x) => x.id === d.pedidoId)
-    somar(pedido ? vendedorDoPedido(banco, pedido) : '', -num(d.total ?? d.valorTotal))
+    const vendedor = pedido ? vendedorDoPedido(banco, pedido) : ''
+    const valor = num(d.total ?? d.valorTotal)
+    somar(vendedor, -valor)
+    if (vendedor) doVendedor(vendedor).devolucoes += valor
   }
-  return { geral: arred(geral), porVendedor: Object.fromEntries(Object.entries(porVendedor).map(([k, v]) => [k, arred(v)])) }
+  return {
+    geral: arred(geral),
+    porVendedor: Object.fromEntries(Object.entries(porVendedor).map(([k, v]) => [k, arred(v)])),
+    detalhePorVendedor: Object.fromEntries(
+      Object.entries(detalhe).map(([k, v]) => [k, { produtos: arred(v.produtos), devolucoes: arred(v.devolucoes), frete: arred(v.frete) }])
+    ),
+  }
 }
 
 async function tratarConfigMetas(metodo: string, query: URLSearchParams, corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta> {
@@ -250,8 +275,10 @@ async function minhaMeta(usuario: Registro): Promise<Resposta> {
   const competencia = hoje().slice(0, 7)
   const meta = metasDoBanco(banco)[competencia]
   const valor = meta?.porVendedor[String(usuario.id)] ?? null
-  const realizado = realizadoDoMes(banco, competencia).porVendedor[String(usuario.id)] ?? 0
-  return { corpo: { competencia, ...progresso(valor, realizado, competencia, hoje()) } }
+  const mes = realizadoDoMes(banco, competencia)
+  const realizado = mes.porVendedor[String(usuario.id)] ?? 0
+  const detalhe = mes.detalhePorVendedor[String(usuario.id)] ?? { produtos: 0, devolucoes: 0, frete: 0 }
+  return { corpo: { competencia, ...progresso(valor, realizado, competencia, hoje()), ...detalhe } }
 }
 
 // ─── Promoções ───────────────────────────────────────────────────────────────

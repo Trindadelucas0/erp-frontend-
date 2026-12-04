@@ -5,6 +5,17 @@ import { useRouterComTransicao as useRouter } from '@/components/compartilhado/p
 import { ArrowLeft, Copy, Eraser, ImageIcon, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
 import { createPortal } from 'react-dom'
+import {
+  OPCOES_PERIODO_ENTREGA,
+  PARAMETROS_VENDAS_PADRAO,
+  dataMaximaEntrega,
+  erroAgendamentoEntrega,
+  exigeAgendamento,
+  hojeDataCivil,
+  normalizarParametrosVendas,
+  rotuloAgendamento,
+  type ParametrosVendas,
+} from '@/lib/entrega-agendada'
 import { ModalFotoProduto, type FotoProdutoAberta } from '@/components/orcamentos/modal-foto-produto'
 import { ModalEnviarWhatsapp, type EnvioWhatsapp } from '@/components/orcamentos/modal-enviar-whatsapp'
 import { DocumentoOrcamento } from '@/components/orcamentos/documento-orcamento'
@@ -229,6 +240,24 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [erroPagamento, setErroPagamento] = useState('')
   const [carregandoPagamento, setCarregandoPagamento] = useState(true)
   const [prazosTexto, setPrazosTexto] = useState((iniciais?.orcamento.prazosBoleto ?? []).join('/'))
+  // Entrega agendada ("Entregar"): limite de dias de Configurações › Vendas › Parâmetros de vendas.
+  const [parametrosVendas, setParametrosVendas] = useState<ParametrosVendas>(PARAMETROS_VENDAS_PADRAO)
+  const [erroAgendamentoVisivel, setErroAgendamentoVisivel] = useState(false)
+  useEffect(() => {
+    void clienteHttp
+      .get<{ parametros: ParametrosVendas }>('/configuracoes/parametros-vendas')
+      .then(({ data }) => setParametrosVendas(normalizarParametrosVendas(data.parametros)))
+      .catch(() => undefined)
+  }, [])
+  const hojeCivil = hojeDataCivil()
+  const dataLimiteEntrega = dataMaximaEntrega(hojeCivil, parametrosVendas.diasMaximoEntrega)
+  const erroAgendamento = erroAgendamentoEntrega(
+    orcamento.prazoEntrega,
+    orcamento.dataEntrega,
+    orcamento.periodoEntrega,
+    hojeCivil,
+    parametrosVendas.diasMaximoEntrega
+  )
   const [envioWhatsapp, setEnvioWhatsapp] = useState<EnvioWhatsapp | null>(null)
   const fecharEnvioWhatsapp = useCallback(() => setEnvioWhatsapp(null), [])
   const [documentoImpressao, setDocumentoImpressao] = useState<DadosDocumentoOrcamento | null>(null)
@@ -737,6 +766,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       mostrarAviso(semObservacao, true)
       throw new ErroValidacaoOrcamento(semObservacao)
     }
+    if (erroAgendamento) {
+      setErroAgendamentoVisivel(true)
+      mostrarAviso(erroAgendamento, true)
+      document.getElementById('data-entrega')?.focus()
+      throw new ErroValidacaoOrcamento(erroAgendamento)
+    }
     const itemForaDoMultiplo = orcamento.itens.find((item) => avisoQuantidadeForaDoMultiplo(item))
     if (itemForaDoMultiplo) {
       const avisoQtd = avisoQuantidadeForaDoMultiplo(itemForaDoMultiplo) ?? 'Quantidade inválida'
@@ -1108,6 +1143,32 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             opcoes={opcoesTipoEntrega}
             disabled={bloqueado}
           />
+          {exigeAgendamento(orcamento.prazoEntrega) ? (
+            <>
+              <InputPadrao
+                rotulo={`Data da entrega (até ${rotuloAgendamento(dataLimiteEntrega, null)})`}
+                id="data-entrega"
+                name="data-entrega"
+                type="date"
+                obrigatorio
+                min={hojeCivil}
+                max={dataLimiteEntrega}
+                value={orcamento.dataEntrega ?? ''}
+                onChange={(e) => atualizar('dataEntrega', e.target.value)}
+                disabled={bloqueado}
+                mensagemDeErro={erroAgendamentoVisivel && erroAgendamento ? erroAgendamento : undefined}
+              />
+              <SelectPadrao
+                rotulo="Período da entrega"
+                obrigatorio
+                valor={orcamento.periodoEntrega ?? ''}
+                aoMudar={(valor) => atualizar('periodoEntrega', valor)}
+                opcoes={OPCOES_PERIODO_ENTREGA}
+                placeholder="Manhã ou tarde"
+                disabled={bloqueado}
+              />
+            </>
+          ) : null}
           {semFrete ? null : (
             <SelectPadrao
               rotulo="Frete"

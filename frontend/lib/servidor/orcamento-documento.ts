@@ -10,6 +10,7 @@ import {
   totalLinha,
   type ItemOrcamentoLayout,
 } from '@/lib/orcamento-layout'
+import { exigeAgendamento, rotuloAgendamento } from '@/lib/entrega-agendada'
 import { colecao, type Banco, type Registro } from './banco-json'
 
 const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
@@ -93,6 +94,9 @@ export function montarDocumentoOrcamento(banco: Banco, orcamento: Registro): Doc
     vendedor: texto(vendedor?.name),
     condicaoPagamento: rotuloCondicao(orcamento),
     tipoEntrega: OPCOES_TIPO_ENTREGA.find((o) => o.value === orcamento.prazoEntrega)?.label ?? texto(orcamento.prazoEntrega),
+    entregaAgendada: exigeAgendamento(orcamento.prazoEntrega)
+      ? rotuloAgendamento(orcamento.dataEntrega, orcamento.periodoEntrega)
+      : '',
     enderecoEntrega,
     itens: itens.map((i) => {
       const naCondicao = itemNaCondicao(i, ajuste)

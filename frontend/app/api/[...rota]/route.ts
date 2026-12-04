@@ -30,6 +30,12 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { faltaObservacaoInterna } from '@/lib/orcamento-layout'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
+import {
+  erroAgendamentoEntrega,
+  exigeAgendamento,
+  normalizarParametrosVendas,
+  validarParametrosVendas,
+} from '@/lib/entrega-agendada'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
@@ -165,6 +171,18 @@ function json(corpo: unknown, status = 200) {
 
 function erro(mensagem: string, status: number) {
   return json({ mensagem }, status)
+}
+
+/** Entrega "Entregar" sem data/período, ou fora do prazo de Parâmetros de vendas. */
+function erroAgendamentoDoOrcamento(banco: Banco, orcamento: Registro): string | null {
+  const { diasMaximoEntrega } = normalizarParametrosVendas(banco.parametrosVendas)
+  return erroAgendamentoEntrega(
+    orcamento.prazoEntrega,
+    orcamento.dataEntrega,
+    orcamento.periodoEntrega,
+    hojeLocalFinanceiro(),
+    diasMaximoEntrega
+  )
 }
 
 /** Desconto acima do limite: devolve o código e os percentuais para a tela pedir a liberação. */
@@ -408,6 +426,9 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     totalSt: itens.reduce((soma, item) => soma + item.valorSt, 0),
     // Entrega: endereço com o ponto marcado no mapa, para o motorista usar de referência.
     prazoEntrega: orcamento.prazoEntrega ?? null,
+    // Entrega agendada (só no tipo "Entregar"): data e período (manhã/tarde).
+    dataEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.dataEntrega ?? null : null,
+    periodoEntrega: exigeAgendamento(orcamento.prazoEntrega) ? orcamento.periodoEntrega ?? null : null,
     endereco: orcamento.endereco ?? null,
     calculoFrete: orcamento.calculoFrete ?? null,
     valorFrete: Number(orcamento.valorFrete) || 0,
@@ -878,6 +899,25 @@ async function rotaEspecial(
     }
   }
 
+  // Configurações › Vendas › Parâmetros de vendas (um único registro). Ler: qualquer pessoa logada
+  // (o orçamento usa o limite de dias da entrega); gravar: Configurações: editar.
+  if (caminho === 'configuracoes/parametros-vendas') {
+    if (metodo === 'GET') {
+      return json({ parametros: normalizarParametrosVendas((await lerBanco()).parametrosVendas) })
+    }
+    if (metodo === 'PUT' || metodo === 'PATCH') {
+      const salvo = normalizarParametrosVendas((await lerBanco()).parametrosVendas)
+      const proposta = { ...salvo, ...corpo }
+      const problema = validarParametrosVendas(proposta)
+      if (problema) return erro(problema, 400)
+      const novo = normalizarParametrosVendas(proposta)
+      await alterarBanco((banco) => {
+        banco.parametrosVendas = novo
+      })
+      return json({ parametros: novo, ok: true })
+    }
+  }
+
   // Configurações › Vendas: parametrização de custos e tributos da venda (um único registro).
   if (caminho === 'configuracoes/parametrizacao-custos') {
     if (metodo === 'GET') {
@@ -1118,6 +1158,8 @@ async function rotaEspecial(
           if ((o.status ?? 'em_aberto') !== 'em_aberto') return { erro: `O orçamento nº ${o.numero} já foi recebido ou fechado.`, status: 409 }
           const semObservacao = faltaObservacaoInterna(o.prazoEntrega, o.observacoes)
           if (semObservacao) return { erro: `Orçamento nº ${o.numero}: ${semObservacao}`, status: 400 }
+          const semAgendamento = erroAgendamentoDoOrcamento(banco, o)
+          if (semAgendamento) return { erro: `Orçamento nº ${o.numero}: ${semAgendamento}`, status: 400 }
           const noAto = momentoDaNota(o.prazoEntrega as string | null) === 'pagamento'
           // Vender reserva o disponível (físico − reservado por outros pedidos); encomenda não precisa de saldo.
           if (o.prazoEntrega !== 'encomenda') {
@@ -1265,6 +1307,8 @@ async function rotaEspecial(
         if ('erro' in conferido) return { falhaDesconto: conferido }
         const semObservacao = faltaObservacaoInterna(orcamento.prazoEntrega, orcamento.observacoes)
         if (semObservacao) return { erro: semObservacao, status: 400 }
+        const semAgendamento = erroAgendamentoDoOrcamento(banco, orcamento)
+        if (semAgendamento) return { erro: semAgendamento, status: 400 }
         const problemaPreco = vendaAbaixoDoCusto(banco, orcamento, usuario)
         if (problemaPreco) return { erro: problemaPreco, status: 409 }
         // Fechar o pedido reserva o estoque disponível (encomenda não precisa de saldo).

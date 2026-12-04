@@ -45,6 +45,12 @@ export function DocumentoOrcamento({ dados }: { dados: Dados }) {
           <dd className="font-medium">{dados.condicaoPagamento}</dd>
           <dt className="text-neutral-500">Entrega</dt>
           <dd className="font-medium">{dados.tipoEntrega || '—'}</dd>
+          {dados.entregaAgendada ? (
+            <>
+              <dt className="text-neutral-500">Data da entrega</dt>
+              <dd className="font-medium">{dados.entregaAgendada}</dd>
+            </>
+          ) : null}
           {dados.enderecoEntrega ? (
             <>
               <dt className="text-neutral-500">Endereço</dt>
