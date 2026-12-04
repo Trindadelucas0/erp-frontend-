@@ -7,6 +7,7 @@
  * ligados). Quem ainda não tem CPF entra pelo login antigo até o CPF ser cadastrado.
  */
 import { converterPermissaoAntiga, acessoEfetivo, type AcessoCargo, type AcessoPessoa } from '@/lib/acessos'
+import { limiteDoCargo } from '@/lib/descontos'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { alterarBanco, colecao, hashSenha, lerBanco, senhaBate, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
@@ -267,8 +268,8 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
       roles: [{ role: { name: ehAdmin ? 'admin' : String(cargo?.nome ?? 'sem-cargo') } }],
     },
     ehAdmin,
-    /** Limite de desconto do cargo em % (null = sem limite). */
-    descontoMaximo: !ehAdmin && typeof cargo?.descontoMaximo === 'number' ? (cargo.descontoMaximo as number) : null,
+    /** Limite de desconto em % (null = sem limite, só o Administrador; cargo em branco = 0). */
+    descontoMaximo: ehAdmin ? null : limiteDoCargo(cargo?.descontoMaximo),
     paginasPermitidas: ehAdmin ? paginasPermitidas : paginasPermitidas.filter((p) => acesso.paginas.includes(p.chave)),
     permissoesEfetivas: ehAdmin ? [] : acesso.permissoes,
     /** Detalhe por tela: itens bloqueados ("tela/item"). Ver lib/liberacoes. */

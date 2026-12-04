@@ -1779,7 +1779,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         aberto={modalDescontoAberto}
         itens={orcamento.itens.map((item) => itemNaCondicao(item, orcamento.ajusteCondicaoPercentual))}
         selecionados={itensSelecionados}
-        limite={perfil?.ehAdmin ? null : perfil?.descontoMaximo ?? null}
+        limite={perfil?.ehAdmin ? null : perfil?.descontoMaximo ?? 0}
         aoFechar={() => setModalDescontoAberto(false)}
         aoAplicar={aplicarDesconto}
       />

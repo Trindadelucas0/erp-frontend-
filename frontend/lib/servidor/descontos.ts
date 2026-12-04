@@ -7,6 +7,7 @@ import {
   CODIGO_DESCONTO_ACIMA,
   descontoDoOrcamento,
   formatarPercentual,
+  limiteDoCargo,
   passaDoLimite,
   textoDoLimite,
   type DescontoLiberado,
@@ -20,16 +21,14 @@ function hojeLocal() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Limite de desconto da pessoa em % (null = sem limite; Administrador nunca tem limite). */
+/** Limite de desconto da pessoa em % (null = sem limite, só o Administrador; cargo em branco = 0). */
 export function limiteDaPessoa(banco: Banco, pessoa: Registro | undefined): number | null {
   if (!pessoa) return null
   const cargo = colecao(banco, 'cargos').find((c) => c.id === pessoa.cargoId)
   const acesso = acessoEfetivo(cargo as { acesso?: Partial<AcessoCargo> } | undefined, pessoa as { acesso?: Partial<AcessoPessoa> })
   if (acesso.administrador) return null
-  const limite = cargo?.descontoMaximo
-  // Valor fora de 0–100 (gravado direto pela API) não vale: trata como 0, o mais seguro.
-  if (typeof limite !== 'number' || !Number.isFinite(limite)) return null
-  return limite >= 0 && limite <= 100 ? limite : 0
+  // Cargo sem limite preenchido (ou pessoa sem cargo): não permite desconto.
+  return limiteDoCargo(cargo?.descontoMaximo)
 }
 
 export type FalhaDesconto = {
@@ -73,7 +72,7 @@ export function conferirDesconto(
   const limiteDeQuemLibera = limiteDaPessoa(banco, pessoa)
   if (passaDoLimite(percentual, limiteDeQuemLibera)) {
     return {
-      erro: `${pessoa.nome} só pode liberar ${textoDoLimite(limiteDeQuemLibera)} de desconto; este orçamento tem ${formatarPercentual(percentual)}.`,
+      erro: `${pessoa.nome} não pode liberar este desconto (limite: ${textoDoLimite(limiteDeQuemLibera)}); este orçamento tem ${formatarPercentual(percentual)}.`,
       status: 403,
       codigo: CODIGO_DESCONTO_ACIMA,
       percentual,

@@ -24,7 +24,7 @@ import { ACESSO_CARGO_VAZIO, type AcessoCargo } from '@/lib/acessos'
 import { SeletorAcessos } from '@/components/pessoas/seletor-acessos'
 import { normalizarBloqueios } from '@/lib/liberacoes'
 import { Abas } from '@/components/ui/abas'
-import { lerLimiteDesconto, textoDoLimite } from '@/lib/descontos'
+import { lerLimiteDesconto, limiteDoCargo, textoDoLimite } from '@/lib/descontos'
 import { FUNCOES_LOGISTICA } from '@/lib/logistica'
 
 type FormCargo = Omit<Cargo, 'id' | 'acesso' | 'fixo'> & { acesso: AcessoCargo }
@@ -216,7 +216,7 @@ function ConteudoCargos() {
                   rotulo="Desconto máximo nas vendas (%)"
                   name="desconto-maximo"
                   inputMode="decimal"
-                  placeholder={form.acesso.administrador ? 'Sem limite (Administrador)' : 'Em branco = sem limite'}
+                  placeholder={form.acesso.administrador ? 'Sem limite (Administrador)' : 'Em branco = não permite desconto'}
                   value={form.acesso.administrador ? '' : descontoTexto}
                   disabled={form.acesso.administrador}
                   onChange={(e) => setDescontoTexto(e.target.value)}
@@ -225,7 +225,7 @@ function ConteudoCargos() {
                 <p className="text-xs text-muted-foreground">
                   {form.acesso.administrador
                     ? 'O Administrador não tem limite de desconto.'
-                    : 'Acima deste percentual, o orçamento só fecha com a liberação (CPF e senha) de alguém com limite maior.'}
+                    : 'Em branco, quem ocupa o cargo não pode dar desconto. Acima do percentual informado, o orçamento só fecha com a liberação (CPF e senha) de alguém com limite maior.'}
                 </p>
               </div>
               <fieldset className="space-y-2 rounded-md border border-border p-3">
@@ -441,7 +441,7 @@ function ConteudoCargos() {
                         {c.acesso?.administrador ? <BadgeStatus variante="info">Administrador</BadgeStatus> : <span className="text-muted-foreground">{resumoAcesso(c.acesso)}</span>}
                       </td>
                       <td className="px-2 py-2 text-muted-foreground">
-                        {c.acesso?.administrador ? 'Sem limite' : textoDoLimite(c.descontoMaximo).replace(/^./, (l) => l.toUpperCase())}
+                        {c.acesso?.administrador ? 'Sem limite' : textoDoLimite(limiteDoCargo(c.descontoMaximo)).replace(/^./, (l) => l.toUpperCase())}
                       </td>
                       <td className="px-2 py-2">
                         <BadgeStatus variante={qtdFuncionarios(c.id) ? 'ativo' : 'inativo'}>{qtdFuncionarios(c.id)}</BadgeStatus>

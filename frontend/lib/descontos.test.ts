@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { descontoDoOrcamento, lerLimiteDesconto, passaDoLimite, textoDoLimite } from './descontos'
+import { descontoDoOrcamento, lerLimiteDesconto, limiteDoCargo, passaDoLimite, textoDoLimite } from './descontos'
 
 describe('descontoDoOrcamento', () => {
   it('sem itens ou sem valor é 0', () => {
@@ -47,7 +47,15 @@ describe('passaDoLimite', () => {
 })
 
 describe('lerLimiteDesconto', () => {
-  it('em branco = sem limite', () => {
+  it('cargo em branco = não permite desconto', () => {
+    expect(limiteDoCargo(null)).toBe(0)
+    expect(limiteDoCargo(undefined)).toBe(0)
+    expect(limiteDoCargo(12)).toBe(12)
+    expect(limiteDoCargo(150)).toBe(0)
+    expect(passaDoLimite(1, limiteDoCargo(null))).toBe(true)
+    expect(textoDoLimite(limiteDoCargo(null))).toBe('não permite desconto')
+  })
+  it('em branco grava null', () => {
     expect(lerLimiteDesconto('  ')).toEqual({ valor: null, erro: '' })
   })
   it('aceita vírgula', () => {
