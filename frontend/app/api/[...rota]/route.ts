@@ -669,6 +669,37 @@ async function rotaEspecial(
     return json({ sku: String(maior + 1).padStart(6, '0') })
   }
 
+  // Foto do produto: guardada no próprio produto como data URL (já vem comprimida pela tela).
+  if (segmentos[0] === 'produtos' && segmentos[1] && segmentos[2] === 'foto') {
+    const id = segmentos[1]
+    const ehImagem = (v: unknown, max: number) => typeof v === 'string' && v.startsWith('data:image/') && v.length <= max
+    let falha: string | null = null
+    await alterarBanco((banco) => {
+      const produtos = colecao(banco, 'produtos')
+      const produto = produtos.find((p) => p.id === id)
+      if (!produto) return void (falha = 'Produto não encontrado.')
+      if (metodo === 'DELETE') {
+        produto.urlFotoPrincipal = null
+        produto.urlFotoMiniatura = null
+      } else if (metodo === 'POST' && segmentos[3] === 'copiar-de' && segmentos[4]) {
+        const origem = produtos.find((p) => p.id === segmentos[4])
+        if (!origem?.urlFotoPrincipal) return void (falha = 'O produto de origem não tem foto.')
+        produto.urlFotoPrincipal = origem.urlFotoPrincipal
+        produto.urlFotoMiniatura = origem.urlFotoMiniatura ?? null
+      } else if (metodo === 'POST' && !segmentos[3]) {
+        if (!ehImagem(corpo.principal, 3_000_000) || !ehImagem(corpo.miniatura, 500_000)) {
+          return void (falha = 'Foto inválida ou grande demais.')
+        }
+        produto.urlFotoPrincipal = corpo.principal
+        produto.urlFotoMiniatura = corpo.miniatura
+      } else {
+        return void (falha = 'Rota de foto desconhecida.')
+      }
+      produto.updatedAt = new Date().toISOString()
+    })
+    return falha ? erro(falha, falha === 'Produto não encontrado.' ? 404 : 400) : json({ ok: true })
+  }
+
   if (caminho === 'orcamentos/proximo-numero') {
     const banco = await lerBanco()
     return json({

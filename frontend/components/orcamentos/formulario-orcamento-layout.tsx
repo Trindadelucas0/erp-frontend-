@@ -68,6 +68,7 @@ import {
   itemNaCondicao,
   resumirOrcamento,
   rotuloStatusOrcamento,
+  formatarEstoque,
   rotuloSituacaoEstoque,
   situacaoEstoque,
   totalLinha,
@@ -250,6 +251,29 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const clienteEnderecoRef = useRef<ClienteLista | null>(null)
   const [produtoId, setProdutoId] = useState('')
   const [produtosBusca, setProdutosBusca] = useState<ProdutoOpcao[]>([])
+  // Itens salvos antes da foto (ou de orçamentos antigos) buscam a miniatura atual no cadastro do produto.
+  const miniaturasBuscadas = useRef(new Set<string>())
+  const idsSemMiniatura = orcamento.itens
+    .filter((i) => i.produtoId && !i.miniatura && !miniaturasBuscadas.current.has(i.produtoId))
+    .map((i) => i.produtoId as string)
+    .join(',')
+  useEffect(() => {
+    if (!idsSemMiniatura) return
+    for (const id of idsSemMiniatura.split(',')) {
+      miniaturasBuscadas.current.add(id)
+      clienteHttp
+        .get<{ produto: Record<string, unknown> }>(`/produtos/${id}`)
+        .then(({ data }) => {
+          const miniatura = typeof data.produto?.urlFotoMiniatura === 'string' ? data.produto.urlFotoMiniatura : ''
+          if (!miniatura) return
+          setOrcamento((atual) => ({
+            ...atual,
+            itens: atual.itens.map((i) => (i.produtoId === id && !i.miniatura ? { ...i, miniatura } : i)),
+          }))
+        })
+        .catch(() => {})
+    }
+  }, [idsSemMiniatura])
   const [carregandoProdutos, setCarregandoProdutos] = useState(false)
   const [modalFinalizadoAberto, setModalFinalizadoAberto] = useState(false)
   const [modalDescontoAberto, setModalDescontoAberto] = useState(false)
@@ -1125,7 +1149,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       aria-label="Selecionar todos os itens"
                     />
                   </th>
-                  <th className="min-w-72 px-2 py-2 font-medium">Produto</th>
+                  <th className="w-full min-w-96 px-2 py-2 font-medium">Produto</th>
                   <th className="px-2 py-2 font-medium">Estoque</th>
                   <th className="px-2 py-2 font-medium">Qtd.</th>
                   <th className="px-2 py-2 font-medium">Un.</th>
@@ -1166,11 +1190,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     <td className="px-2 py-2">
                       {(() => {
                         const situacao = situacaoEstoque(item.estoque, item.quantidade)
-                        // Só o ponto colorido; o texto fica no title (mouse) e para leitores de tela.
+                        // Ponto colorido + estoque atual; a explicação da cor fica no title e para leitores de tela.
                         const rotulo = rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)
                         return (
-                          <span className="flex justify-center" title={rotulo}>
-                            <span className={cn('size-3 rounded-full', classePontoEstoque(situacao))} aria-hidden />
+                          <span className="flex items-center gap-2 whitespace-nowrap" title={rotulo}>
+                            <span className={cn('size-3 shrink-0 rounded-full', classePontoEstoque(situacao))} aria-hidden />
+                            <span className="tabular-nums" aria-hidden>
+                              {item.estoque != null ? `${formatarEstoque(item.estoque)} ${item.unidade.toLowerCase()}.` : '—'}
+                            </span>
                             <span className="sr-only">{rotulo}</span>
                           </span>
                         )
@@ -1195,6 +1222,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         }}
                         className={cn(
                           classesCampoCompacto,
+                          'w-20 text-right',
                           avisoQuantidadeForaDoMultiplo(item) && 'border-destructive'
                         )}
                         valor={item.quantidade}
@@ -1305,7 +1333,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               )}
               <div className="flex justify-between gap-3">
                 <dt>Outras despesas</dt>
-                <dd><CampoDecimal id="orcamento-outras-despesas" name="outras-despesas" aria-label="Outras despesas" className={cn(classesCampoCompacto, 'w-28 text-right')} disabled={bloqueado} valor={orcamento.outrasDespesas} aoMudar={(v) => atualizar('outrasDespesas', v)} /></dd>
+                {/* Só mostra o valor; o vendedor não preenche outras despesas. */}
+                <dd className="tabular-nums">{formatarMoeda(orcamento.outrasDespesas)}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt>Total de ST</dt>
