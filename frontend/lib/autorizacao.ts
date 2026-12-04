@@ -107,7 +107,7 @@ function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   if (acao === 'aprovacao' || acao === 'aprovar') return 'approve'
   if (metodo === 'DELETE') return 'delete'
   if (metodo === 'POST' && !segmentos[1]) return 'create'
-  if (segmentos[0] === 'orcamentos' && acao === 'finalizar') return 'create'
+  if (segmentos[0] === 'orcamentos' && (acao === 'finalizar' || acao === 'copiar')) return 'create'
   return 'edit'
 }
 

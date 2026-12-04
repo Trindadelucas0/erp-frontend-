@@ -10,7 +10,9 @@
  *   POST|PUT|DELETE /promocoes[/:id]           → Administrador; preço nunca abaixo do custo
  *   Orçamentos e pedidos de venda: o vendedor só vê e mexe nos dele (Administrador e
  *   demais cargos veem todos).
- *   POST /orcamentos/:id/crm                   → { etapa?, proximoContato?, texto? }
+ *   GET  /orcamentos/outros-vendedores?q=      → resumo dos orçamentos dos outros vendedores (para copiar)
+ *   POST /orcamentos/:id/copiar                → cópia do orçamento de outro vendedor para quem está logado
+ *   POST /orcamentos/:id/crm                  → { etapa?, proximoContato?, texto? }
  *   POST /orcamentos/:id/perder                → { motivo, detalhe } justificativa obrigatória
  *   POST /orcamentos/:id/reabrir               → volta para negociação: validade padrão a partir de
  *                                                hoje e preços atualizados pelo cadastro atual
@@ -46,7 +48,8 @@ import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrca
 import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
 import { saldosDoProduto } from '@/lib/servidor/estoque'
 import { montarPerfilPessoa } from '@/lib/servidor/acessos'
-import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { alterarBanco, colecao, lerBanco, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { montarCopiaOrcamento, orcamentoCombinaBusca, type ResumoOrcamentoOutroVendedor } from '@/lib/vendas/copiar-orcamento'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -91,6 +94,13 @@ function filtrarParametros(lista: Registro[], params: URLSearchParams): Registro
     saida = saida.filter((i) => String(i[chave]) === valor)
   })
   return saida
+}
+
+/** Nome de quem é o orçamento (funcionário ou usuário); '—' quando não acha. */
+function nomeDaPessoa(banco: Banco, id: string): string {
+  if (!id) return '—'
+  const pessoa = colecao(banco, 'funcionarios').find((x) => x.id === id) ?? colecao(banco, 'usuarios').find((x) => x.id === id)
+  return String(pessoa?.nome ?? pessoa?.name ?? '—')
 }
 
 function semSegredos<T>(v: T): T {
@@ -372,6 +382,71 @@ async function tratarOrcamento(
   const banco = await lerBanco()
   const restrito = ehVendedorRestrito(banco, usuario)
   const orcamentos = colecao(banco, 'orcamentos')
+
+  // Busca nos orçamentos dos outros vendedores, só para copiar (resumo, sem os itens).
+  if (metodo === 'GET' && id === 'outros-vendedores' && !acao) {
+    const termo = String(query.get('q') ?? '')
+    const lista = orcamentos
+      .filter((o) => donoDoOrcamento(o) !== usuario.id && o.status !== 'convertido' && orcamentoCombinaBusca(o, termo))
+      .sort((a, b) => (Number(b.numero) || 0) - (Number(a.numero) || 0))
+      .slice(0, 30)
+      .map(
+        (o): ResumoOrcamentoOutroVendedor => ({
+          id: String(o.id),
+          numero: String(o.numero ?? ''),
+          data: String(o.data ?? ''),
+          validade: o.validade ? String(o.validade) : null,
+          status: String(o.status ?? ''),
+          clienteNome: String(o.clienteNome ?? ''),
+          cnpj: o.cnpj ? String(o.cnpj) : null,
+          vendedorNome: nomeDaPessoa(banco, donoDoOrcamento(o)),
+          total: num(o.total),
+        })
+      )
+    return { corpo: { orcamentos: lista } }
+  }
+
+  // Copiar orçamento de outro vendedor: a cópia fica com quem está logado; o original não muda.
+  if (metodo === 'POST' && id && acao === 'copiar') {
+    let erro = ''
+    const copia = await alterarBanco((b) => {
+      const lista = colecao(b, 'orcamentos')
+      const origem = lista.find((x) => x.id === id)
+      if (!origem) {
+        erro = 'Orçamento não encontrado.'
+        return null
+      }
+      if (donoDoOrcamento(origem) === usuario.id) {
+        erro = 'Este orçamento já é seu. Abra-o pela lista.'
+        return null
+      }
+      if (origem.status === 'convertido') {
+        erro = `O orçamento nº ${origem.numero} já virou pedido de venda.`
+        return null
+      }
+      const dia = hoje()
+      const agora = new Date().toISOString()
+      const nova: Registro = {
+        ...montarCopiaOrcamento(origem, {
+          hoje: dia,
+          validade: validadeAPartirDeHoje(dia, normalizarParametrizacao(b.parametrizacaoCustos).validadeOrcamentoDias),
+          usuarioId: String(usuario.id),
+          quem: String(usuario.nome ?? usuario.id),
+          vendedorOrigemNome: nomeDaPessoa(b, donoDoOrcamento(origem)),
+          novoId,
+        }),
+        id: novoId(),
+        numero: String(proximoNumero(b, 'orcamentos', lista)),
+        createdAt: agora,
+        updatedAt: agora,
+      }
+      lista.push(nova)
+      return nova
+    })
+    if (!copia) return falha(erro || 'Não foi possível copiar o orçamento.', erro === 'Orçamento não encontrado.' ? 404 : 409)
+    return { corpo: { orcamento: semSegredos([copia])[0] }, status: 201 }
+  }
+
   // Rotas de apoio (/orcamentos/proximo-numero etc.) seguem para o tratamento normal.
   const orcamento = id ? orcamentos.find((o) => o.id === id) : undefined
   if (id && !orcamento) return null

@@ -11,7 +11,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
-import { FileText, History, MessageSquarePlus, Plus, RotateCcw, ShoppingCart, ThumbsDown } from 'lucide-react'
+import { ModalCopiarOrcamento } from '@/components/orcamentos/modal-copiar-orcamento'
+import { Copy, FileText, History, MessageSquarePlus, Plus, RotateCcw, ShoppingCart, ThumbsDown } from 'lucide-react'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
@@ -100,6 +101,8 @@ function ConteudoDaPagina() {
   const roteador = useRouter()
   const { perfil } = useSessaoDoUsuario()
   const podeAprovar = usePermissao('vendas:approve')
+  const podeCriar = usePermissao('vendas:create')
+  const [copiarAberto, setCopiarAberto] = useState(false)
   const [busca, setBusca] = useState('')
   const [orcamentos, setOrcamentos] = useState<Orcamento[]>([])
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
@@ -558,7 +561,26 @@ function ConteudoDaPagina() {
             </table>
           </div>
         )}
+
+        {podeCriar && (
+          <div className="mt-4 flex justify-start border-t border-border pt-4 print:hidden">
+            <Button type="button" variant="outline" name="copiar-orcamento-outro-vendedor" onClick={() => setCopiarAberto(true)}>
+              <Copy className="mr-1 inline size-4" aria-hidden />
+              Copiar orçamento de outro vendedor
+            </Button>
+          </div>
+        )}
       </CardPadrao>
+
+      <ModalCopiarOrcamento
+        aberto={copiarAberto}
+        aoFechar={() => setCopiarAberto(false)}
+        aoCopiar={(copia) => {
+          setCopiarAberto(false)
+          // Abre a cópia para o vendedor conferir e fechar o pedido.
+          roteador.push(`/orcamentos/${copia.id}`)
+        }}
+      />
 
       <Modal
         aberto={!!contato}

@@ -24,6 +24,9 @@ describe('autorizarRota', () => {
     // Link para o cliente é leitura: não exige vendas:edit.
     expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['orcamentos', 'orc-1', 'link-cliente'])).toBe('')
     expect(autorizarRota({ ...vendedor, permissoes: [] }, 'POST', ['orcamentos', 'orc-1', 'desconto'])).toMatch(/vendas:edit/)
+    // Copiar orçamento de outro vendedor cria um orçamento: exige vendas:create.
+    expect(autorizarRota({ ...vendedor, permissoes: ['vendas:create'] }, 'POST', ['orcamentos', 'orc-1', 'copiar'])).toBe('')
+    expect(autorizarRota({ ...vendedor, permissoes: ['vendas:edit'] }, 'POST', ['orcamentos', 'orc-1', 'copiar'])).toMatch(/vendas:create/)
   })
 
   it('leitura de dados sensíveis exige a tela', () => {
