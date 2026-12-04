@@ -357,21 +357,22 @@ export type SituacaoEstoque = 'ok' | 'baixo' | 'sem' | 'desconhecido'
 /**
  * Ponto colorido da coluna Estoque:
  * vermelho ('sem') = a quantidade passa do estoque;
- * laranja ('baixo') = cobre a quantidade, mas há menos de 2 unidades em estoque;
+ * laranja ('baixo') = cobre a quantidade, mas sobram menos de 2 unidades depois do pedido;
  * verde ('ok') = estoque ok.
  */
 export function situacaoEstoque(estoque: number | null, quantidade: number): SituacaoEstoque {
   if (estoque == null) return 'desconhecido'
   if (quantidade > estoque || estoque <= 0) return 'sem'
-  if (estoque < 2) return 'baixo'
+  if (estoque - quantidade < 2) return 'baixo'
   return 'ok'
 }
 
-export function rotuloSituacaoEstoque(situacao: SituacaoEstoque, estoque: number | null): string {
+export function rotuloSituacaoEstoque(situacao: SituacaoEstoque, estoque: number | null, quantidade = 0): string {
   if (situacao === 'desconhecido') return 'Estoque não informado'
   const qtd = `${(estoque ?? 0).toLocaleString('pt-BR')} em estoque`
   if (situacao === 'sem') return `Passa do estoque (${qtd})`
-  if (situacao === 'baixo') return `Menos de 2 em estoque (${qtd})`
+  const sobra = Math.round(((estoque ?? 0) - quantidade) * 1000) / 1000
+  if (situacao === 'baixo') return `Sobram ${sobra.toLocaleString('pt-BR')} depois do pedido (${qtd})`
   return `Estoque ok (${qtd})`
 }
 

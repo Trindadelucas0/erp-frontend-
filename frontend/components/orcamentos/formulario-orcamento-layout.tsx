@@ -1167,7 +1167,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       {(() => {
                         const situacao = situacaoEstoque(item.estoque, item.quantidade)
                         // Só o ponto colorido; o texto fica no title (mouse) e para leitores de tela.
-                        const rotulo = rotuloSituacaoEstoque(situacao, item.estoque)
+                        const rotulo = rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)
                         return (
                           <span className="flex justify-center" title={rotulo}>
                             <span className={cn('size-3 rounded-full', classePontoEstoque(situacao))} aria-hidden />

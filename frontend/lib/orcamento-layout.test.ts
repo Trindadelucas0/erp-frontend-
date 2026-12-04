@@ -229,13 +229,14 @@ describe('situacaoEstoque (ponto da coluna Estoque)', () => {
     expect(situacaoEstoque(38, 45)).toBe('sem')
     expect(situacaoEstoque(0, 1)).toBe('sem')
   })
-  it('laranja quando cobre a quantidade mas há menos de 2 em estoque', () => {
+  it('laranja quando cobre a quantidade mas sobram menos de 2 depois do pedido', () => {
     expect(situacaoEstoque(1, 1)).toBe('baixo')
-    expect(situacaoEstoque(1.5, 1)).toBe('baixo')
+    expect(situacaoEstoque(3, 2)).toBe('baixo')
+    expect(situacaoEstoque(38, 37)).toBe('baixo')
   })
-  it('verde quando o estoque está ok', () => {
+  it('verde quando sobram 2 ou mais', () => {
     expect(situacaoEstoque(112, 1)).toBe('ok')
-    expect(situacaoEstoque(2, 2)).toBe('ok')
+    expect(situacaoEstoque(4, 2)).toBe('ok')
   })
   it('sem estoque informado', () => {
     expect(situacaoEstoque(null, 1)).toBe('desconhecido')
