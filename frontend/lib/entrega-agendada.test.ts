@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   erroAgendamentoEntrega,
+  erroClienteSemCadastro,
   hojeDataCivil,
   normalizarParametrosVendas,
   rotuloAgendamento,
@@ -33,8 +34,12 @@ describe('erroAgendamentoEntrega', () => {
 
 describe('parâmetros de vendas', () => {
   it('padrão de 30 dias e validação de 0 a 365 inteiros', () => {
-    expect(normalizarParametrosVendas(undefined)).toEqual({ diasMaximoEntrega: 30 })
-    expect(normalizarParametrosVendas({ diasMaximoEntrega: 7 })).toEqual({ diasMaximoEntrega: 7 })
+    expect(normalizarParametrosVendas(undefined)).toEqual({ diasMaximoEntrega: 30, permitirClienteSemCadastro: true })
+    expect(normalizarParametrosVendas({ diasMaximoEntrega: 7, permitirClienteSemCadastro: false })).toEqual({
+      diasMaximoEntrega: 7,
+      permitirClienteSemCadastro: false,
+    })
+    expect(validarParametrosVendas({ diasMaximoEntrega: 5, permitirClienteSemCadastro: 'sim' })).not.toBeNull()
     expect(validarParametrosVendas({ diasMaximoEntrega: 15 })).toBeNull()
     expect(validarParametrosVendas({ diasMaximoEntrega: 1.5 })).not.toBeNull()
     expect(validarParametrosVendas({ diasMaximoEntrega: -1 })).not.toBeNull()
@@ -59,5 +64,24 @@ describe('rótulos e corpo', () => {
     expect([entregar.dataEntrega, entregar.periodoEntrega]).toEqual(['2026-12-10', 'tarde'])
     const retirar = montarCorpoOrcamento({ ...base, prazoEntrega: 'a_retirar' }, vazio, '', '')
     expect([retirar.dataEntrega, retirar.periodoEntrega]).toEqual([null, null])
+  })
+})
+
+describe('Permitir vender para cliente sem cadastro', () => {
+  const sim = { diasMaximoEntrega: 30, permitirClienteSemCadastro: true }
+  const nao = { diasMaximoEntrega: 30, permitirClienteSemCadastro: false }
+
+  it('sim: aceita cliente digitado', () => {
+    expect(erroClienteSemCadastro(sim, { clienteCodigo: '', clienteNome: 'João' }, true)).toBeNull()
+  })
+
+  it('não: recusa cliente digitado e aceita cliente do cadastro', () => {
+    expect(erroClienteSemCadastro(nao, { clienteCodigo: '', clienteNome: 'João' })).not.toBeNull()
+    expect(erroClienteSemCadastro(nao, { clienteCodigo: '123.456.789-09', clienteNome: 'João' })).toBeNull()
+  })
+
+  it('não: rascunho sem cliente grava, mas não fecha', () => {
+    expect(erroClienteSemCadastro(nao, { clienteCodigo: '', clienteNome: '' })).toBeNull()
+    expect(erroClienteSemCadastro(nao, { clienteCodigo: '', clienteNome: '' }, true)).not.toBeNull()
   })
 })

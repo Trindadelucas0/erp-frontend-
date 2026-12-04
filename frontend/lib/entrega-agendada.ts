@@ -14,15 +14,21 @@ export const OPCOES_PERIODO_ENTREGA: ReadonlyArray<{ value: PeriodoEntrega; labe
 export type ParametrosVendas = {
   /** Quantos dias à frente (contando de hoje) a entrega pode ser agendada. */
   diasMaximoEntrega: number
+  /** Se não, o orçamento só aceita cliente escolhido do cadastro (sem “Digitar”). */
+  permitirClienteSemCadastro: boolean
 }
 
-export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = { diasMaximoEntrega: 30 }
+export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = { diasMaximoEntrega: 30, permitirClienteSemCadastro: true }
 
 export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
   const obj = (bruto && typeof bruto === 'object' ? bruto : {}) as Record<string, unknown>
   const dias = Number(obj.diasMaximoEntrega)
   return {
     diasMaximoEntrega: Number.isInteger(dias) && dias >= 0 ? dias : PARAMETROS_VENDAS_PADRAO.diasMaximoEntrega,
+    permitirClienteSemCadastro:
+      typeof obj.permitirClienteSemCadastro === 'boolean'
+        ? obj.permitirClienteSemCadastro
+        : PARAMETROS_VENDAS_PADRAO.permitirClienteSemCadastro,
   }
 }
 
@@ -33,7 +39,29 @@ export function validarParametrosVendas(bruto: unknown): string | null {
   if (!Number.isInteger(dias) || dias < 0 || dias > 365) {
     return 'A quantidade de dias máximo para entrega deve ser um número inteiro de 0 a 365.'
   }
+  if (obj.permitirClienteSemCadastro !== undefined && typeof obj.permitirClienteSemCadastro !== 'boolean') {
+    return 'Escolha se é permitido vender para cliente sem cadastro: sim ou não.'
+  }
   return null
+}
+
+export const MENSAGEM_CLIENTE_SEM_CADASTRO =
+  'Venda só para cliente cadastrado: escolha o cliente em “Buscar cliente” (Configurações › Vendas › Parâmetros de vendas).'
+
+/**
+ * Cliente digitado (sem código do cadastro) quando os parâmetros não permitem.
+ * `exigirCliente`: no fechamento/recebimento, orçamento sem cliente também é recusado.
+ */
+export function erroClienteSemCadastro(
+  parametros: ParametrosVendas,
+  orcamento: Record<string, unknown>,
+  exigirCliente = false
+): string | null {
+  if (parametros.permitirClienteSemCadastro) return null
+  const codigo = typeof orcamento.clienteCodigo === 'string' ? orcamento.clienteCodigo.trim() : ''
+  if (codigo) return null
+  const nome = typeof orcamento.clienteNome === 'string' ? orcamento.clienteNome.trim() : ''
+  return nome || exigirCliente ? MENSAGEM_CLIENTE_SEM_CADASTRO : null
 }
 
 export function exigeAgendamento(prazoEntrega: unknown): boolean {

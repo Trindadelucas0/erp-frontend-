@@ -7,6 +7,7 @@ import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pe
 import { createPortal } from 'react-dom'
 import {
   OPCOES_PERIODO_ENTREGA,
+  MENSAGEM_CLIENTE_SEM_CADASTRO,
   PARAMETROS_VENDAS_PADRAO,
   dataMaximaEntrega,
   erroAgendamentoEntrega,
@@ -219,9 +220,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [observacoes, setObservacoes] = useState(iniciais?.observacoes ?? '')
   const [mostrarErroObservacao, setMostrarErroObservacao] = useState(false)
   const [mensagemCep, setMensagemCep] = useState('')
-  const [modoCliente, setModoCliente] = useState<ModoClienteOrcamento>(() =>
-    modoClienteDoOrcamento((iniciais?.orcamento ?? orcamentoEmBranco()).clienteCodigo)
-  )
+  const [modoCliente, setModoCliente] = useState<ModoClienteOrcamento>(() => {
+    const inicial = iniciais?.orcamento ?? orcamentoEmBranco()
+    return modoClienteDoOrcamento(inicial.clienteCodigo, inicial.clienteNome)
+  })
   const [clientes, setClientes] = useState<ClienteLista[]>([])
   const [clientesConsultados, setClientesConsultados] = useState(false)
   const [buscaCliente, setBuscaCliente] = useState('')
@@ -526,7 +528,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setObservacoes(dados.observacoes)
     const digitos = dados.endereco.cep.replace(/\D/g, '')
     cepConsultado.current = digitos.length === 8 ? digitos : null
-    setModoCliente(modoClienteDoOrcamento(dados.orcamento.clienteCodigo))
+    setModoCliente(modoClienteDoOrcamento(dados.orcamento.clienteCodigo, dados.orcamento.clienteNome))
   }
 
   function trocarModoCliente(proximo: ModoClienteOrcamento) {
@@ -963,15 +965,17 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           </Button>
         }
       >
-        <div className="mb-3 flex gap-2 print:hidden">
-          <Button
-            type="button"
-            size="sm"
-            variant={modoCliente === 'digitar' ? 'default' : 'outline'}
-            onClick={() => trocarModoCliente('digitar')}
-          >
-            Digitar
-          </Button>
+        <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
+          {(parametrosVendas.permitirClienteSemCadastro || modoCliente === 'digitar') && (
+            <Button
+              type="button"
+              size="sm"
+              variant={modoCliente === 'digitar' ? 'default' : 'outline'}
+              onClick={() => trocarModoCliente('digitar')}
+            >
+              Digitar
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -980,6 +984,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           >
             Buscar cliente
           </Button>
+          {!parametrosVendas.permitirClienteSemCadastro && modoCliente === 'digitar' && !bloqueado && (
+            <p role="alert" className="text-sm text-destructive">{MENSAGEM_CLIENTE_SEM_CADASTRO}</p>
+          )}
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
           <div className="relative xl:col-span-2" ref={zonaClienteRef} {...zonaCliente}>

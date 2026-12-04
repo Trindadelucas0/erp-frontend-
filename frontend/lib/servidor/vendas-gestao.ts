@@ -35,6 +35,7 @@ import {
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { erroProdutosRepetidos } from '@/lib/orcamento-layout'
 import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
+import { erroClienteSemCadastro, normalizarParametrosVendas } from '@/lib/entrega-agendada'
 import {
   atualizarPrecosDoOrcamento,
   descreverAlteracoes,
@@ -464,6 +465,9 @@ async function tratarOrcamento(
   if ((metodo === 'POST' && !id) || ((metodo === 'PUT' || metodo === 'PATCH') && id && !acao)) {
     const erroRepetido = Array.isArray(corpo.itens) ? erroProdutosRepetidos(corpo.itens as { produtoId?: string | null; descricao?: string }[]) : ''
     if (erroRepetido) return falha(erroRepetido)
+    // Parâmetros de vendas: cliente digitado (sem cadastro) só se for permitido.
+    const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), corpo)
+    if (semCadastro) return falha(semCadastro)
   }
 
   if (metodo === 'POST' && !id) {

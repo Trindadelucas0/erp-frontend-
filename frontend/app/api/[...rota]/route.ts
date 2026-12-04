@@ -32,6 +32,7 @@ import { faltaObservacaoInterna } from '@/lib/orcamento-layout'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
 import {
   erroAgendamentoEntrega,
+  erroClienteSemCadastro,
   exigeAgendamento,
   normalizarParametrosVendas,
   validarParametrosVendas,
@@ -1160,6 +1161,8 @@ async function rotaEspecial(
           if (semObservacao) return { erro: `Orçamento nº ${o.numero}: ${semObservacao}`, status: 400 }
           const semAgendamento = erroAgendamentoDoOrcamento(banco, o)
           if (semAgendamento) return { erro: `Orçamento nº ${o.numero}: ${semAgendamento}`, status: 400 }
+          const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), o, true)
+          if (semCadastro) return { erro: `Orçamento nº ${o.numero}: ${semCadastro}`, status: 400 }
           const noAto = momentoDaNota(o.prazoEntrega as string | null) === 'pagamento'
           // Vender reserva o disponível (físico − reservado por outros pedidos); encomenda não precisa de saldo.
           if (o.prazoEntrega !== 'encomenda') {
@@ -1309,6 +1312,8 @@ async function rotaEspecial(
         if (semObservacao) return { erro: semObservacao, status: 400 }
         const semAgendamento = erroAgendamentoDoOrcamento(banco, orcamento)
         if (semAgendamento) return { erro: semAgendamento, status: 400 }
+        const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), orcamento, true)
+        if (semCadastro) return { erro: semCadastro, status: 400 }
         const problemaPreco = vendaAbaixoDoCusto(banco, orcamento, usuario)
         if (problemaPreco) return { erro: problemaPreco, status: 409 }
         // Fechar o pedido reserva o estoque disponível (encomenda não precisa de saldo).

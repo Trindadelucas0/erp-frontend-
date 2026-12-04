@@ -62,10 +62,10 @@ type SecaoLogistica = 'unidades' | 'veiculos' | 'frete'
 type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes' | 'parametros'
 
 const ABAS_VENDAS = [
+  { id: 'parametros', rotulo: 'Parâmetros de vendas' },
   { id: 'parametrizacao', rotulo: 'Parametrização de custos' },
   { id: 'metas', rotulo: 'Metas de Vendas' },
   { id: 'promocoes', rotulo: 'Promoções' },
-  { id: 'parametros', rotulo: 'Parâmetros de vendas' },
 ]
 
 // Usuários e papéis saíram daqui: usuários = funcionários com acesso (Cadastros ›

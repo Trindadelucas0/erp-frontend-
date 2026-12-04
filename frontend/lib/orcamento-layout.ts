@@ -560,8 +560,10 @@ export const CLIENTE_ORCAMENTO_VAZIO: DadosClienteOrcamento = {
   contato: '',
 }
 
-export function modoClienteDoOrcamento(clienteCodigo: string): ModoClienteOrcamento {
-  return clienteCodigo.trim() ? 'buscar' : 'digitar'
+/** Padrão é buscar no cadastro; só abre em digitação quando o cliente foi digitado (nome sem código). */
+export function modoClienteDoOrcamento(clienteCodigo: string, clienteNome = ''): ModoClienteOrcamento {
+  if (clienteCodigo.trim()) return 'buscar'
+  return clienteNome.trim() ? 'digitar' : 'buscar'
 }
 
 export function aplicarClienteNoOrcamento(cliente: ClienteCadastroOrcamento): DadosClienteOrcamento {

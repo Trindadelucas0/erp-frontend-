@@ -108,9 +108,13 @@ describe('vendedorIdNovoOrcamento', () => {
 })
 
 describe('modoClienteDoOrcamento', () => {
-  it('trata código vazio como digitação manual', () => {
-    expect(modoClienteDoOrcamento('')).toBe('digitar')
-    expect(modoClienteDoOrcamento('   ')).toBe('digitar')
+  it('orçamento sem cliente abre em busca', () => {
+    expect(modoClienteDoOrcamento('')).toBe('buscar')
+    expect(modoClienteDoOrcamento('   ', '  ')).toBe('buscar')
+  })
+
+  it('cliente digitado sem código abre em digitação', () => {
+    expect(modoClienteDoOrcamento('', 'João da Silva')).toBe('digitar')
   })
 
   it('trata código preenchido como busca', () => {
