@@ -354,11 +354,25 @@ export function separarImportados<T extends { produtoId: string; quantidade: num
 
 export type SituacaoEstoque = 'ok' | 'baixo' | 'sem' | 'desconhecido'
 
+/**
+ * Ponto colorido da coluna Estoque:
+ * vermelho ('sem') = a quantidade passa do estoque;
+ * laranja ('baixo') = cobre a quantidade, mas há menos de 2 unidades em estoque;
+ * verde ('ok') = estoque ok.
+ */
 export function situacaoEstoque(estoque: number | null, quantidade: number): SituacaoEstoque {
   if (estoque == null) return 'desconhecido'
-  if (estoque <= 0) return 'sem'
-  if (estoque < quantidade) return 'baixo'
+  if (quantidade > estoque || estoque <= 0) return 'sem'
+  if (estoque < 2) return 'baixo'
   return 'ok'
+}
+
+export function rotuloSituacaoEstoque(situacao: SituacaoEstoque, estoque: number | null): string {
+  if (situacao === 'desconhecido') return 'Estoque não informado'
+  const qtd = `${(estoque ?? 0).toLocaleString('pt-BR')} em estoque`
+  if (situacao === 'sem') return `Passa do estoque (${qtd})`
+  if (situacao === 'baixo') return `Menos de 2 em estoque (${qtd})`
+  return `Estoque ok (${qtd})`
 }
 
 export function rotuloStatusOrcamento(status: string): string {

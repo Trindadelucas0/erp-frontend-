@@ -62,14 +62,13 @@ import {
   faltaObservacaoInterna,
   opcoesTipoEntregaOrcamento,
   opcoesVendedorOrcamento,
-  formatarEstoque,
-  formatarPrecoUnitario,
   formatarQuantidade,
   itemOrcamentoVazio,
   modoClienteDoOrcamento,
   itemNaCondicao,
   resumirOrcamento,
   rotuloStatusOrcamento,
+  rotuloSituacaoEstoque,
   situacaoEstoque,
   totalLinha,
   valorLiquidoUnitario,
@@ -1130,8 +1129,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                   <th className="px-2 py-2 font-medium">Estoque</th>
                   <th className="px-2 py-2 font-medium">Qtd.</th>
                   <th className="px-2 py-2 font-medium">Un.</th>
-                  <th className="px-2 py-2 font-medium">Preço unit. (R$)</th>
-                  <th className="px-2 py-2 font-medium">Valor líquido (R$)</th>
+                  <th className="px-2 py-2 font-medium">Preço unit.</th>
                   <th className="px-2 py-2 font-medium">Valor ST (R$)</th>
                   <th className="px-2 py-2 font-medium">Total (R$)</th>
                   <th className="px-2 py-2 font-medium print:hidden">Ações</th>
@@ -1168,37 +1166,13 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     <td className="px-2 py-2">
                       {(() => {
                         const situacao = situacaoEstoque(item.estoque, item.quantidade)
-                        const rotulo =
-                          situacao === 'ok'
-                            ? 'Em estoque'
-                            : situacao === 'baixo'
-                              ? 'Estoque baixo'
-                              : situacao === 'sem'
-                                ? 'Sem estoque'
-                                : '—'
+                        // Só o ponto colorido; o texto fica no title (mouse) e para leitores de tela.
+                        const rotulo = rotuloSituacaoEstoque(situacao, item.estoque)
                         return (
-                          <div className="flex items-start gap-2">
-                            <span
-                              className={cn('mt-1 size-2 shrink-0 rounded-full', classePontoEstoque(situacao))}
-                              aria-hidden
-                            />
-                            <div>
-                              <p
-                                className={cn(
-                                  situacao === 'sem' && 'text-destructive',
-                                  situacao === 'baixo' && 'text-amber-700',
-                                  situacao === 'ok' && 'text-emerald-700'
-                                )}
-                              >
-                                {rotulo}
-                              </p>
-                              {item.estoque != null ? (
-                                <p className="text-xs text-muted-foreground tabular-nums">
-                                  {formatarEstoque(item.estoque)} {item.unidade.toLowerCase()}.
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
+                          <span className="flex justify-center" title={rotulo}>
+                            <span className={cn('size-3 rounded-full', classePontoEstoque(situacao))} aria-hidden />
+                            <span className="sr-only">{rotulo}</span>
+                          </span>
                         )
                       })()}
                     </td>
@@ -1236,11 +1210,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     <td className="px-2 py-2">
                       <span>{item.unidade}</span>
                     </td>
-                    <td className="px-2 py-2 tabular-nums text-muted-foreground">
-                      {formatarMoeda(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual).precoUnitario)}
-                    </td>
                     <td className="px-2 py-2 tabular-nums">
-                      {formatarPrecoUnitario(valorLiquidoUnitario(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)))}
+                      {(() => {
+                        // Uma coluna só: o preço que vale (com desconto); o cheio aparece riscado se houver desconto.
+                        const naCondicao = itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)
+                        return (
+                          <>
+                            <p>{formatarMoeda(valorLiquidoUnitario(naCondicao))}</p>
+                            {item.percentualDesconto ? (
+                              <p className="text-xs text-muted-foreground">
+                                <s>{formatarMoeda(naCondicao.precoUnitario)}</s> −{item.percentualDesconto.toLocaleString('pt-BR')}%
+                              </p>
+                            ) : null}
+                          </>
+                        )
+                      })()}
                     </td>
                     <td className="px-2 py-2 tabular-nums">{formatarMoeda(item.valorSt)}</td>
                     <td className="px-2 py-2 tabular-nums font-semibold">

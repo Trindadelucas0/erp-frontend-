@@ -16,6 +16,7 @@ import {
   modoClienteDoOrcamento,
   opcoesVendedorOrcamento,
   resumirOrcamento,
+  situacaoEstoque,
   somarDiasCivil,
   vendedorIdNovoOrcamento,
 } from './orcamento-layout'
@@ -220,6 +221,24 @@ describe('entregaSemEndereco', () => {
     expect(entregaSemEndereco('a_retirar')).toBe(true)
     expect(entregaSemEndereco('entregar')).toBe(false)
     expect(entregaSemEndereco('por_encomenda')).toBe(false)
+  })
+})
+
+describe('situacaoEstoque (ponto da coluna Estoque)', () => {
+  it('vermelho quando a quantidade passa do estoque', () => {
+    expect(situacaoEstoque(38, 45)).toBe('sem')
+    expect(situacaoEstoque(0, 1)).toBe('sem')
+  })
+  it('laranja quando cobre a quantidade mas há menos de 2 em estoque', () => {
+    expect(situacaoEstoque(1, 1)).toBe('baixo')
+    expect(situacaoEstoque(1.5, 1)).toBe('baixo')
+  })
+  it('verde quando o estoque está ok', () => {
+    expect(situacaoEstoque(112, 1)).toBe('ok')
+    expect(situacaoEstoque(2, 2)).toBe('ok')
+  })
+  it('sem estoque informado', () => {
+    expect(situacaoEstoque(null, 1)).toBe('desconhecido')
   })
 })
 
