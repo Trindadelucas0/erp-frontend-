@@ -1149,7 +1149,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       aria-label="Selecionar todos os itens"
                     />
                   </th>
-                  <th className="w-full min-w-96 px-2 py-2 font-medium">Produto</th>
+                  <th className="px-2 py-2 font-medium">SKU</th>
+                  <th className="w-full min-w-80 px-2 py-2 font-medium">Nome</th>
+                  <th className="px-2 py-2 font-medium">Marca</th>
                   <th className="px-2 py-2 font-medium">Estoque</th>
                   <th className="px-2 py-2 font-medium">Qtd.</th>
                   <th className="px-2 py-2 font-medium">Un.</th>
@@ -1175,18 +1177,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         aria-label={`Selecionar ${item.descricao}`}
                       />
                     </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-xs text-muted-foreground tabular-nums">{item.codigo || 'Sem SKU'}</td>
                     <td className="px-2 py-2">
                       <div className="flex items-center gap-2">
                         {item.miniatura ? <img src={item.miniatura} alt="" className="size-10 rounded object-cover" /> : null}
-                        <div className="min-w-0">
-                          <p className="text-xs text-muted-foreground">{item.codigo || 'Sem SKU'}</p>
-                          <p className="font-medium">{item.descricao}</p>
-                          {item.marca ? (
-                            <p className="text-xs text-muted-foreground">Marca: {item.marca}</p>
-                          ) : null}
-                        </div>
+                        <p className="min-w-0 font-medium">{item.descricao}</p>
                       </div>
                     </td>
+                    <td className="px-2 py-2 text-xs text-muted-foreground">{item.marca || '—'}</td>
                     <td className="px-2 py-2">
                       {(() => {
                         const situacao = situacaoEstoque(item.estoque, item.quantidade)
