@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { ArrowLeft, Copy, Eraser, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, Eraser, ImageIcon, MessageCircle, Percent, Plus, Printer, Sparkles, Trash2 } from 'lucide-react'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
+import { ModalFotoProduto, type FotoProdutoAberta } from '@/components/orcamentos/modal-foto-produto'
 import { EntregaMapaOrcamento } from '@/components/orcamentos/entrega-mapa-orcamento'
 import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-receber'
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
@@ -282,6 +283,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [modalCopiarAberto, setModalCopiarAberto] = useState(false)
   const [modalIaAberto, setModalIaAberto] = useState(false)
   const [itensSelecionados, setItensSelecionados] = useState<string[]>([])
+  const [fotoAberta, setFotoAberta] = useState<FotoProdutoAberta | null>(null)
+  const fecharFoto = useCallback(() => setFotoAberta(null), [])
   const bloqueado = orcamento.status === 'expirado' || orcamento.status === 'convertido' || orcamento.status === 'perdido'
   const semFrete = entregaSemFrete(orcamento.prazoEntrega)
   // Condição cadastrada: vale a lista de formas aceitas; orçamento antigo: a forma única.
@@ -1149,6 +1152,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       aria-label="Selecionar todos os itens"
                     />
                   </th>
+                  <th className="px-2 py-2 font-medium print:hidden">
+                    <span className="sr-only">Foto</span>
+                  </th>
                   <th className="px-2 py-2 font-medium">SKU</th>
                   <th className="w-full min-w-80 px-2 py-2 font-medium">Nome</th>
                   <th className="px-2 py-2 font-medium">Marca</th>
@@ -1176,6 +1182,23 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         }
                         aria-label={`Selecionar ${item.descricao}`}
                       />
+                    </td>
+                    <td className="px-1 py-2 print:hidden">
+                      {item.produtoId || item.miniatura ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          aria-label={`Ver foto de ${item.descricao}`}
+                          title="Ver foto do produto"
+                          onClick={() =>
+                            setFotoAberta({ produtoId: item.produtoId || null, descricao: item.descricao, miniatura: item.miniatura || null })
+                          }
+                        >
+                          <ImageIcon className="size-4" aria-hidden />
+                        </Button>
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-xs text-muted-foreground tabular-nums">{item.codigo || 'Sem SKU'}</td>
                     <td className="px-2 py-2">
@@ -1555,6 +1578,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         aoLiberar={(liberacao) => finalizar(liberacao)}
         aoCancelar={() => setLiberacaoFinalizar(null)}
       />
+      <ModalFotoProduto item={fotoAberta} aoFechar={fecharFoto} />
       <ModalCopiarPedido
         aberto={modalCopiarAberto}
         aoFechar={() => setModalCopiarAberto(false)}
